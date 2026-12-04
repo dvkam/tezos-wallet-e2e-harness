@@ -102,7 +102,7 @@ test('failed gateway requests count as RPC health, not dApp or wallet health', a
     url: () => url, serviceWorker: () => origin === extensionOrigin ? { url: () => origin + '/background.js' } : null,
     frame: () => ({ url: () => origin + '/' }), isNavigationRequest: () => false, failure: () => errorText ? { errorText } : null
   })
-  const health = observeSandboxHealth(context as never, appOrigin, extensionOrigin, gatewayOrigin)
+  const health = observeSandboxHealth(context as never, appOrigin, extensionOrigin, 'post-onboarding', gatewayOrigin)
   handlers.get('response')?.({ status: () => 502, request: () => request(gatewayOrigin + '/temple/chains/main/chain_id', extensionOrigin) })
   handlers.get('requestfailed')?.(request(gatewayOrigin + '/dapp/chains/main/chain_id', appOrigin, 'net::ERR_CONNECTION_REFUSED'))
   handlers.get('response')?.({ status: () => 500, request: () => request('https://wallet.example/api', extensionOrigin) })

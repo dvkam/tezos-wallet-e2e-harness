@@ -26,4 +26,8 @@ npm run consumer:check -- --lane candidate
 
 These are also the Actions matrix commands. They verify the harness without a browser or Docker; they do not simulate wallet approvals. See [the verification scope](docs/verification-properties.md).
 
+The [Kukai lifecycle diagnostic](docs/kukai.md) runs a pinned source build through real P2P approvals. It retains wallet service failures and does not establish a clean release baseline.
+
+The [Umami diagnostics](docs/umami.md) run the unchanged desktop wallet through public pairing and approval flows. The earlier recovery stalls came from the driver exceeding the Beacon dApp SDK's request rate limit; with paced requests, attempts complete all nine steps. Runs still exit nonzero on two wallet request errors, so this is diagnostic coverage.
+
 The [proposal](proposal.md) describes other wallets and planned coverage.

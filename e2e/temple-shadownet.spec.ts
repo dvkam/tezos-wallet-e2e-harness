@@ -43,7 +43,7 @@ test('Temple and the dApp query Shadownet without sending an operation', async (
     const extensionId = new URL(worker.url()).hostname
     extensionOrigin = 'chrome-extension://' + extensionId
     const walletOrigin = extensionOrigin
-    health = observeSandboxHealth(browser, appOrigin, walletOrigin, gateway.origin)
+    health = observeSandboxHealth(browser, appOrigin, walletOrigin, 'post-onboarding', gateway.origin)
     const app = await browser.newPage()
     const parameters = new URLSearchParams({ picker: 'custom', extensionId, rpc: gateway.origin })
     await app.goto(appOrigin + '/shadownet.html?' + parameters.toString())

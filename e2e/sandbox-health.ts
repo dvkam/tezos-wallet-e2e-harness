@@ -35,7 +35,7 @@ export function consoleOrigin(extensionOrigin: string, urls: {
 }
 
 // Requests to rpcOrigin (a harness-owned RPC gateway) are RPC health, not a dApp or wallet failure.
-export function observeSandboxHealth(context: BrowserContext, appOrigin: string, extensionOrigin: string, rpcOrigin?: string) {
+export function observeSandboxHealth(context: BrowserContext, appOrigin: string, extensionOrigin: string, scope = 'post-onboarding', rpcOrigin?: string) {
   const dapp: Finding[] = []
   const wallet: Finding[] = []
   const rpc: Finding[] = []
@@ -91,7 +91,7 @@ export function observeSandboxHealth(context: BrowserContext, appOrigin: string,
   }
 
   return () => ({
-    scope: 'post-onboarding',
+    scope,
     dapp: summarize(dapp, 'failed'),
     wallet: summarize(wallet, 'degraded'),
     ...(rpcOrigin ? { rpc: summarize(rpc, 'degraded') } : {})
