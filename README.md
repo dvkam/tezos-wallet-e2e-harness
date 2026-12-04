@@ -28,4 +28,6 @@ These are also the Actions matrix commands. They verify the harness without a br
 
 After installing Playwright Chromium, run `npm run build` and `npm run wire:measure`. The benchmark opens each page in a fresh Chromium browser, with normal browser compression negotiation, against the same preview server as the Temple runner. It reports exact browser-to-preview TCP payload totals (both directions) and CDP request details. The totals do not include TCP/IP overhead, browser background traffic, wallet workflows, or sandbox RPC calls.
 
+Run `node --test tests/beacon-picker-images.browser.mjs` after building to verify that cold loads fetch no picker images and the default Beacon picker fetches and displays them when opened.
+
 The [proposal](proposal.md) describes other wallets and planned coverage.

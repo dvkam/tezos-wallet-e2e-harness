@@ -10,6 +10,7 @@ import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { brotliDecompressSync, gunzipSync, zstdDecompressSync } from 'node:zlib'
 import { build, preview } from 'vite'
+import { inlineImageName } from '../scripts/externalize-inline-images.ts'
 import { acceptedEncodings } from '../scripts/precompressed-assets.ts'
 
 test('ranks supported encodings by quality and excludes q=0', () => {
@@ -49,6 +50,22 @@ test('Vite emits sidecars and both previews negotiate compressed assets and reva
     }]
   })
   const assets = await readdir(path.join(outDir, 'assets'))
+  const images = assets.filter(name => inlineImageName.test(name))
+  assert(images.length > 0, 'Expected externalized images from Beacon UI')
+  for (const name of assets.filter(name => name.endsWith('.js'))) {
+    const code = await readFile(path.join(outDir, 'assets', name), 'utf8')
+    assert.doesNotMatch(code, /data:image\/(?:png|jpe?g|webp|gif|svg\+xml);base64,[A-Za-z0-9+/]{1366,}/i)
+    assert.doesNotMatch(code, /ROLLDOWN_FILE_URL_/)
+  }
+  const imageTypes: Record<string, string> = {
+    '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif', '.svg': 'image/svg+xml'
+  }
+  const imageFiles = new Map<string, { bytes: Buffer; type: string }>()
+  for (const image of images) {
+    const bytes = await readFile(path.join(outDir, 'assets', image))
+    assert(image.includes(createHash('sha256').update(bytes).digest('hex')))
+    imageFiles.set(image, { bytes, type: imageTypes[path.extname(image)] })
+  }
   assert(assets.includes('noise.txt'))
   assert(!assets.includes('noise.txt.br'))
   assert(!assets.includes('noise.txt.zst'))
@@ -67,6 +84,15 @@ test('Vite emits sidecars and both previews negotiate compressed assets and reva
   const sidecars = { br: brotli, zstd }
 
   async function verify(origin: string) {
+    for (const [image, { bytes, type }] of imageFiles) {
+      const response = await request(origin, '/assets/' + image, {})
+      assert.equal(response.status, 200)
+      assert.equal(response.headers['content-type'], type)
+      assert.match(response.headers['cache-control'] ?? '', /immutable/)
+      assert(response.headers.etag)
+      assert.deepEqual(response.body, bytes)
+    }
+
     const compressed = await request(origin, url, { 'Accept-Encoding': 'gzip, br, zstd' })
     assert.equal(compressed.status, 200)
     assert.equal(compressed.headers['content-encoding'], smaller)
