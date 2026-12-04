@@ -10,6 +10,7 @@ const schema = z.object({
     }) }),
     z.object({ status: z.literal('failed'), kind: z.string() })
   ]),
+  health: z.object({ rpc: z.object({ findings: z.array(z.unknown()) }).optional() }).nullable(),
   appOrigin: z.string().regex(/^http:\/\/127\.0\.0\.1:\d+$/),
   extensionOrigin: z.string().regex(/^chrome-extension:\/\/[a-p]{32}$/).optional(),
   injections: z.array(z.string()),
@@ -34,6 +35,7 @@ export function shadownetVerdict(value: unknown) {
       }
     }
   }
-  const rpcDegraded = network.calls.some(call => call.kind !== 'canceled' && (call.kind === 'unavailable' || call.status >= 400))
+  const rpcDegraded = network.calls.some(call => call.kind !== 'canceled' && (call.kind === 'unavailable' || call.status >= 400)) ||
+    (network.health?.rpc?.findings.length ?? 0) > 0
   return { ...result, network, status: result.status === 'workflow-passed' && rpcDegraded ? 'workflow-passed-with-rpc-findings' : result.status }
 }

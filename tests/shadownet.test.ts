@@ -86,6 +86,31 @@ test('verdict requires both actual client observations and rejects blocked attem
   assert.throws(() => shadownetVerdict({ ...evidence, observed: evidence.observed.slice(0, 1) }), /actual client/)
   assert.throws(() => shadownetVerdict({ ...evidence, calls: [...evidence.calls, { client: 'unknown', method: 'POST', path: 'blocked', status: 403, kind: 'blocked' }] }), /read-only/)
   assert.equal(shadownetVerdict({ ...evidence, health: { ...evidence.health, wallet: { status: 'degraded', findings: ['429'], canceledRequests: [] } } }).status, 'workflow-passed-with-wallet-findings')
+  // A gateway request the browser saw fail never reaches the gateway's call log.
+  const rpcHealth = { status: 'degraded', findings: [{ kind: 'request-failed', detail: 'net::ERR_CONNECTION_REFUSED' }], canceledRequests: [] }
+  assert.equal(shadownetVerdict({ ...evidence, health: { ...evidence.health, rpc: rpcHealth } }).status, 'workflow-passed-with-rpc-findings')
+})
+
+test('failed gateway requests count as RPC health, not dApp or wallet health', async () => {
+  const { observeSandboxHealth } = await import('../e2e/sandbox-health.ts')
+  const appOrigin = 'http://127.0.0.1:1234'
+  const extensionOrigin = 'chrome-extension://' + 'a'.repeat(32)
+  const gatewayOrigin = 'http://127.0.0.1:5678'
+  const handlers = new Map<string, (value: unknown) => void>()
+  const context = { on: (event: string, handler: (value: unknown) => void) => { handlers.set(event, handler) } }
+  const request = (url: string, origin: string, errorText?: string) => ({
+    url: () => url, serviceWorker: () => origin === extensionOrigin ? { url: () => origin + '/background.js' } : null,
+    frame: () => ({ url: () => origin + '/' }), isNavigationRequest: () => false, failure: () => errorText ? { errorText } : null
+  })
+  const health = observeSandboxHealth(context as never, appOrigin, extensionOrigin, gatewayOrigin)
+  handlers.get('response')?.({ status: () => 502, request: () => request(gatewayOrigin + '/temple/chains/main/chain_id', extensionOrigin) })
+  handlers.get('requestfailed')?.(request(gatewayOrigin + '/dapp/chains/main/chain_id', appOrigin, 'net::ERR_CONNECTION_REFUSED'))
+  handlers.get('response')?.({ status: () => 500, request: () => request('https://wallet.example/api', extensionOrigin) })
+  const summary = health()
+  assert.equal(summary.dapp.status, 'clean')
+  assert.deepEqual(summary.wallet.findings.map(finding => finding.endpoint), ['https://wallet.example/api'])
+  assert.deepEqual(summary.rpc?.findings.map(finding => finding.kind), ['http-error', 'request-failed'])
+  assert.equal('rpc' in observeSandboxHealth(context as never, appOrigin, extensionOrigin)(), false)
 })
 
 test('closing the gateway settles owned reads before evidence is finalized', async () => {

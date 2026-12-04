@@ -34,13 +34,20 @@ export function consoleOrigin(extensionOrigin: string, urls: {
   return originOf(urls.worker) ?? (source === extensionOrigin ? source : originOf(urls.page) ?? source)
 }
 
-export function observeSandboxHealth(context: BrowserContext, appOrigin: string, extensionOrigin: string) {
+// Requests to rpcOrigin (a harness-owned RPC gateway) are RPC health, not a dApp or wallet failure.
+export function observeSandboxHealth(context: BrowserContext, appOrigin: string, extensionOrigin: string, rpcOrigin?: string) {
   const dapp: Finding[] = []
   const wallet: Finding[] = []
+  const rpc: Finding[] = []
 
   function record(origin: string | undefined, finding: Finding) {
     if (origin === appOrigin) dapp.push(finding)
     if (origin === extensionOrigin) wallet.push(finding)
+  }
+
+  function recordRequest(request: Request, finding: Finding) {
+    if (rpcOrigin && URL.parse(request.url())?.origin === rpcOrigin) rpc.push(finding)
+    else record(requestOrigin(request), finding)
   }
 
   function endpoint(request: Request) {
@@ -63,14 +70,14 @@ export function observeSandboxHealth(context: BrowserContext, appOrigin: string,
   context.on('response', response => {
     if (response.status() < 400) return
     const request = response.request()
-    record(requestOrigin(request), {
+    recordRequest(request, {
       kind: 'http-error', detail: String(response.status()), endpoint: endpoint(request)
     })
   })
   context.on('requestfailed', request => {
     const detail = request.failure()?.errorText
     if (!detail) return
-    record(requestOrigin(request), {
+    recordRequest(request, {
       kind: detail === 'net::ERR_ABORTED' ? 'request-canceled' : 'request-failed',
       detail,
       endpoint: endpoint(request)
@@ -86,6 +93,7 @@ export function observeSandboxHealth(context: BrowserContext, appOrigin: string,
   return () => ({
     scope: 'post-onboarding',
     dapp: summarize(dapp, 'failed'),
-    wallet: summarize(wallet, 'degraded')
+    wallet: summarize(wallet, 'degraded'),
+    ...(rpcOrigin ? { rpc: summarize(rpc, 'degraded') } : {})
   })
 }
