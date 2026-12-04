@@ -24,7 +24,9 @@
     "umami:verify": "node scripts/umami-artifact.mjs",
     "umami:diagnostics": "node scripts/run-adapter.mjs umami",
     "verify:umami": "node formal/verify-umami.ts",
-    "verify:umami-cleanup": "node scripts/verify-umami-cleanup.ts"
+    "verify:umami-cleanup": "node scripts/verify-umami-cleanup.ts",
+    "shadownet:preflight": "node scripts/shadownet-preflight.ts",
+    "temple:shadownet:network": "node scripts/run-temple.mjs shadownet-network"
   },
   "dependencies": {
     "@ecadlabs/beacon-dapp": "4.9.0-ecad-beta.0",
