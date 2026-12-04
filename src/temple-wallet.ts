@@ -1,11 +1,18 @@
 import { BeaconWallet, BeaconEvent } from '@taquito/beacon-wallet'
 import { ExtensionMessageTarget, type Network } from '@ecadlabs/beacon-types'
 import type { parseConsumerConfig } from './config'
+import { createP2PPairing, type P2PPairingControl } from './p2p-pairing'
 import { createTemplePairing, type TemplePairingControl } from './temple-pairing'
+
+interface WalletConnection {
+  wallet: BeaconWallet
+  pairing: TemplePairingControl
+  p2pPairing?: P2PPairingControl
+}
 
 export function createTempleWallet(
   name: string, network: Network, picker: ReturnType<typeof parseConsumerConfig>
-): { wallet: BeaconWallet; pairing: TemplePairingControl } {
+): WalletConnection {
   const pairing = createTemplePairing(picker.picker === 'custom' ? payload => {
     window.postMessage({
       target: ExtensionMessageTarget.EXTENSION,
@@ -25,4 +32,16 @@ export function createTempleWallet(
     } : undefined
   })
   return { wallet, pairing }
+}
+
+// The P2P descriptor is the public pairing link consumed by web and desktop wallets.
+export function createP2PWallet(name: string, network: Network): WalletConnection {
+  const p2pPairing = createP2PPairing()
+  const wallet = new BeaconWallet({
+    name, network, enableMetrics: false,
+    eventHandlers: {
+      [BeaconEvent.PAIR_INIT]: { handler: data => p2pPairing.prepare(data.p2pPeerInfo) }
+    }
+  })
+  return { wallet, pairing: createTemplePairing(undefined), p2pPairing }
 }

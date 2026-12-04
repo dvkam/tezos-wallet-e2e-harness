@@ -3,6 +3,7 @@ import { test } from 'node:test'
 import { setImmediate } from 'node:timers/promises'
 import type { NetworkType, PermissionScope } from '@ecadlabs/beacon-types'
 import { createMainnetApi } from '../src/mainnet-ui.ts'
+import { createP2PPairing } from '../src/p2p-pairing.ts'
 import { sandboxChain } from '../src/sandbox-chain.ts'
 import { createSandboxApi } from '../src/sandbox-ui.ts'
 import { createTemplePairing } from '../src/temple-pairing.ts'
@@ -22,11 +23,19 @@ class Button extends EventTarget {
 function bind<Action extends string, Result>(api: UiApi<Action, Result>) {
   const buttons = new Map<Action, Button>(api.actions.map(id => [id, new Button()]))
   const result = { textContent: '', dataset: { ready: '' } }
-  const document = { getElementById: (id: Action | 'result') => id === 'result' ? result : buttons.get(id) }
+  const p2pDisplay = { textContent: '', dataset: {} as { ready?: string } }
+  const document = {
+    getElementById(id: Action | 'result' | 'pairing-p2p') {
+      if (id === 'result') return result
+      if (id === 'pairing-p2p') return p2pDisplay
+      return buttons.get(id)
+    }
+  }
   bindUi(api, document as unknown as Document)
   assert.equal(result.dataset.ready, 'true')
   return {
     result,
+    p2pDisplay,
     button(id: Action) {
       const button = buttons.get(id)
       assert.ok(button)
@@ -118,6 +127,43 @@ test('Temple pairing is hidden in default mode and consumes one payload per read
   pairing.connectTemple()
   assert.deepEqual(states, [false, true, false, true])
   assert.deepEqual(sent, ['first', 'second'])
+})
+
+test('P2P permission resets and publishes the pairing descriptor through either interaction path', async () => {
+  function p2p() {
+    const pairing = createP2PPairing()
+    const api = createMainnetApi({
+      requestPermission: async () => account,
+      signChallenge: async () => { throw new Error('Unexpected signing request') },
+      disconnect: async () => {},
+      activeAccount: async () => null
+    }, createTemplePairing(undefined), pairing)
+    return { api, pairing, ...bind(api) }
+  }
+  const browser = p2p()
+  const machine = p2p()
+  assert.deepEqual(browser.p2pDisplay, { textContent: '', dataset: {} })
+  assert.equal(browser.button('connect-temple').hidden, true)
+  await assert.rejects(machine.api.invoke('connect-temple'), /Action unavailable/)
+  await Promise.all([browser, machine].map(({ pairing }) => pairing.prepare(Promise.resolve('previous peer'))))
+  assert.deepEqual(browser.p2pDisplay, { textContent: 'previous peer', dataset: { ready: 'true' } })
+
+  browser.button('permission').click()
+  const permission = machine.api.invoke('permission')
+  assert.deepEqual(browser.api.getState(), machine.api.getState())
+  assert.deepEqual(machine.api.getState().p2pPairing, { descriptor: '', ready: false })
+  assert.deepEqual(browser.p2pDisplay, { textContent: '', dataset: { ready: 'false' } })
+
+  await Promise.all([
+    permission,
+    ...[browser, machine].map(({ pairing }) => pairing.prepare(Promise.resolve('current peer')))
+  ])
+  assert.deepEqual(browser.api.getState(), machine.api.getState())
+  assert.deepEqual(machine.api.getState().p2pPairing, { descriptor: 'current peer', ready: true })
+  assert.deepEqual(browser.p2pDisplay, { textContent: 'current peer', dataset: { ready: 'true' } })
+  assert.deepEqual(browser.p2pDisplay, machine.p2pDisplay)
+  assert.equal(browser.result.textContent, machine.result.textContent)
+  assert.equal(Object.hasOwn(JSON.parse(browser.result.textContent), 'p2pPairing'), false)
 })
 
 const network = { type: 'custom' as NetworkType, name: sandboxChain.name, rpcUrl: 'http://127.0.0.1:1234/temple' }

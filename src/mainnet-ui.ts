@@ -1,5 +1,6 @@
 import type { NetworkType, SignPayloadResponseOutput } from '@ecadlabs/beacon-types'
 import { describeError } from './errors.ts'
+import type { P2PPairingControl } from './p2p-pairing.ts'
 import type { TemplePairingControl } from './temple-pairing.ts'
 import { requireAvailable, stateUpdates, type UiApi, type UiState } from './ui-api.ts'
 
@@ -38,7 +39,9 @@ export interface MainnetApi extends UiApi<MainnetAction, MainnetResult> {
   readonly page: 'mainnet'
 }
 
-export function createMainnetApi(wallet: MainnetWallet, pairing: TemplePairingControl): MainnetApi {
+export function createMainnetApi(
+  wallet: MainnetWallet, pairing: TemplePairingControl, p2pPairing?: P2PPairingControl
+): MainnetApi {
   let sequence = 0
   let result: MainnetResult | null = null
   const history: Completion[] = []
@@ -49,11 +52,13 @@ export function createMainnetApi(wallet: MainnetWallet, pairing: TemplePairingCo
         permission: available, sign: available, disconnect: available, account: available,
         'connect-temple': pairing.getState()
       },
-      result
+      result,
+      p2pPairing: p2pPairing?.getState()
     }
   }
   const updates = stateUpdates(getState)
   pairing.subscribe(updates.publish)
+  p2pPairing?.subscribe(updates.publish)
 
   const operations = {
     permission: () => wallet.requestPermission(),
@@ -73,6 +78,7 @@ export function createMainnetApi(wallet: MainnetWallet, pairing: TemplePairingCo
     async invoke(action) {
       requireAvailable(action, getState().controls)
       if (action === 'connect-temple') return pairing.connectTemple()
+      if (action === 'permission') p2pPairing?.reset()
 
       const request = { operation: action, sequence: ++sequence }
       result = { ...request, status: 'pending', history: [...history] }

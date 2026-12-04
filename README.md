@@ -21,6 +21,8 @@ Once the page is ready, `window.dappApi` exposes the same actions as the page's 
 
 Unavailable actions reject the call. Wallet and RPC failures appear as `status: 'rejected'` in the result, just as they do when clicking a button. Start permission without awaiting it if you also need to invoke `connect-temple`: wait for that action to become enabled before invoking it. The API does not approve requests in the Temple extension or replace Beacon's default wallet picker.
 
+In P2P mode (`?picker=p2p&wallet=kukai`), start permission and watch `getState().p2pPairing` for a ready pairing descriptor to hand off to the wallet.
+
 ## Deterministic checks
 
 ```sh
@@ -29,5 +31,7 @@ npm run consumer:check -- --lane candidate
 ```
 
 These are also the Actions matrix commands. They verify the harness without a browser or Docker; they do not simulate wallet approvals. See [the verification scope](docs/verification-properties.md).
+
+The [Kukai lifecycle diagnostic](docs/kukai.md) runs a pinned source build through real P2P approvals. It retains wallet service failures and does not establish a clean release baseline.
 
 The [proposal](proposal.md) describes other wallets and planned coverage.

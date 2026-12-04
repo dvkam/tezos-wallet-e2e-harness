@@ -1,4 +1,5 @@
 import type { MainnetApi } from './mainnet-ui.ts'
+import type { P2PPairingState } from './p2p-pairing.ts'
 import type { SandboxApi } from './sandbox-ui.ts'
 
 export interface ControlState {
@@ -9,6 +10,7 @@ export interface ControlState {
 export interface UiState<Action extends string, Result> {
   readonly controls: Readonly<Record<Action, ControlState>>
   readonly result: Result | null
+  readonly p2pPairing?: P2PPairingState
 }
 
 export interface UiApi<Action extends string, Result> {

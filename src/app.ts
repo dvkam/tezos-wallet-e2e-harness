@@ -1,14 +1,20 @@
 import { parseConsumerConfig } from './config'
 import { TezosToolkit } from '@taquito/taquito'
-import { createTempleWallet } from './temple-wallet'
+import { createTempleWallet, createP2PWallet } from './temple-wallet'
 import { NetworkType, SigningType } from '@ecadlabs/beacon-types'
 import { createMainnetApi } from './mainnet-ui'
 import { bindUi } from './ui-binding'
 
 const config = parseConsumerConfig(new URLSearchParams(location.search))
-const appName = 'Temple stable baseline'
+const appName = config.picker === 'p2p' ? (config.wallet === 'kukai' ? 'Kukai lifecycle test' : 'Umami lifecycle test') : 'Temple stable baseline'
+document.title = appName
+const heading = document.querySelector('h1')
+if (heading) heading.textContent = appName
 
-const { wallet, pairing } = createTempleWallet(appName, { type: NetworkType.MAINNET }, config)
+const network = { type: NetworkType.MAINNET }
+const { wallet, pairing, p2pPairing } = config.picker === 'p2p'
+  ? createP2PWallet(appName, network)
+  : createTempleWallet(appName, network, config)
 const tezos = new TezosToolkit('https://prod.tcinfra.net/rpc/mainnet')
 tezos.setWalletProvider(wallet)
 const challenge = '05010000003754657a6f73205369676e6564204d6573736167653a2054656d706c6520737461626c6520626173656c696e652074657374206f6e6c792e'
@@ -34,6 +40,6 @@ const api = createMainnetApi({
   }),
   disconnect: () => wallet.disconnect(),
   activeAccount
-}, pairing)
+}, pairing, p2pPairing)
 bindUi(api, document)
 window.dappApi = api
