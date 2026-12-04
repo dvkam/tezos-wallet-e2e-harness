@@ -1,0 +1,220 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { setImmediate } from 'node:timers/promises'
+import type { NetworkType, PermissionScope } from '@ecadlabs/beacon-types'
+import { createMainnetApi } from '../src/mainnet-ui.ts'
+import { sandboxChain } from '../src/sandbox-chain.ts'
+import { createSandboxApi } from '../src/sandbox-ui.ts'
+import { createTemplePairing } from '../src/temple-pairing.ts'
+import type { UiApi } from '../src/ui-api.ts'
+import { bindUi } from '../src/ui-binding.ts'
+
+class Button extends EventTarget {
+  readonly tagName = 'BUTTON'
+  disabled = false
+  hidden = false
+
+  click() {
+    if (!this.disabled && !this.hidden) this.dispatchEvent(new Event('click'))
+  }
+}
+
+function bind<Action extends string, Result>(api: UiApi<Action, Result>) {
+  const buttons = new Map<Action, Button>(api.actions.map(id => [id, new Button()]))
+  const result = { textContent: '', dataset: { ready: '' } }
+  const document = { getElementById: (id: Action | 'result') => id === 'result' ? result : buttons.get(id) }
+  bindUi(api, document as unknown as Document)
+  assert.equal(result.dataset.ready, 'true')
+  return {
+    result,
+    button(id: Action) {
+      const button = buttons.get(id)
+      assert.ok(button)
+      return button
+    }
+  }
+}
+
+const account = { address: 'test address', publicKey: 'test key', network: 'mainnet' as NetworkType }
+function mainnet() {
+  const paired: string[] = []
+  const pairing = createTemplePairing(payload => { paired.push(payload) })
+  let active: typeof account | null = null
+  const calls: string[] = []
+  const api = createMainnetApi({
+    requestPermission: async () => {
+      calls.push('permission')
+      active = account
+      pairing.prepare('mainnet peer')
+      return account
+    },
+    signChallenge: async () => {
+      calls.push('sign')
+      throw { errorType: 'ABORTED_ERROR' }
+    },
+    disconnect: async () => { calls.push('disconnect'); active = null },
+    activeAccount: async () => { calls.push('account'); return active }
+  }, pairing)
+  return { api, paired, calls, ...bind(api) }
+}
+
+test('mainnet buttons and direct invocation share calls, controls, and sequenced result history', async () => {
+  const browser = mainnet()
+  const machine = mainnet()
+  const browserStates: ReturnType<typeof browser.api.getState>[] = []
+  const machineStates: typeof browserStates = []
+  const unsubscribe = browser.api.subscribe(state => browserStates.push(state))
+  machine.api.subscribe(state => machineStates.push(state))
+  assert.equal(browser.button('connect-temple').disabled, true)
+  assert.equal(browser.result.textContent, '')
+  await assert.rejects(machine.api.invoke('connect-temple'), /Action unavailable/)
+
+  for (const action of ['permission', 'connect-temple', 'sign', 'account', 'disconnect', 'account'] as const) {
+    assert.equal(browser.button(action).disabled, false)
+    browser.button(action).click()
+    await machine.api.invoke(action)
+    await setImmediate()
+    assert.deepEqual(browser.api.getState(), machine.api.getState())
+    assert.equal(browser.result.textContent, machine.result.textContent)
+  }
+  assert.deepEqual(browserStates, machineStates)
+  assert.deepEqual(browser.calls, machine.calls)
+  assert.deepEqual(browser.paired, ['mainnet peer'])
+  assert.deepEqual(browser.paired, machine.paired)
+  assert.equal(browser.button('connect-temple').disabled, true)
+  await assert.rejects(machine.api.invoke('connect-temple'), /Action unavailable/)
+  assert.deepEqual(browserStates[0].result, { operation: 'permission', sequence: 1, status: 'pending', history: [] })
+  const history = [
+    { operation: 'permission', sequence: 1, status: 'passed', value: account },
+    { operation: 'sign', sequence: 2, status: 'rejected',
+      error: { name: 'BeaconProtocolError', message: 'ABORTED_ERROR', code: 'ABORTED_ERROR' } },
+    { operation: 'account', sequence: 3, status: 'passed', value: account },
+    { operation: 'disconnect', sequence: 4, status: 'passed', value: null },
+    { operation: 'account', sequence: 5, status: 'passed', value: null }
+  ]
+  assert.deepEqual(JSON.parse(browser.result.textContent), { ...history[4], history })
+  const updates = browserStates.length
+  unsubscribe()
+  await browser.api.invoke('account')
+  assert.equal(browserStates.length, updates)
+})
+
+test('Temple pairing is hidden in default mode and consumes one payload per readiness event', () => {
+  const defaultPicker = createTemplePairing(undefined)
+  defaultPicker.prepare('unused')
+  assert.deepEqual(defaultPicker.getState(), { hidden: true, disabled: true })
+  assert.throws(() => defaultPicker.connectTemple(), /Pairing is not ready/)
+
+  const sent: string[] = []
+  const pairing = createTemplePairing(payload => { sent.push(payload) })
+  const states: boolean[] = []
+  pairing.subscribe(state => states.push(state.disabled))
+  assert.deepEqual(pairing.getState(), { hidden: false, disabled: true })
+  assert.throws(() => pairing.connectTemple(), /Pairing is not ready/)
+  pairing.prepare('first')
+  pairing.connectTemple()
+  assert.throws(() => pairing.connectTemple(), /Pairing is not ready/)
+  pairing.prepare('second')
+  pairing.connectTemple()
+  assert.deepEqual(states, [false, true, false, true])
+  assert.deepEqual(sent, ['first', 'second'])
+})
+
+const network = { type: 'custom' as NetworkType, name: sandboxChain.name, rpcUrl: 'http://127.0.0.1:1234/temple' }
+const scopes = ['operation_request', 'sign'] as PermissionScope[]
+
+function sandbox(transferMode: boolean, overrides: Partial<Parameters<typeof createSandboxApi>[0]> = {}) {
+  const calls: string[] = []
+  const pairing = createTemplePairing(payload => { calls.push(payload) })
+  const api = createSandboxApi({
+    getChainId: async () => sandboxChain.id,
+    getGenesis: async () => sandboxChain.genesis,
+    requestPermissions: async () => { calls.push('permission') },
+    activeAccount: async () => ({ network, scopes }),
+    getAddress: async () => account.address,
+    getPublicKey: async () => account.publicKey,
+    sendTransfer: async () => { calls.push('transfer'); return 'operation hash' },
+    ...overrides
+  }, pairing, network, transferMode)
+  return { api, calls, pairing, ...bind(api) }
+}
+
+test('sandbox buttons and direct invocation share permission and transfer gating and results', async () => {
+  const browser = sandbox(true)
+  const machine = sandbox(true)
+  assert.equal(browser.button('transfer').disabled, true)
+  assert.equal(browser.button('permission').disabled, false)
+  assert.equal(browser.button('connect-temple').disabled, true)
+  await assert.rejects(machine.api.invoke('transfer'), /Action unavailable/)
+  await assert.rejects(machine.api.invoke('connect-temple'), /Action unavailable/)
+
+  browser.pairing.prepare('sandbox peer')
+  machine.pairing.prepare('sandbox peer')
+  for (const action of ['connect-temple', 'permission', 'transfer'] as const) {
+    assert.equal(browser.button(action).disabled, false)
+    browser.button(action).click()
+    const pending = machine.api.invoke(action)
+    assert.equal(browser.button(action).disabled, true)
+    assert.equal(machine.api.getState().controls[action].disabled, true)
+    const duplicate = assert.rejects(machine.api.invoke(action), /Action unavailable/)
+    if (action === 'permission') {
+      assert.equal(browser.button('transfer').disabled, true)
+      await assert.rejects(machine.api.invoke('transfer'), /Action unavailable/)
+    }
+    await duplicate
+    await pending
+    await setImmediate()
+    assert.deepEqual(browser.api.getState(), machine.api.getState())
+    assert.equal(browser.result.textContent, machine.result.textContent)
+    if (action === 'permission') {
+      assert.deepEqual(JSON.parse(browser.result.textContent), {
+        status: 'passed', address: account.address, publicKey: account.publicKey, network, scopes
+      })
+    }
+  }
+  assert.deepEqual(browser.calls, ['sandbox peer', 'permission', 'transfer'])
+  assert.deepEqual(browser.calls, machine.calls)
+  assert.deepEqual(JSON.parse(browser.result.textContent), {
+    operation: 'transfer', status: 'passed', hash: 'operation hash'
+  })
+  await assert.rejects(machine.api.invoke('transfer'), /Action unavailable/)
+})
+
+test('sandbox network-only and rejected permission cannot unlock transfer', async () => {
+  const networkOnly = sandbox(false)
+  await networkOnly.api.invoke('permission')
+  assert.equal(networkOnly.button('transfer').disabled, true)
+  await assert.rejects(networkOnly.api.invoke('transfer'), /Action unavailable/)
+
+  const rejected = sandbox(true, { getChainId: async () => 'wrong chain' })
+  await rejected.api.invoke('permission')
+  assert.deepEqual(rejected.calls, [])
+  assert.deepEqual(JSON.parse(rejected.result.textContent), {
+    status: 'rejected', error: { name: 'Error', message: 'Unexpected dApp chain ID' }
+  })
+  await assert.rejects(rejected.api.invoke('permission'), /Action unavailable/)
+  await assert.rejects(rejected.api.invoke('transfer'), /Action unavailable/)
+})
+
+test('sandbox rechecks account network and chain before calling the transfer adapter', async () => {
+  let activeNetwork = network
+  const wrongNetwork = sandbox(true, { activeAccount: async () => ({ network: activeNetwork, scopes }) })
+  await wrongNetwork.api.invoke('permission')
+  activeNetwork = { ...network, rpcUrl: 'wrong rpc' }
+  await wrongNetwork.api.invoke('transfer')
+  assert.deepEqual(JSON.parse(wrongNetwork.result.textContent), {
+    operation: 'transfer', status: 'rejected',
+    error: { name: 'Error', message: 'The active account is outside the sandbox network' }
+  })
+  assert.deepEqual(wrongNetwork.calls, ['permission'])
+
+  const wrongGenesis = sandbox(true, { getGenesis: async () => 'wrong genesis' })
+  await wrongGenesis.api.invoke('permission')
+  await wrongGenesis.api.invoke('transfer')
+  assert.deepEqual(JSON.parse(wrongGenesis.result.textContent), {
+    operation: 'transfer', status: 'rejected',
+    error: { name: 'Error', message: 'The sandbox chain changed before transfer' }
+  })
+  assert.deepEqual(wrongGenesis.calls, ['permission'])
+  await assert.rejects(wrongGenesis.api.invoke('transfer'), /Action unavailable/)
+})

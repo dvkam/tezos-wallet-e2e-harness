@@ -1,0 +1,46 @@
+import type { MainnetApi } from './mainnet-ui.ts'
+import type { SandboxApi } from './sandbox-ui.ts'
+
+export interface ControlState {
+  readonly disabled: boolean
+  readonly hidden: boolean
+}
+
+export interface UiState<Action extends string, Result> {
+  readonly controls: Readonly<Record<Action, ControlState>>
+  readonly result: Result | null
+}
+
+export interface UiApi<Action extends string, Result> {
+  readonly actions: readonly Action[]
+  invoke(action: Action): Promise<void>
+  getState(): UiState<Action, Result>
+  subscribe(listener: (state: UiState<Action, Result>) => void): () => void
+}
+
+declare global {
+  interface Window {
+    dappApi?: MainnetApi | SandboxApi
+  }
+}
+
+export function stateUpdates<State>(getState: () => State) {
+  const listeners = new Set<(state: State) => void>()
+  return {
+    subscribe(listener: (state: State) => void) {
+      listeners.add(listener)
+      return () => { listeners.delete(listener) }
+    },
+    publish() {
+      const state = getState()
+      for (const listener of listeners) listener(state)
+    }
+  }
+}
+
+export function requireAvailable<Action extends string>(
+  action: Action, controls: Readonly<Record<Action, ControlState>>
+) {
+  if (!Object.hasOwn(controls, action)) throw new Error('Unknown action: ' + action)
+  if (controls[action].disabled || controls[action].hidden) throw new Error('Action unavailable: ' + action)
+}

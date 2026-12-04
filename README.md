@@ -15,6 +15,12 @@ Commands default to the locked stable graph. Add `-- --lane candidate` to test t
 
 The [verification guide](docs/verification.md) covers setup, Tezbox transfers, reports and screenshot traces. The [comparison guide](docs/published-comparison.md) lists exact package versions and commands for each lane. Current observations include a stable disconnect hang and candidate wallet-health and signing-metadata findings. They do not establish a clean release baseline.
 
+## Drive the test dApps
+
+Once the page is ready, `window.dappApi` exposes the same actions as the page's buttons. Read `actions` to discover IDs, `getState()` for control availability and the latest result, and `subscribe(listener)` to observe changes (it returns an unsubscribe function). Call `await window.dappApi.invoke('account')` on the mainnet page, or use `page.evaluate` from Playwright.
+
+Unavailable actions reject the call. Wallet and RPC failures appear as `status: 'rejected'` in the result, just as they do when clicking a button. Start permission without awaiting it if you also need to invoke `connect-temple`: wait for that action to become enabled before invoking it. The API does not approve requests in the Temple extension or replace Beacon's default wallet picker.
+
 ## Deterministic checks
 
 ```sh
