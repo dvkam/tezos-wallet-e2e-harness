@@ -1,5 +1,6 @@
 import type { MainnetApi } from './mainnet-ui.ts'
 import type { P2PPairingState } from './p2p-pairing.ts'
+import type { RequestsApi } from './requests-ui.ts'
 import type { SandboxApi } from './sandbox-ui.ts'
 import type { ShadownetApi } from './shadownet-ui.ts'
 
@@ -23,7 +24,7 @@ export interface UiApi<Action extends string, Result> {
 
 declare global {
   interface Window {
-    dappApi?: MainnetApi | SandboxApi | ShadownetApi
+    dappApi?: MainnetApi | RequestsApi | SandboxApi | ShadownetApi
   }
 }
 

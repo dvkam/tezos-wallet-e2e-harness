@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { setImmediate } from 'node:timers/promises'
-import type { NetworkType, PermissionScope } from '@ecadlabs/beacon-types'
+import type { NetworkType, PermissionScope, SignPayloadResponseOutput } from '@ecadlabs/beacon-types'
 import { shadownet } from '../lib/shadownet.ts'
 import { createMainnetApi } from '../src/mainnet-ui.ts'
 import { createP2PPairing } from '../src/p2p-pairing.ts'
+import { requestPayloads } from '../src/request-payloads.ts'
+import { createRequestsApi } from '../src/requests-ui.ts'
 import { sandboxChain } from '../src/sandbox-chain.ts'
 import { createSandboxApi } from '../src/sandbox-ui.ts'
 import { createShadownetApi } from '../src/shadownet-ui.ts'
@@ -379,4 +381,81 @@ test('Shadownet checks chain ID and genesis before requesting wallet permission'
     })
     await assert.rejects(browser.api.invoke('permission'), /Action unavailable/)
   }
+})
+
+function requests(
+  custom = true,
+  requestOperation: () => Promise<string> = async () => { throw { errorType: 'ABORTED_ERROR' } }
+) {
+  const calls: unknown[] = []
+  const pairing = createTemplePairing(custom ? peer => { calls.push(peer) } : undefined)
+  const api = createRequestsApi({
+    requestPermissions: async () => { calls.push('permission'); pairing.prepare('requests peer') },
+    activeAccount: async () => { calls.push('account'); return { address: account.address, network: account.network } },
+    requestSignature: async (payload, kind) => {
+      calls.push([kind, payload])
+      return {
+        type: 'sign_payload_response' as SignPayloadResponseOutput['type'],
+        id: kind, version: '3', senderId: 'sender', signature: 'test signature',
+        signingType: kind as SignPayloadResponseOutput['signingType']
+      }
+    },
+    requestOperation: () => { calls.push('operation'); return requestOperation() }
+  }, pairing)
+  return { api, calls, ...bind(api) }
+}
+
+test('request types share the button and API paths without changing evidence, sequence or picker gating', async () => {
+  const browser = requests()
+  const machine = requests()
+  const identity = { address: account.address, network: account.network }
+  await assert.rejects(machine.api.invoke('connect-temple'), /Action unavailable/)
+
+  const outcomes = []
+  for (const action of ['permission', 'connect-temple', 'sign-raw', 'sign-operation', 'operation', 'account'] as const) {
+    assert.equal(browser.button(action).disabled, false)
+    browser.button(action).click()
+    const pending = machine.api.invoke(action)
+    assert.deepEqual(browser.api.getState(), machine.api.getState())
+    if (action === 'permission') {
+      assert.deepEqual(JSON.parse(browser.result.textContent), { operation: action, sequence: 1, status: 'pending' })
+    }
+    await pending
+    await setImmediate()
+    assert.deepEqual(browser.api.getState(), machine.api.getState())
+    assert.equal(browser.result.textContent, machine.result.textContent)
+    if (action !== 'connect-temple') outcomes.push(JSON.parse(browser.result.textContent))
+  }
+
+  assert.deepEqual(browser.calls, machine.calls)
+  assert.deepEqual(browser.calls, ['permission', 'account', 'requests peer', ['raw', requestPayloads.raw],
+    ['operation', requestPayloads.operation], 'operation', 'account'])
+  assert.deepEqual(outcomes, [
+    { operation: 'permission', sequence: 1, status: 'passed', value: identity },
+    ...(['raw', 'operation'] as const).map((kind, index) => ({
+      operation: 'sign-' + kind, sequence: index + 2, status: 'passed',
+      value: { requestedPayload: requestPayloads[kind], response: {
+        type: 'sign_payload_response', id: kind, version: '3', senderId: 'sender',
+        signature: 'test signature', signingType: kind
+      } }
+    })),
+    { operation: 'operation', sequence: 4, status: 'rejected',
+      error: { name: 'BeaconProtocolError', message: 'ABORTED_ERROR', code: 'ABORTED_ERROR' },
+      errorShape: { constructorName: 'Object', name: null, errorType: 'ABORTED_ERROR', code: null, isError: false } },
+    { operation: 'account', sequence: 5, status: 'passed', value: identity }
+  ])
+  assert.equal(browser.button('connect-temple').disabled, true)
+  await assert.rejects(machine.api.invoke('connect-temple'), /Action unavailable/)
+})
+
+test('request types hide Temple pairing outside custom mode and report a returned broadcast hash', async () => {
+  const browser = requests(false, async () => 'operation hash')
+  await browser.api.invoke('permission')
+  assert.equal(browser.button('connect-temple').hidden, true)
+  assert.equal(browser.button('connect-temple').disabled, true)
+  await assert.rejects(browser.api.invoke('connect-temple'), /Action unavailable/)
+  await browser.api.invoke('operation')
+  assert.deepEqual(JSON.parse(browser.result.textContent), {
+    operation: 'operation', sequence: 2, status: 'passed', value: { broadcastHash: 'operation hash' }
+  })
 })

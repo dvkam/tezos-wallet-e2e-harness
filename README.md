@@ -17,6 +17,8 @@ The [verification guide](docs/verification.md) covers setup, Tezbox transfers, r
 
 For the read-only Shadownet prerequisite, run `npm run shadownet:preflight` and `xvfb-run -a npm run temple:shadownet:network -- --lane candidate`. See [the Shadownet guide](docs/shadownet.md) for RPC checks, network evidence and the funded-account TODO before live transfers.
 
+`xvfb-run -a npm run temple:requests -- --lane candidate` sends Temple RAW and OPERATION sign requests and a rejected operation request, with no chain or funds. See [request types](docs/request-types.md).
+
 ## Drive the test dApps
 
 Once the page is ready, `window.dappApi` exposes the same actions as the page's buttons. Read `actions` to discover IDs, `getState()` for control availability and the latest result, and `subscribe(listener)` to observe changes (it returns an unsubscribe function). Call `await window.dappApi.invoke('account')` on the mainnet page, or use `page.evaluate` from Playwright.
