@@ -15,6 +15,8 @@ Commands default to the locked stable graph. Add `-- --lane candidate` to test t
 
 The [verification guide](docs/verification.md) covers setup, Tezbox transfers, reports and screenshot traces. The [comparison guide](docs/published-comparison.md) lists exact package versions and commands for each lane. Current observations include a stable disconnect hang and candidate wallet-health and signing-metadata findings. They do not establish a clean release baseline.
 
+For the read-only Shadownet prerequisite, run `npm run shadownet:preflight` and `xvfb-run -a npm run temple:shadownet:network -- --lane candidate`. See [the Shadownet guide](docs/shadownet.md) for RPC checks, network evidence and the funded-account TODO before live transfers.
+
 ## Drive the test dApps
 
 Once the page is ready, `window.dappApi` exposes the same actions as the page's buttons. Read `actions` to discover IDs, `getState()` for control availability and the latest result, and `subscribe(listener)` to observe changes (it returns an unsubscribe function). Call `await window.dappApi.invoke('account')` on the mainnet page, or use `page.evaluate` from Playwright.
@@ -33,5 +35,7 @@ npm run consumer:check -- --lane candidate
 These are also the Actions matrix commands. They verify the harness without a browser or Docker; they do not simulate wallet approvals. See [the verification scope](docs/verification-properties.md).
 
 The [Kukai lifecycle diagnostic](docs/kukai.md) runs a pinned source build through real P2P approvals. It retains wallet service failures and does not establish a clean release baseline.
+
+The [Umami diagnostics](docs/umami.md) run the unchanged desktop wallet through public pairing and approval flows. The earlier recovery stalls came from the driver exceeding the Beacon dApp SDK's request rate limit; with paced requests, attempts complete all nine steps. Runs still exit nonzero on two wallet request errors, so this is diagnostic coverage.
 
 The [proposal](proposal.md) describes other wallets and planned coverage.

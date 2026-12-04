@@ -1,6 +1,7 @@
 import type { MainnetApi } from './mainnet-ui.ts'
 import type { P2PPairingState } from './p2p-pairing.ts'
 import type { SandboxApi } from './sandbox-ui.ts'
+import type { ShadownetApi } from './shadownet-ui.ts'
 
 export interface ControlState {
   readonly disabled: boolean
@@ -22,7 +23,7 @@ export interface UiApi<Action extends string, Result> {
 
 declare global {
   interface Window {
-    dappApi?: MainnetApi | SandboxApi
+    dappApi?: MainnetApi | SandboxApi | ShadownetApi
   }
 }
 

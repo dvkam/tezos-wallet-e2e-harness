@@ -5,10 +5,12 @@ import { test } from 'node:test'
 import ts from 'typescript'
 import { mainnetActions } from '../src/mainnet-ui.ts'
 import { sandboxActions } from '../src/sandbox-ui.ts'
+import { shadownetActions } from '../src/shadownet-ui.ts'
 
 const actionsByPage: Readonly<Record<string, readonly string[]>> = {
   'index.html': mainnetActions,
-  'sandbox.html': sandboxActions
+  'sandbox.html': sandboxActions,
+  'shadownet.html': shadownetActions
 }
 
 const inspectHtml = `

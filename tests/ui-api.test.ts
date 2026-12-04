@@ -2,10 +2,12 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { setImmediate } from 'node:timers/promises'
 import type { NetworkType, PermissionScope } from '@ecadlabs/beacon-types'
+import { shadownet } from '../lib/shadownet.ts'
 import { createMainnetApi } from '../src/mainnet-ui.ts'
 import { createP2PPairing } from '../src/p2p-pairing.ts'
 import { sandboxChain } from '../src/sandbox-chain.ts'
 import { createSandboxApi } from '../src/sandbox-ui.ts'
+import { createShadownetApi } from '../src/shadownet-ui.ts'
 import { createTemplePairing } from '../src/temple-pairing.ts'
 import { stateUpdates, type UiApi } from '../src/ui-api.ts'
 import { bindUi } from '../src/ui-binding.ts'
@@ -302,4 +304,79 @@ test('sandbox rechecks account network and chain before calling the transfer ada
   })
   assert.deepEqual(wrongGenesis.calls, ['permission'])
   await assert.rejects(wrongGenesis.api.invoke('transfer'), /Action unavailable/)
+})
+
+const shadownetNetwork = { ...network, name: 'Shadownet read-only' }
+
+function shadownetPreflight(
+  overrides: Partial<Parameters<typeof createShadownetApi>[0]> = {}
+) {
+  const calls: string[] = []
+  const pairing = createTemplePairing(peer => { calls.push(peer) })
+  let approve: (() => void) | undefined
+  const api = createShadownetApi({
+    getChainId: async () => { calls.push('chain'); return shadownet.id },
+    getGenesis: async () => { calls.push('genesis'); return shadownet.genesis },
+    requestPermissions: () => {
+      calls.push('permission')
+      pairing.prepare('Shadownet peer')
+      return new Promise<void>(resolve => { approve = resolve })
+    },
+    activeAccount: async () => ({ network: shadownetNetwork }),
+    getAddress: async () => account.address,
+    ...overrides
+  }, pairing)
+  return {
+    api, calls, ...bind(api),
+    approve() {
+      assert.ok(approve)
+      approve()
+    }
+  }
+}
+
+test('Shadownet permission and pairing share one click and machine path with no transfer action', async () => {
+  const browser = shadownetPreflight()
+  const machine = shadownetPreflight()
+  assert.deepEqual(machine.api.actions, ['permission', 'connect-temple'])
+  assert.equal(browser.button('connect-temple').disabled, true)
+  await assert.rejects(machine.api.invoke('connect-temple'), /Action unavailable/)
+
+  browser.button('permission').click()
+  const permission = machine.api.invoke('permission')
+  assert.equal(browser.button('permission').disabled, true)
+  await assert.rejects(machine.api.invoke('permission'), /Action unavailable/)
+  await setImmediate()
+  assert.equal(browser.button('connect-temple').disabled, false)
+  browser.button('connect-temple').click()
+  await machine.api.invoke('connect-temple')
+  assert.equal(browser.button('connect-temple').disabled, true)
+  await assert.rejects(machine.api.invoke('connect-temple'), /Action unavailable/)
+  browser.approve()
+  machine.approve()
+  await permission
+
+  assert.deepEqual(browser.calls, ['chain', 'genesis', 'permission', 'Shadownet peer'])
+  assert.deepEqual(browser.calls, machine.calls)
+  assert.deepEqual(browser.api.getState(), machine.api.getState())
+  assert.equal(browser.result.textContent, machine.result.textContent)
+  assert.deepEqual(JSON.parse(browser.result.textContent), {
+    status: 'passed', address: account.address, network: shadownetNetwork
+  })
+  await assert.rejects(machine.api.invoke('permission'), /Action unavailable/)
+})
+
+test('Shadownet checks chain ID and genesis before requesting wallet permission', async () => {
+  for (const overrides of [
+    { getChainId: async () => 'wrong chain' },
+    { getGenesis: async () => 'wrong genesis' }
+  ]) {
+    const browser = shadownetPreflight(overrides)
+    await browser.api.invoke('permission')
+    assert.equal(browser.calls.includes('permission'), false)
+    assert.deepEqual(JSON.parse(browser.result.textContent), {
+      status: 'rejected', error: { name: 'Error', message: 'Unexpected dApp chain identity' }
+    })
+    await assert.rejects(browser.api.invoke('permission'), /Action unavailable/)
+  }
 })
