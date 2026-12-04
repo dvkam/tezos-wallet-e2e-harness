@@ -6,6 +6,7 @@ import path from 'node:path'
 import { z } from 'zod'
 import { observeSandboxHealth } from './sandbox-health'
 import { deriveAddress, verifySignature } from '../lib/oracle.ts'
+import { afterCleanup } from '../lib/after-cleanup.ts'
 
 const fixture=z.object({mnemonic:z.string(),address:z.string(),publicKey:z.string(),payload:z.string()}).parse(JSON.parse(await readFile('fixtures/account.json','utf8')))
 const account={address:fixture.address,publicKey:fixture.publicKey,network:'mainnet'}
@@ -170,22 +171,25 @@ test('Kukai real P2P permission, signing and disconnect',async({},info)=>{
     }
     throw error
   }finally{
-    try{if(tracing)await context.tracing.stop({path:info.outputPath('trace.zip')})}
-    finally{
-      try{await context.close()}
-      finally{await rm(profile,{recursive:true,force:true})}
-    }
-    measurement.health=health?.()
-    measurement.phase=phase
-    // Include the just-written measurement in the scan, not only trace resources.
-    measurement.secretScan={status:'failed'}
-    await writeFile(info.outputPath('measurement.json'),JSON.stringify(measurement,null,2))
-    const scan=spawnSync('python3',['scripts/scan-wallet-evidence.py',info.outputDir],{
-      input:JSON.stringify([password,fixture.mnemonic]),encoding:'utf8'
+    await afterCleanup(async()=>{
+      try{if(tracing)await context.tracing.stop({path:info.outputPath('trace.zip')})}
+      finally{
+        try{await context.close()}
+        finally{await rm(profile,{recursive:true,force:true})}
+      }
+    },async()=>{
+      measurement.health=health?.()
+      measurement.phase=phase
+      // Include the just-written measurement in the scan, not only trace resources.
+      measurement.secretScan={status:'failed'}
+      await writeFile(info.outputPath('measurement.json'),JSON.stringify(measurement,null,2))
+      const scan=spawnSync('python3',['scripts/scan-wallet-evidence.py',info.outputDir],{
+        input:JSON.stringify([password,fixture.mnemonic]),encoding:'utf8'
     })
     measurement.secretScan={status:scan.status===0?'passed':'failed'}
     await writeFile(info.outputPath('measurement.json'),JSON.stringify(measurement,null,2))
     if(scan.status===0)await info.attach('measurement',{path:info.outputPath('measurement.json'),contentType:'application/json'})
     if(scan.status!==0)throw new Error('Secret scan failed; evidence must remain private')
+    })
   }
 })
