@@ -24,4 +24,8 @@ npm run consumer:check -- --lane candidate
 
 These are also the Actions matrix commands. They verify the harness without a browser or Docker; they do not simulate wallet approvals. See [the verification scope](docs/verification-properties.md).
 
+## Measure dApp wire bytes
+
+After installing Playwright Chromium, run `npm run build` and `npm run wire:measure`. The benchmark opens each page in a fresh Chromium browser, with normal browser compression negotiation, against the same preview server as the Temple runner. It reports exact browser-to-preview TCP payload totals (both directions) and CDP request details. The totals do not include TCP/IP overhead, browser background traffic, wallet workflows, or sandbox RPC calls.
+
 The [proposal](proposal.md) describes other wallets and planned coverage.
