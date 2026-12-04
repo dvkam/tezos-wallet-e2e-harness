@@ -28,14 +28,28 @@ declare global {
 
 export function stateUpdates<State>(getState: () => State) {
   const listeners = new Set<(state: State) => void>()
+  let publishing = false
+  let dirty = false
   return {
     subscribe(listener: (state: State) => void) {
       listeners.add(listener)
       return () => { listeners.delete(listener) }
     },
     publish() {
-      const state = getState()
-      for (const listener of listeners) listener(state)
+      dirty = true
+      if (publishing) return
+      publishing = true
+      try {
+        while (dirty) {
+          dirty = false
+          const state = getState()
+          for (const listener of [...listeners]) {
+            if (listeners.has(listener)) listener(state)
+          }
+        }
+      } finally {
+        publishing = false
+      }
     }
   }
 }

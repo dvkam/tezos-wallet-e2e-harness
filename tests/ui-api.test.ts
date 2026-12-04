@@ -7,7 +7,7 @@ import { createP2PPairing } from '../src/p2p-pairing.ts'
 import { sandboxChain } from '../src/sandbox-chain.ts'
 import { createSandboxApi } from '../src/sandbox-ui.ts'
 import { createTemplePairing } from '../src/temple-pairing.ts'
-import type { UiApi } from '../src/ui-api.ts'
+import { stateUpdates, type UiApi } from '../src/ui-api.ts'
 import { bindUi } from '../src/ui-binding.ts'
 
 class Button extends EventTarget {
@@ -45,7 +45,7 @@ function bind<Action extends string, Result>(api: UiApi<Action, Result>) {
 }
 
 const account = { address: 'test address', publicKey: 'test key', network: 'mainnet' as NetworkType }
-function mainnet() {
+function mainnet(beforeBind?: (api: ReturnType<typeof createMainnetApi>) => void) {
   const paired: string[] = []
   const pairing = createTemplePairing(payload => { paired.push(payload) })
   let active: typeof account | null = null
@@ -64,7 +64,8 @@ function mainnet() {
     disconnect: async () => { calls.push('disconnect'); active = null },
     activeAccount: async () => { calls.push('account'); return active }
   }, pairing)
-  return { api, paired, calls, ...bind(api) }
+  beforeBind?.(api)
+  return { api, pairing, paired, calls, ...bind(api) }
 }
 
 test('mainnet buttons and direct invocation share calls, controls, and sequenced result history', async () => {
@@ -127,6 +128,44 @@ test('Temple pairing is hidden in default mode and consumes one payload per read
   pairing.connectTemple()
   assert.deepEqual(states, [false, true, false, true])
   assert.deepEqual(sent, ['first', 'second'])
+})
+
+test('a subscriber that immediately connects Temple leaves later subscribers and the button disabled', async () => {
+  let connect: Promise<void> | undefined
+  const browser = mainnet(api => {
+    api.subscribe(state => {
+      if (!state.controls['connect-temple'].disabled) connect = api.invoke('connect-temple')
+    })
+  })
+  const later: boolean[] = []
+  browser.api.subscribe(state => later.push(state.controls['connect-temple'].disabled))
+
+  browser.pairing.prepare('ready peer')
+  assert.ok(connect)
+  await connect
+  assert.deepEqual(browser.paired, ['ready peer'])
+  assert.equal(browser.api.getState().controls['connect-temple'].disabled, true)
+  assert.deepEqual(later, [false, true])
+  assert.equal(browser.button('connect-temple').disabled, true)
+})
+
+test('state notifications coalesce nested publishes and skip listeners removed mid-cycle', () => {
+  let current = 0
+  const updates = stateUpdates(() => current)
+  updates.subscribe(state => {
+    if (state !== 0) return
+    unsubscribe()
+    current = 1
+    updates.publish()
+    current = 2
+    updates.publish()
+  })
+  const unsubscribe = updates.subscribe(() => assert.fail('Unsubscribed listener was notified'))
+  const later: number[] = []
+  updates.subscribe(state => later.push(state))
+
+  updates.publish()
+  assert.deepEqual(later, [0, 2])
 })
 
 test('P2P permission resets and publishes the pairing descriptor through either interaction path', async () => {
