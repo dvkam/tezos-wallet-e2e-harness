@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url'
 
 const host = '127.0.0.1'
 const root = fileURLToPath(new URL('../', import.meta.url))
-const sandboxQuery = new URLSearchParams({
+const networkQuery = new URLSearchParams({
   picker: 'custom', extensionId: 'a'.repeat(32), rpc: 'http://127.0.0.1:18999', mode: 'network'
 })
 
@@ -111,7 +111,9 @@ async function measure(previewPort, route) {
 const preview = await startPreview()
 try {
   const loads = []
-  for (const route of ['/', '/sandbox.html?' + sandboxQuery]) loads.push(await measure(preview.port, route))
+  for (const route of ['/', '/sandbox.html?' + networkQuery, '/shadownet.html?' + networkQuery]) {
+    loads.push(await measure(preview.port, route))
+  }
   console.log(JSON.stringify({ scope: 'browser-to-preview TCP payload', loads }, null, 2))
 } finally {
   await preview.close()

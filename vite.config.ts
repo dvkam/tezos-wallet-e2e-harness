@@ -5,6 +5,6 @@ import { precompressedAssets } from './scripts/precompressed-assets.ts'
 export default defineConfig({
   plugins: [externalizeInlineImages(), precompressedAssets()],
   build: {
-    rolldownOptions: { input: ['index.html', 'sandbox.html'] }
+    rolldownOptions: { input: ['index.html', 'sandbox.html', 'shadownet.html'] }
   }
 })
