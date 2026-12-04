@@ -15,8 +15,13 @@ const sandboxRun = mode === 'network' || mode === 'transfer' ? randomUUID() : un
 let workspace
 let sandboxAttempted = false
 const repeats = mode === 'lifecycle' ? 3 : 1
-const playwrightArgs = mode === 'lifecycle' ? ['test']
-  : ['test', mode === 'shadownet-network' ? '--config=playwright.shadownet.config.ts' : '--config=playwright.sandbox.config.ts']
+// Every non-lifecycle mode writes one evidence file that its own verdict checks.
+const evidenceModes = {
+  'shadownet-network': { config: 'shadownet', prefix: 'temple-shadownet-', file: 'shadownet.json', verdict: 'shadownet-verdict.ts', name: 'shadownetVerdict', key: 'shadownet' },
+  requests: { config: 'requests', prefix: 'temple-requests-', file: 'requests.json', verdict: 'requests-verdict.ts', name: 'requestsVerdict', key: 'requests' }
+}
+const evidenceMode = evidenceModes[mode]
+const playwrightArgs = mode === 'lifecycle' ? ['test'] : ['test', '--config=playwright.' + (evidenceMode?.config ?? 'sandbox') + '.config.ts']
 
 await mkdir('reports', { recursive: true })
 const directory = await mkdtemp(path.resolve('reports', 'temple-' + mode + '-'))
@@ -191,18 +196,19 @@ try {
       try {
         const artifacts = path.join(directory, 'artifacts')
         const entries = await readdir(artifacts, { withFileTypes: true })
-        const candidates = entries.filter(entry => entry.isDirectory() && entry.name.startsWith(mode === 'shadownet-network' ? 'temple-shadownet-' : 'temple-sandbox-'))
+        const candidates = entries.filter(entry => entry.isDirectory() && entry.name.startsWith(evidenceMode?.prefix ?? 'temple-sandbox-'))
         if (candidates.length !== 1) throw new Error('Expected one network evidence directory')
-        const evidence = JSON.parse(await readFile(path.join(artifacts, candidates[0].name, mode === 'shadownet-network' ? 'shadownet.json' : 'sandbox.json'), 'utf8'))
-        const { sandboxVerdict } = await import(pathToFileURL(path.join(workspace, 'scripts/sandbox-verdict.ts')).href)
-        if (mode === 'shadownet-network') {
-          const { shadownetVerdict } = await import(pathToFileURL(path.join(workspace, 'scripts/shadownet-verdict.ts')).href)
-          report.shadownet = shadownetVerdict(evidence)
-        } else report.sandbox = sandboxVerdict(evidence, mode)
-        if ((report.shadownet ?? report.sandbox).workflow === 'failed' && !workflowError) throw new Error('Sandbox workflow failed')
+        const evidence = JSON.parse(await readFile(path.join(artifacts, candidates[0].name, evidenceMode?.file ?? 'sandbox.json'), 'utf8'))
+        if (evidenceMode) {
+          const verdicts = await import(pathToFileURL(path.join(workspace, 'scripts', evidenceMode.verdict)).href)
+          report[evidenceMode.key] = verdicts[evidenceMode.name](evidence)
+        } else {
+          const { sandboxVerdict } = await import(pathToFileURL(path.join(workspace, 'scripts/sandbox-verdict.ts')).href)
+          report.sandbox = sandboxVerdict(evidence, mode)
+        }
+        if (report[evidenceMode?.key ?? 'sandbox'].workflow === 'failed' && !workflowError) throw new Error('Sandbox workflow failed')
       } catch (error) {
-        if (mode === 'shadownet-network') report.shadownetEvidenceError = String(error)
-        else report.sandboxEvidenceError = String(error)
+        report[(evidenceMode?.key ?? 'sandbox') + 'EvidenceError'] = String(error)
         if (!workflowError) workflowError = error
       }
     }
@@ -214,7 +220,7 @@ try {
       throw workflowError
     }
     report.stage = mode
-    report.status = report.lifecycle?.status ?? report.shadownet?.status ?? report.sandbox?.status ?? 'failed'
+    report.status = report.lifecycle?.status ?? report.shadownet?.status ?? report.requests?.status ?? report.sandbox?.status ?? 'failed'
     if (report.status !== 'workflow-passed') {
       console.error(report.status + '. See the separate workflow and health results in ' + directory)
       process.exitCode = 1
