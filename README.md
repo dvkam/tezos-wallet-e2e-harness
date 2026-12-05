@@ -22,7 +22,7 @@ xvfb-run -a npm run temple:requests -- --lane candidate
 npm run shadownet:preflight && xvfb-run -a npm run temple:shadownet:network -- --lane candidate
 ```
 
-For release qualification, [declare and evaluate the Temple release matrix](docs/release-matrix.md) rather than treating successful harness checks as a release pass.
+For full setup, lane updates, workflows, exit codes, and known baseline findings, see [the maintainer runbook](docs/verification.md). For release qualification, [declare and evaluate the Temple release matrix](docs/release-matrix.md) rather than treating successful harness checks as a release pass.
 
 If you prepared Kukai with an older version of this harness, rerun `npm run kukai:acquire` to regenerate the manifest in code-unit order.
 
