@@ -9,18 +9,25 @@ import { publishAdapterResult } from './adapter-publication.mjs'
 import { cleanupOwnedBrowsers } from './adapter-cleanup.mjs'
 import path from 'node:path'
 import { parseRunArgs, prepareWorkspace } from './consumer-workspace.mjs'
+import { kukaiHostedOrigin } from '../lib/kukai-hosted-origin.mjs'
 
 const sourceRoot = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
 process.chdir(sourceRoot)
-const wallet = process.argv[2]
-if (!['kukai', 'umami'].includes(wallet)) throw new Error('Expected kukai or umami')
+const adapter = process.argv[2]
+if (!['kukai', 'kukai-hosted', 'umami'].includes(adapter)) throw new Error('Expected kukai, kukai-hosted, or umami')
+const hosted = adapter === 'kukai-hosted'
+const wallet = hosted ? 'kukai' : adapter
 const { lane } = parseRunArgs(['lifecycle', ...process.argv.slice(3)])
 await mkdir('reports', { recursive: true })
-const directory = await mkdtemp(path.resolve('reports', wallet + '-lifecycle-'))
+const directory = await mkdtemp(path.resolve('reports', adapter + '-lifecycle-'))
 const profiles = path.join(directory, 'profiles')
 const artifactRoot = path.resolve(process.env.WALLET_ARTIFACT_ROOT ?? '.artifacts')
 const report = { status: 'running', wallet, lane, node: process.version,
   os: { type: os.type(), release: os.release(), architecture: os.arch() } }
+if (hosted) {
+  report.distribution = 'hosted'
+  report.walletOrigin = kukaiHostedOrigin
+}
 console.log('Report directory: ' + directory)
 let workspace
 let temporaryDirectory
@@ -44,7 +51,7 @@ process.on('SIGTERM', interrupt)
 const env = () => ({ ...process.env, WALLET_REPORT_DIR: directory, WALLET_PROFILE_ROOT: profiles,
   ...(temporaryDirectory ? { TMPDIR: temporaryDirectory } : {}),
   WALLET_ARTIFACT_ROOT: artifactRoot, WALLET_APP_ORIGIN: report.appOrigin ?? '',
-  KUKAI_WALLET_ORIGIN: report.walletOrigin ?? '' })
+  KUKAI_WALLET_ORIGIN: report.walletOrigin ?? '', KUKAI_DISTRIBUTION: hosted ? 'hosted' : 'pinned' })
 async function run(stage, command, args) {
   if (interrupted) throw new Error('Run interrupted')
   report.stage = stage
@@ -101,7 +108,7 @@ try {
   const git = (...args) => promisify(execFile)('git', args, { cwd: sourceRoot })
   report.harnessCommit = (await git('rev-parse', 'HEAD')).stdout.trim()
   report.dirtySource = Boolean((await git('status', '--porcelain')).stdout.trim())
-  report.artifact = await verifyArtifact()
+  if (!hosted) report.artifact = await verifyArtifact()
   const prepared = await prepareWorkspace({ sourceRoot, lane, reportDirectory: directory,
     extraRootFiles: ['playwright.' + wallet + '.config.ts'] })
   workspace = prepared.workspace
@@ -112,17 +119,19 @@ try {
   await run('installed graph', process.execPath, ['scripts/verify-installed.ts', lane, path.join(directory, 'installed-graph.json'), '--browser'])
   await run('build', 'npm', ['run', 'build'])
   report.appOrigin = await startServer('scripts/temple-preview.mjs', workspace)
-  if (wallet === 'kukai') report.walletOrigin = await startServer('scripts/kukai-serve.mjs', sourceRoot)
+  if (wallet === 'kukai' && !hosted) report.walletOrigin = await startServer('scripts/kukai-serve.mjs', sourceRoot)
   try {
     await run('lifecycle', 'node_modules/.bin/playwright', ['test', '--config=playwright.' + wallet + '.config.ts'])
   } catch (error) { report.workflowError = String(error) }
   report.attempts = await measurements()
   const { stats } = JSON.parse(await readFile(path.join(directory, 'playwright.json'), 'utf8'))
   report.stats = stats
-  const module = await import(pathToFileURL(path.join(workspace, 'scripts', wallet + '-verdict.ts')).href)
-  report.lifecycle = module[wallet + 'Verdict'](report.attempts, stats)
-  report.artifactAfter = await verifyArtifact()
-  if (JSON.stringify(report.artifact) !== JSON.stringify(report.artifactAfter)) throw new Error('Wallet artifact changed during run')
+  const module = await import(pathToFileURL(path.join(workspace, 'scripts', adapter + '-verdict.ts')).href)
+  report.lifecycle = module[hosted ? 'kukaiHostedVerdict' : wallet + 'Verdict'](report.attempts, stats)
+  if (!hosted) {
+    report.artifactAfter = await verifyArtifact()
+    if (JSON.stringify(report.artifact) !== JSON.stringify(report.artifactAfter)) throw new Error('Wallet artifact changed during run')
+  }
   report.status = report.workflowError ? 'failed' : report.lifecycle.status
 } catch (error) {
   report.status = 'failed'

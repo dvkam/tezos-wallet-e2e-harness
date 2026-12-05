@@ -23,3 +23,53 @@ manifest metadata, produced
 for A and
 `657768c32d6d228e00d0a4f427775f6e72d7349b6287338ce927773f93d4f042`
 for B. Neither hash is used as a canonical pin.
+
+## Pinned lifecycle health (#15)
+
+On December 5, 2026, the same verified Build A was used with stable and
+candidate dApp graphs (Chromium 156.0.8078.4). Each graph completed three full
+lifecycle attempts with no skips or retries, including the exact independent
+signature and changed-payload checks. Both batches exited 1 with
+`workflow-passed-with-wallet-findings`: the dApp was clean, but every attempt
+had the same nine wallet findings. Keep this coverage diagnostic.
+
+- **Attributed: wallet startup discovers retired relay endpoints.** Each attempt
+  got `net::ERR_NAME_NOT_RESOLVED` and a corresponding console error for
+  `https://beacon-node-1.beacon-server-{1,2,3,4}.papers.tech/_synapse/client/beacon/info`.
+  Kukai's `UriHandlerComponent.connectApp` supplies only an Octez
+  `EUROPE_WEST` override. Embedded Beacon Matrix transport 4.8.0
+  (`P2PCommunicationClient`) merges that override into its defaults and probes
+  the four remaining regions during fresh startup. Independent host lookups
+  also failed for those four names; an Octez control resolved and the browser
+  traces showed successful Octez logins and syncs.
+- **Unresolved: Beacon v3 disconnect envelope.** In all six traces,
+  `TypeError: Cannot read properties of undefined (reading 'type')` occurred
+  391–511 ms after the API disconnect action. The built wallet's stack is
+  `main.7b183eb9632f11ed.js:1:1262632` (through `handleResponse` at
+  `:1:1263261`), which is the embedded wallet SDK 4.8.0
+  `WalletClient.connect` branch reading `typedMessage.message.type` for v3.
+  Both dApp graphs' `Client.sendDisconnectToPeer` serialize `peer.version`
+  with a top-level `type` and no nested `message`, the leading explanation.
+  Traces do not contain the decrypted message at dispatch, so its sender and
+  shape were not confirmed directly. The error is not evidence that local
+  account clearing or the exact signature failed.
+
+The owners should first reproduce the retired-region probe in a matrix
+configuration test and the version-3 disconnect in a cross-SDK message contract
+test. Any modified wallet build must be recorded separately from the unchanged
+control. Neither finding is filtered or allowlisted.
+
+## Transfer coverage (#21)
+
+The pinned production build cannot be used as a Tezbox wallet. Angular
+`production` loads `environment.prod.ts`, which re-exports the mainnet
+constants. `UriHandlerComponent.handleBeaconMessage` rejects permission or
+operation requests whose network name differs from that configured network,
+and `OperationService` uses configured mainnet RPC URLs, not the incoming
+permission's RPC URL. Renaming the test chain to mainnet or intercepting its URLs
+would not prove that the wallet chose Tezbox. A separate, explicitly configured
+and hashed custom-network distribution is needed before wiring the shared
+transfer oracle. No transfer or approval was attempted against mainnet.
+
+Shadownet is blocked by lifecycle health and the absence of a dedicated funded
+test signer. The public fixture must not be funded or used for live transfers.
