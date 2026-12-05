@@ -29,6 +29,10 @@ export const umamiMeasurementSchema = z.object({
   workflow: z.enum(['passed', 'failed']), stage: z.string(), steps: z.array(z.string()),
   artifact: umamiArtifactSchema.optional(), walletRuntimeVersion: z.string().optional(),
   consumerBrowserVersion: z.string().optional(), account: identity.optional(),
+  beaconRequests: z.array(z.object({
+    operation: z.enum(['permission', 'sign']), status: z.enum(['passed', 'rejected']),
+    requestId: z.string().min(1), responseId: z.string().min(1)
+  })).optional(),
   signedRequests: z.array(z.object({ id: z.string().min(1), signature: z.string(), requestedPayload: z.string(), signingType: z.unknown() })),
   signingTypeContract: z.object({ expected: z.literal('micheline'), observed: z.unknown() }).optional(),
   disconnectContract: z.object({ status: z.literal('passed'), accountAfterReload: z.null() }).optional(),
@@ -60,6 +64,14 @@ export function umamiVerdict(values: unknown, stats: unknown) {
         attempt.signedRequests.some(request => request.requestedPayload !== fixture.payload ||
           !verifySignature(fixture.payload, fixture.publicKey, request.signature) ||
           verifySignature(fixture.payload.slice(0, -2) + '00', fixture.publicKey, request.signature))) reasons.push('Missing or invalid independent signature evidence')
+    const requests = attempt.beaconRequests ?? []
+    const order = ['permission:rejected', 'permission:passed', 'sign:passed', 'permission:passed',
+      'sign:rejected', 'permission:passed', 'sign:passed']
+    if (requests.length !== order.length || new Set(requests.map(request => request.requestId)).size !== requests.length ||
+        requests.some((request, index) => request.requestId !== request.responseId ||
+          request.operation + ':' + request.status !== order[index]) ||
+        requests[2]?.responseId !== attempt.signedRequests[0]?.id ||
+        requests[6]?.responseId !== attempt.signedRequests[1]?.id) reasons.push('Missing, mismatched, or stale Beacon request correlation')
     if (!attempt.disconnectContract || !attempt.signingRejectionContract ||
         !attempt.recoveryAfterSigningRejection || attempt.recoveryAfterSigningRejection.account.address !== fixture.address ||
         attempt.recoveryAfterSigningRejection.account.publicKey !== fixture.publicKey) reasons.push('Missing rejection or disconnect recovery evidence')
