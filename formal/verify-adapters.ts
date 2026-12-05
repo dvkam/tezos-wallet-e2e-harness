@@ -40,7 +40,7 @@ const controls = [
     () => { const v = cleanKukaiAttempts(); v[1].attempt = 0; return [v, completeStats] }],
   ["!verifySignature(fixture.payload, attempt.account.publicKey, attempt.signed.response.signature)", 'false', 'signature',
     () => { const v = cleanKukaiAttempts(); v[0].signed.response.signature = 'invalid'; return [v, completeStats] }],
-  ["attempts.some(value => value.health.wallet.status !== 'clean')", 'false', 'wallet health',
+  ['hasBlockingWalletFindings(findings)', 'false', 'wallet health',
     () => { const v = cleanKukaiAttempts(); v[0].health.wallet.status = 'degraded'; v[0].health.wallet.findings.push({kind:'console-error',detail:'control'}); return [v,completeStats] }]
 ] as const
 for (const [needle, replacement, name, data] of controls) {
@@ -53,6 +53,7 @@ for (const [needle, replacement, name, data] of controls) {
       'const fixture = ' + JSON.stringify(cleanKukaiAttempts()[0].account).replace(/}$/, ',"payload":' + JSON.stringify(cleanKukaiAttempts()[0].signed.requestedPayload) + '}'))
     .replace("from '../lib/oracle.ts'", "from " + JSON.stringify(new URL('../lib/oracle.ts', import.meta.url).href))
     .replace("from './lifecycle-verdict.ts'", "from " + JSON.stringify(new URL('../scripts/lifecycle-verdict.ts', import.meta.url).href))
+    .replace("from './ambient-findings.ts'", "from " + JSON.stringify(new URL('../scripts/ambient-findings.ts', import.meta.url).href))
   const module: { kukaiVerdict: typeof kukaiVerdict } =
     await import('data:text/javascript;base64,' + Buffer.from(stripTypeScriptTypes(source)).toString('base64'))
   const [values, stats] = data()

@@ -127,15 +127,15 @@ function normalizeLifecycleVerdict(value: unknown) {
 function workflowEvidence(row: Row, result: z.infer<typeof runnerResult>, artifact: unknown) {
   const mode = row.mode
   if (mode === 'lifecycle') {
-    const verdict = lifecycleVerdict(artifact, result.stats)
+    const verdict = lifecycleVerdict(artifact, result.stats, result.wallet.sha256)
     const consistent = isDeepStrictEqual(sortLifecycleAttempts(artifact), sortLifecycleAttempts(result.lifecycleAttempts)) &&
       isDeepStrictEqual(normalizeLifecycleVerdict(verdict), normalizeLifecycleVerdict(result.lifecycle))
     return {
-      protocol: verdict.attempts.every(attempt => attempt.signingTypeContract.observed === attempt.signingTypeContract.expected) ? 'passed' : 'failed',
+      protocol: verdict.findings.protocol.length ? 'failed' : 'passed',
       operation: 'not-applicable',
       wallet: sideHealth(verdict.attempts.map(attempt => attempt.health.wallet)),
       dapp: sideHealth(verdict.attempts.map(attempt => attempt.health.dapp)),
-      rpc: 'not-applicable', status: verdict.status, consistent
+      rpc: 'not-applicable', status: verdict.status, consistent, findings: verdict.findings
     }
   }
   if (mode === 'requests') {
@@ -248,6 +248,7 @@ export function releaseVerdict(plan: ReleasePlan, evidence: ReleaseEvidence[], l
       const dimensions = workflowEvidence(row, result, loaded.artifact)
       if (!dimensions.consistent) reasons.push('Runner verdict disagrees with its artifact')
       if (dimensions.status !== 'workflow-passed' || result.status !== dimensions.status) reasons.push('Runner did not report a clean workflow pass')
+      if (dimensions.findings && !dimensions.findings.baselineMatched) reasons.push('No ambient baseline matches the wallet artifact')
       if (dimensions.rpc === 'degraded') reasons.push('RPC evidence is missing or degraded')
       if (['conflicting', 'unresolved', 'not-proven'].includes(dimensions.operation)) reasons.push('Operation evidence is ' + dimensions.operation)
       const hash = row.mode === 'transfer' ? sandboxArtifact.parse(loaded.artifact).confirmedTransfer?.hash : undefined

@@ -1,0 +1,38 @@
+[
+  {
+    "wallet": "temple",
+    "artifactSha256": "6ec9e871d41cefc3458c9b669fd32232450f8766ea71fd77f57fd0505ae1fdd4",
+    "evidence": "docs/ambient-baseline.md, Temple candidate observation",
+    "rules": [
+      { "kind": "http", "endpoint": "https://share.templewallet.com/v1/referrals-count", "status": 400 },
+      { "kind": "http", "endpoint": "https://bafybeias3cqiwioronoqcncvof5njth2tmtp65cezrlm555xz7nuuw3ifq.ipfs.dweb.link/", "status": 429 },
+      { "kind": "http", "endpoint": "https://bafybeid77y2yzupgfzw5co7sc24p43zlpxzyynptw3uvtb26bvf7ggbatu.ipfs.dweb.link/", "status": 429 }
+    ]
+  },
+  {
+    "wallet": "kukai",
+    "artifactSha256": "56b4024078ea4aa791ee56f82fa4c8648974bcf9e1bf6c8925dd5de3e2e41bf9",
+    "evidence": "docs/kukai.md, pinned lifecycle health, Build A",
+    "rules": [
+      { "kind": "dns", "endpoint": "https://beacon-node-1.beacon-server-1.papers.tech/_synapse/client/beacon/info" },
+      { "kind": "dns", "endpoint": "https://beacon-node-1.beacon-server-2.papers.tech/_synapse/client/beacon/info" },
+      { "kind": "dns", "endpoint": "https://beacon-node-1.beacon-server-3.papers.tech/_synapse/client/beacon/info" },
+      { "kind": "dns", "endpoint": "https://beacon-node-1.beacon-server-4.papers.tech/_synapse/client/beacon/info" }
+    ]
+  },
+  {
+    "wallet": "umami",
+    "artifactSha256": "98c67e59a5f716cef4ea24b5039143fd72ad038dfc21028233210f5252fa5a5f",
+    "evidence": "docs/ambient-baseline.md, Umami candidate observation",
+    "rules": [
+      { "kind": "http", "endpoint": "https://api.mainnet.tzkt.io/v1/delegates", "status": 400 },
+      { "kind": "dns", "endpoint": "https://mainnet.tezos.ecadinfra.com/chains/main/blocks/head/context/constants" },
+      { "kind": "dns", "endpoint": "https://beacon-node-1.beacon-server-1.papers.tech/_synapse/client/beacon/info" },
+      { "kind": "dns", "endpoint": "https://beacon-node-1.beacon-server-2.papers.tech/_synapse/client/beacon/info" },
+      { "kind": "dns", "endpoint": "https://beacon-node-1.beacon-server-3.papers.tech/_synapse/client/beacon/info" },
+      { "kind": "dns", "endpoint": "https://beacon-node-1.beacon-server-4.papers.tech/_synapse/client/beacon/info" },
+      { "kind": "dns", "endpoint": "https://beacon-node-1.diamond.papers.tech/_synapse/client/beacon/info" },
+      { "kind": "dns", "endpoint": "https://beacon-node-1.sky.papers.tech/_synapse/client/beacon/info" }
+    ]
+  }
+]

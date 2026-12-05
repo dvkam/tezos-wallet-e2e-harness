@@ -2,11 +2,12 @@ import { z } from 'zod'
 import fixture from '../fixtures/account.json' with { type: 'json' }
 import { deriveAddress, verifySignature } from '../lib/oracle.ts'
 import { lifecycleSteps } from './lifecycle-verdict.ts'
+import { classifyCapturedFindings, classifyLifecycleFindings, hasBlockingWalletFindings } from './ambient-findings.ts'
 
 export const kukaiSteps = lifecycleSteps
 const side = z.object({
   status: z.enum(['clean', 'failed', 'degraded']),
-  findings: z.array(z.object({ kind: z.string(), detail: z.string(), endpoint: z.string().optional() })),
+  findings: z.array(z.looseObject({ kind: z.string(), detail: z.string(), endpoint: z.string().optional(), method: z.string().optional() })),
   canceledRequests: z.array(z.unknown())
 })
 export const kukaiMeasurement = z.object({
@@ -16,7 +17,8 @@ export const kukaiMeasurement = z.object({
   artifact: z.object({
     verified: z.literal(true),
     sourceCommit: z.literal('1b79adc438dd4b54f1526c489fcd154e1302f802'),
-    manifestSha256: z.string().regex(/^[a-f0-9]{64}$/)
+    manifestSha256: z.string().regex(/^[a-f0-9]{64}$/),
+    filesSha256: z.string().regex(/^[a-f0-9]{64}$/)
   }),
   browserVersion: z.string().min(1),
   account: z.object({
@@ -39,7 +41,8 @@ export function kukaiVerdict(values: unknown, stats: unknown) {
   if (!statistics.safeParse(stats).success) reasons.push('Require three passes with zero skips or retries')
   if (!parsed.success) {
     reasons.push('Missing or invalid complete Kukai evidence: ' + parsed.error.message)
-    return { workflow: 'failed', status: 'diagnostic-failed' as const, attempts: values, reasons }
+    return { workflow: 'failed', status: 'diagnostic-failed' as const, attempts: values, reasons,
+      findings: classifyCapturedFindings('kukai', values) }
   }
   const attempts = parsed.data
   if (new Set(attempts.map(value => value.attempt)).size !== 3) reasons.push('Require three distinct attempt IDs')
@@ -53,11 +56,16 @@ export function kukaiVerdict(values: unknown, stats: unknown) {
       if ((health.status === 'clean') !== (health.findings.length === 0)) reasons.push('Health status disagrees with findings')
     }
   }
-  if (reasons.length) return { workflow: 'failed', status: 'diagnostic-failed' as const, attempts, reasons }
-  const status = attempts.some(value => value.health.dapp.status !== 'clean') ? 'workflow-passed-with-dapp-errors'
-    : attempts.some(value => value.health.wallet.status !== 'clean') ? 'workflow-passed-with-wallet-findings'
+  const contractFindings = attempts.filter(value => value.signed.response.signingType !== 'micheline')
+    .map(value => ({ attempt: value.attempt, source: 'contract' as const,
+      finding: { expected: 'micheline', observed: value.signed.response.signingType ?? null } }))
+  const findings = classifyLifecycleFindings('kukai', attempts.map(value => value.artifact.filesSha256), attempts, contractFindings)
+  if (reasons.length) return { workflow: 'failed', status: 'diagnostic-failed' as const, attempts, reasons, findings }
+  const status = findings.dapp.length ? 'workflow-passed-with-dapp-errors'
+    : hasBlockingWalletFindings(findings) ? 'workflow-passed-with-wallet-findings'
     : attempts.some(value => value.health.unattributed.length > 0) ? 'workflow-passed-with-unattributed-findings'
-    : attempts.some(value => value.signed.response.signingType !== 'micheline') ? 'workflow-passed-with-contract-findings'
+    : contractFindings.length ? 'workflow-passed-with-contract-findings'
+    : !findings.baselineMatched ? 'workflow-passed-without-ambient-baseline'
     : 'workflow-passed'
-  return { workflow: 'passed', status, attempts, reasons }
+  return { workflow: 'passed', status, attempts, reasons, findings }
 }

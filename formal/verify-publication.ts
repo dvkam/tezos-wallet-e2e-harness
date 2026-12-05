@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto'
 import { stripTypeScriptTypes } from 'node:module'
 import { lifecycleVerdict, lifecycleSteps } from '../scripts/lifecycle-verdict.ts'
 import { validateGraph } from '../scripts/consumer-graph.ts'
+import baseline from '../baseline.json' with { type: 'json' }
 
 const paths = ['scripts/lifecycle-verdict.ts', 'scripts/consumer-graph.ts']
 const before = await Promise.all(paths.map(name => readFile(name, 'utf8')))
@@ -34,11 +35,14 @@ function lifecycleCounterexamples(check: typeof lifecycleVerdict) {
         wallet: healthy ? clean : { ...clean, status: 'degraded', findings: ['HTTP error'] }
       }
     }))
-    const expected = count === 3 && !duplicate && dappHealthy && healthy && attributed && contract && statistics && complete
-    let passed = false
-    try { passed = check(values, statistics ? stats : { ...stats, skipped: 1 }).status === 'workflow-passed' } catch {}
-    if (passed !== expected) counterexamples++
-    checked++
+    for (const artifact of [baseline.wallet.sha256, 'a'.repeat(64)]) {
+      const expected = count === 3 && !duplicate && dappHealthy && healthy && attributed && contract &&
+        statistics && complete && artifact === baseline.wallet.sha256
+      let passed = false
+      try { passed = check(values, statistics ? stats : { ...stats, skipped: 1 }, artifact).status === 'workflow-passed' } catch {}
+      if (passed !== expected) counterexamples++
+      checked++
+    }
   }
   return counterexamples
 }
@@ -76,9 +80,10 @@ assert.equal(lifecycleCounterexamples(lifecycleVerdict), 0)
 assert.equal(graphCounterexamples(validateGraph), 0)
 const controls = [
   { file: 0, before: 'const unattributedErrors = attempts.some(value => value.health.unattributed.length > 0)', after: 'const unattributedErrors = false', kind: 'lifecycle', name: 'ignored unattributed health' },
-  { file: 0, before: "const dappErrors = attempts.some(value => value.health.dapp.status !== 'clean')", after: 'const dappErrors = false', kind: 'lifecycle', name: 'ignored dapp health' },
-  { file: 0, before: "const contractErrors = attempts.some(value => value.signingTypeContract.observed !== value.signingTypeContract.expected)", after: 'const contractErrors = false', kind: 'lifecycle', name: 'ignored signing contract' },
-  { file: 0, before: "const walletErrors = attempts.some(value => value.health.wallet.status !== 'clean')", after: 'const walletErrors = false', kind: 'lifecycle', name: 'ignored wallet health' },
+  { file: 0, before: 'const dappErrors = findings.dapp.length > 0', after: 'const dappErrors = false', kind: 'lifecycle', name: 'ignored dapp health' },
+  { file: 0, before: 'const contractErrors = contractFindings.length > 0', after: 'const contractErrors = false', kind: 'lifecycle', name: 'ignored signing contract' },
+  { file: 0, before: 'const walletErrors = hasBlockingWalletFindings(findings)', after: 'const walletErrors = false', kind: 'lifecycle', name: 'ignored wallet health' },
+  { file: 0, before: ': !findings.baselineMatched ?', after: ': false ?', kind: 'lifecycle', name: 'ignored wallet artifact baseline' },
   { file: 0, before: 'if (!statistics.safeParse(stats).success)', after: 'if (false)', kind: 'lifecycle', name: 'ignored test statistics' },
   { file: 0, before: 'if (new Set(attempts.map(value => value.attempt)).size !== 3)', after: 'if (false)', kind: 'lifecycle', name: 'duplicate attempts accepted' },
   { file: 1, before: 'if (pkg.version !== expected.version)', after: 'if (false)', kind: 'graph', name: 'installed version mismatch accepted' },
@@ -90,7 +95,8 @@ for (const control of controls) {
   const original = before[control.file]
   assert.ok(original && original.includes(control.before), 'Mutation no longer matches current source: ' + control.name)
   const javascript = stripTypeScriptTypes(original.replace(control.before, control.after)
-    .replace("'zod'", JSON.stringify(import.meta.resolve('zod'))))
+    .replace("'zod'", JSON.stringify(import.meta.resolve('zod')))
+    .replace("'./ambient-findings.ts'", JSON.stringify(new URL('../scripts/ambient-findings.ts', import.meta.url).href)))
   const changed = await import('data:text/javascript;base64,' + Buffer.from(javascript).toString('base64'))
   const failures = control.kind === 'graph' ? graphCounterexamples(changed.validateGraph) : lifecycleCounterexamples(changed.lifecycleVerdict)
   assert.ok(failures > 0, 'Verification missed broken variant: ' + control.name)

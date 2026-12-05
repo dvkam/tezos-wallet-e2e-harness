@@ -99,6 +99,7 @@ test('failed gateway requests count as RPC health, not dApp or wallet health', a
   const handlers = new Map<string, (value: unknown) => void>()
   const context = { on: (event: string, handler: (value: unknown) => void) => { handlers.set(event, handler) } }
   const request = (url: string, origin: string, errorText?: string) => ({
+    method: () => 'GET',
     url: () => url, serviceWorker: () => origin === extensionOrigin ? { url: () => origin + '/background.js' } : null,
     frame: () => ({ url: () => origin + '/' }), isNavigationRequest: () => false, failure: () => errorText ? { errorText } : null
   })

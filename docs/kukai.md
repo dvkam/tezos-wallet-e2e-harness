@@ -59,7 +59,8 @@ had the same nine wallet findings. Keep this coverage diagnostic.
 The owners should first reproduce the retired-region probe in a matrix
 configuration test and the version-3 disconnect in a cross-SDK message contract
 test. Any modified wallet build must be recorded separately from the unchanged
-control. Neither finding is filtered or allowlisted.
+control. The [ambient baseline](ambient-baseline.md) covers the four DNS failures
+for Build A. It does not cover the disconnect error. The reports retain both.
 
 ### Pinned stable pairing observation
 

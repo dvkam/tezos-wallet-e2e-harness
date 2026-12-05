@@ -29,3 +29,16 @@ test('preserves wallet failures and signing metadata findings as non-green resul
   wallet[0].health.wallet.status = 'clean'
   assert.equal(kukaiVerdict(wallet, completeStats).status, 'diagnostic-failed')
 })
+
+test('classifies findings from incomplete attempts without passing the workflow', () => {
+  const attempts = cleanKukaiAttempts()
+  attempts[0].workflow = 'failed'
+  attempts[0].steps.pop()
+  attempts[0].health.wallet.status = 'degraded'
+  const finding = { kind: 'console-error', detail: 'No matching request found!' }
+  attempts[0].health.wallet.findings.push(finding)
+  const result = kukaiVerdict(attempts, { ...completeStats, expected: 2, unexpected: 1 })
+  assert.equal(result.status, 'diagnostic-failed')
+  assert.equal(result.findings.protocol[0]?.finding, finding)
+  assert.equal(result.attempts, attempts)
+})
