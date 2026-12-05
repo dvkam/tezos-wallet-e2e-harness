@@ -15,18 +15,20 @@ const { mode, lane } = parseRunArgs(process.argv.slice(2))
 const sandboxRun = mode === 'network' || mode === 'transfer' || mode === 'shadownet-control' ? randomUUID() : undefined
 let workspace: string | undefined
 let temporaryDirectory: string | undefined
-let wallet: { directory: string }
+let wallet: Extract<RunReport['wallet'], { directory: string }>
 let sandboxAttempted = false
 const repeats = mode === 'lifecycle' ? 3 : 1
 const bounded = { config: 'bounded-transfer', prefix: 'temple-bounded-transfer-', file: 'bounded-transfer.json', verdict: 'bounded-transfer-verdict.ts', key: 'boundedTransfer' } as const
+const storePicker = mode === 'picker' && Boolean(process.env.TEMPLE_STORE_CHROME)
 // Every non-lifecycle mode writes one evidence file that its own verdict checks.
 const evidenceModes = {
   'shadownet-control': bounded,
   'shadownet-transfer': bounded,
   'shadownet-network': { config: 'shadownet', prefix: 'temple-shadownet-', file: 'shadownet.json', verdict: 'shadownet-verdict.ts', key: 'shadownet' },
-  requests: { config: 'requests', prefix: 'temple-requests-', file: 'requests.json', verdict: 'requests-verdict.ts', key: 'requests' }
+  requests: { config: 'requests', prefix: 'temple-requests-', file: 'requests.json', verdict: 'requests-verdict.ts', key: 'requests' },
+  picker: { config: 'picker', prefix: 'temple-picker-', file: 'picker.json', verdict: 'picker-verdict.ts', key: 'picker' }
 } as const
-const evidenceMode = mode === 'shadownet-network' || mode === 'requests' || mode === 'shadownet-control' || mode === 'shadownet-transfer'
+const evidenceMode = mode === 'shadownet-network' || mode === 'requests' || mode === 'picker' || mode === 'shadownet-control' || mode === 'shadownet-transfer'
   ? evidenceModes[mode] : undefined
 const playwrightArgs = mode === 'lifecycle' ? ['test'] : ['test', '--config=playwright.' + (evidenceMode?.config ?? 'sandbox') + '.config.ts']
 
@@ -114,10 +116,10 @@ async function run(stage: string, command: string, args: string[]) {
       TEMPLE_SOURCE_ROOT: sourceRoot,
       TEMPLE_PROFILE_ROOT: profiles,
       TEMPLE_REPEATS: String(repeats),
-      TEMPLE_PICKER: 'custom',
+      TEMPLE_PICKER: mode === 'picker' ? 'default' : 'custom',
       TEMPLE_SANDBOX_MODE: mode,
       TEMPLE_APP_ORIGIN: report.appOrigin ?? '',
-      TEMPLE_EXTENSION_DIR: path.resolve(sourceRoot, wallet.directory)
+      TEMPLE_EXTENSION_DIR: storePicker ? '' : path.resolve(sourceRoot, wallet.directory)
     }
     child = spawn(command, args, {
       detached: true,
@@ -148,16 +150,18 @@ try {
   const git = (...args: string[]) => promisify(execFile)('git', args, { cwd: sourceRoot })
   report.harnessCommit = (await git('rev-parse', 'HEAD')).stdout.trim()
   report.dirtySource = Boolean((await git('status', '--porcelain')).stdout.trim())
-  const prepared = await prepareWorkspace({ sourceRoot, lane, reportDirectory: directory, extraRootFiles: evidenceMode === bounded ? ['playwright.bounded-transfer.config.ts'] : [] })
+  const extraRootFiles = mode === 'picker' ? ['playwright.picker.config.ts']
+    : evidenceMode === bounded ? ['playwright.bounded-transfer.config.ts'] : []
+  const prepared = await prepareWorkspace({ sourceRoot, lane, reportDirectory: directory, extraRootFiles })
   workspace = prepared.workspace
   temporaryDirectory = prepared.temporaryDirectory
   report.temporaryWorkspace = workspace
   report.sourceSha256 = prepared.sourceSha256
   const baseline: { wallet: typeof wallet } = JSON.parse(await readFile(path.join(workspace, 'baseline.json'), 'utf8'))
-  report.wallet = wallet = baseline.wallet
+  report.wallet = wallet = storePicker ? { name: 'Temple', distribution: 'store-installed', directory: '' } : baseline.wallet
   await run('install', 'npm', ['ci', '--ignore-scripts', '--no-audit', '--no-fund'])
-  await run('installed graph', process.execPath, ['scripts/verify-installed.ts', lane, path.join(directory, 'installed-graph.json'), ...(mode === 'check' ? [] : ['--browser'])])
-  if (mode !== 'check') await verifyArtifact('wallet artifact', workspace)
+  await run('installed graph', process.execPath, ['scripts/verify-installed.ts', lane, path.join(directory, 'installed-graph.json'), ...(mode === 'check' || storePicker ? [] : ['--browser'])])
+  if (mode !== 'check' && !storePicker) await verifyArtifact('wallet artifact', workspace)
   await run('build', 'npm', ['run', 'build'])
   if (mode === 'check') {
     await run('deterministic checks', 'npm', ['test'])
@@ -225,6 +229,9 @@ try {
         } else if (evidenceMode?.key === 'boundedTransfer') {
           const { boundedTransferVerdict }: typeof import('./bounded-transfer-verdict.ts') = await import(pathToFileURL(path.join(workspace, 'scripts', evidenceMode.verdict)).href)
           report.boundedTransfer = verdict = boundedTransferVerdict(evidence)
+        } else if (evidenceMode?.key === 'picker') {
+          const { pickerVerdict }: typeof import('./picker-verdict.ts') = await import(pathToFileURL(path.join(workspace, 'scripts', evidenceMode.verdict)).href)
+          report.picker = verdict = pickerVerdict(evidence)
         } else {
           if (mode !== 'network' && mode !== 'transfer') throw new Error('Unexpected sandbox mode: ' + mode)
           const { sandboxVerdict }: typeof import('./sandbox-verdict.ts') = await import(pathToFileURL(path.join(workspace, 'scripts/sandbox-verdict.ts')).href)
@@ -236,7 +243,7 @@ try {
         if (!workflowError) workflowError = error
       }
     }
-    if (!interrupted) {
+    if (!interrupted && !storePicker) {
       await verifyArtifact('wallet artifact after test', workspace)
     }
     if (workflowError) {
@@ -244,7 +251,8 @@ try {
       throw workflowError
     }
     report.stage = mode
-    report.status = report.lifecycle?.status ?? report.shadownet?.status ?? report.requests?.status ?? report.boundedTransfer?.status ?? report.sandbox?.status ?? 'failed'
+    report.status = report.lifecycle?.status ?? report.shadownet?.status ?? report.requests?.status ??
+      report.picker?.status ?? report.boundedTransfer?.status ?? report.sandbox?.status ?? 'failed'
     if (report.status !== 'workflow-passed') {
       console.error(report.status + '. See the separate workflow and health results in ' + directory)
       process.exitCode = 1

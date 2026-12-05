@@ -10,7 +10,7 @@ export const laneVersions = {
   historical: { beacon: '4.8.4-ecad', taquito: '25.1.0' }
 }
 export type ConsumerLane = keyof typeof laneVersions
-const modes = ['lifecycle', 'network', 'transfer', 'check', 'shadownet-network', 'requests', 'shadownet-control', 'shadownet-transfer'] as const
+const modes = ['lifecycle', 'network', 'transfer', 'check', 'shadownet-network', 'requests', 'picker', 'shadownet-control', 'shadownet-transfer'] as const
 
 export function parseRunArgs(args: readonly string[]) {
   const mode = modes.find(candidate => candidate === (args[0] ?? 'lifecycle'))
