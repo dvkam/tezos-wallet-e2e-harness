@@ -3,8 +3,8 @@
   "killedMutants": 6,
   "sourceSha256": {
     "scripts/kukai-verdict.ts": "2e9e151de74d3e910495844a75095cdb9894cff42651cdbe1fdbb424c0d27c41",
-    "scripts/run-adapter.mjs": "92b182aeee58a8614f7282f290ffaa9971fdcf89a7bb34bf626b28c7c3a7df91",
-    "e2e/kukai.spec.ts": "43e8d347df7223a1afe3329f9e4e5e8e828f61609e2a7d50c604de310dbca4a3",
+    "scripts/run-adapter.mjs": "0782b201ecc5a09d4300ec4486cbc7b99b04253bda844c3bdaf9f552868fbb6d",
+    "e2e/kukai.spec.ts": "1f2dfb75841d71035bb5dda1c52761eda550950465801e3cd785a45309a12123",
     "formal/AdapterPublication.tla": "7cca5faa42a4a5f5e926c5e45db9833aec9403f2d7b04e4263f4beb59a0ead41",
     "scripts/adapter-publication.mjs": "76791dee941d794e38f6e039e9e3556428c772ac8059269767560403ae68c56b",
     "scripts/adapter-cleanup.mjs": "a2998055ae391abbb73629d37f1b7f5d304d90e0a878c728a28a0ddbd79582a8"

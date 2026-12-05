@@ -20,6 +20,7 @@
     "kukai:acquire": "node scripts/kukai-artifact.mjs --prepare",
     "kukai:verify": "node scripts/kukai-artifact.mjs",
     "kukai:lifecycle": "node scripts/run-adapter.mjs kukai",
+    "kukai:hosted": "node scripts/run-adapter.mjs kukai-hosted",
     "verify:adapters": "node formal/verify-adapters.ts",
     "verify:adapter-runner": "node scripts/verify-adapter-runner.mjs",
     "umami:acquire": "python3 scripts/umami_artifact.py --acquire",
