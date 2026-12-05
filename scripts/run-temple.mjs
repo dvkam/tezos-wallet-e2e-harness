@@ -28,6 +28,7 @@ await mkdir('reports', { recursive: true })
 const directory = await mkdtemp(path.resolve('reports', 'temple-' + mode + '-'))
 const profiles = path.join(directory, 'profiles')
 const report = { status: 'running', stage: 'install', scope: 'Temple ' + mode, lane, node: process.version, os: { type: os.type(), release: os.release(), architecture: os.arch() } }
+if (sandboxRun) report.sandboxRun = sandboxRun
 console.log('Report directory: ' + directory)
 
 let child
