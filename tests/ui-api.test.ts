@@ -209,6 +209,34 @@ test('P2P permission resets and publishes the pairing descriptor through either 
   assert.equal(Object.hasOwn(JSON.parse(browser.result.textContent), 'p2pPairing'), false)
 })
 
+test('Umami allows one in-flight action and publishes SDK acknowledgement and response IDs', async () => {
+  let acknowledge: ((id: string) => void) | undefined
+  let grant!: (value: typeof account & { responseId: string }) => void
+  const api = createMainnetApi({
+    requestPermission: () => new Promise(resolve => { grant = resolve }),
+    signChallenge: async () => { throw { id: 'rejected-sign', errorType: 'ABORTED_ERROR' } },
+    activeAccount: async () => null,
+    disconnect: async () => {}
+  }, createTemplePairing(undefined), createP2PPairing(), receive => { acknowledge = receive })
+  const browser = bind(api)
+  browser.button('permission').click()
+  assert.equal(browser.button('sign').disabled, true)
+  await assert.rejects(api.invoke('sign'), /Action unavailable/)
+  acknowledge?.('permission-id')
+  acknowledge?.('superseding-id')
+  assert.deepEqual(api.getState().result?.beacon, { requestId: 'permission-id' })
+  grant({ ...account, responseId: 'permission-id' })
+  await setImmediate()
+  assert.deepEqual(api.getState().result?.beacon, { requestId: 'permission-id', responseId: 'permission-id' })
+  assert.equal(browser.button('sign').disabled, false)
+  const sign = api.invoke('sign')
+  acknowledge?.('permission-id')
+  assert.deepEqual(api.getState().result?.beacon, {})
+  acknowledge?.('rejected-sign')
+  await sign
+  assert.deepEqual(api.getState().result?.beacon, { requestId: 'rejected-sign', responseId: 'rejected-sign' })
+})
+
 const network = { type: 'custom' as NetworkType, name: sandboxChain.name, rpcUrl: 'http://127.0.0.1:1234/temple' }
 const scopes = ['operation_request', 'sign'] as PermissionScope[]
 
