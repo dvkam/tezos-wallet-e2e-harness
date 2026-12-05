@@ -116,6 +116,19 @@ test('the DOM binder is the only source of event listeners and only invokes the 
   assert.deepEqual(listeners, ['src/ui-binding.ts'])
 })
 
+test('the Umami lifecycle drives the dApp API, not dApp DOM controls', () => {
+  const filename = 'e2e/umami/umami.spec.ts'
+  const source = ts.createSourceFile(filename, readFileSync(filename, 'utf8'), ts.ScriptTarget.Latest, true)
+  const allowed = new Set(['evaluate', 'waitForFunction', 'waitForTimeout', 'goto', 'reload', 'screenshot'])
+  function visit(node: ts.Node) {
+    if (ts.isPropertyAccessExpression(node) && node.expression.getText(source) === 'app') {
+      assert.ok(allowed.has(node.name.text), filename + ': dApp page access must use window.dappApi')
+    }
+    ts.forEachChild(node, visit)
+  }
+  visit(source)
+})
+
 test('Kukai drives the harness page only through window.dappApi', () => {
   const filename = 'e2e/kukai.spec.ts'
   const source = ts.createSourceFile(filename, readFileSync(filename, 'utf8'), ts.ScriptTarget.Latest, true)

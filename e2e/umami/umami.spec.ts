@@ -7,14 +7,16 @@ import {launchUmami,onboardUmami} from './driver.ts'
 import {createAttemptLog,type Source} from './attempt-log.ts'
 import {createRequestPacer} from './pacing.ts'
 import {deriveAddress,verifySignature} from '../../lib/oracle.ts'
+import type {MainnetApi} from '../../src/mainnet-ui.ts'
 const fixture = z.object({mnemonic:z.string(),derivationPath:z.string(),address:z.string(),publicKey:z.string(),payload:z.string()}).parse(JSON.parse(await readFile('fixtures/account.json','utf8')))
-const completion = z.object({operation:z.string(),sequence:z.number(),status:z.enum(['pending','passed','rejected']),value:z.unknown().optional(),error:z.object({name:z.string(),message:z.string(),code:z.string().optional()}).optional()})
+const completion = z.object({operation:z.string(),sequence:z.number(),status:z.enum(['pending','passed','rejected']),value:z.unknown().optional(),error:z.object({name:z.string(),message:z.string(),code:z.string().optional()}).optional(),beacon:z.object({requestId:z.string().min(1).optional(),responseId:z.string().min(1).optional()}).optional()})
 const identity = {address:fixture.address,publicKey:fixture.publicKey,network:'mainnet'}
 test('Umami released desktop permission, signing and disconnect',async ({},info) => {
   const steps:string[]=[]
   const log=createAttemptLog()
   const externalEndpoints=new Set<string>()
-  const measurement:Record<string,unknown>={attempt:info.repeatEachIndex,workflow:'failed',signedRequests:[],wallet:'umami',picker:'p2p',artifact:{name:'Umami',version:'2.3.8',sha256:'98c67e59a5f716cef4ea24b5039143fd72ad038dfc21028233210f5252fa5a5f'},steps}
+  const beaconRequests:{operation:string;status:string;requestId:string;responseId:string}[]=[]
+  const measurement:Record<string,unknown>={attempt:info.repeatEachIndex,workflow:'failed',signedRequests:[],beaconRequests,wallet:'umami',picker:'p2p',artifact:{name:'Umami',version:'2.3.8',sha256:'98c67e59a5f716cef4ea24b5039143fd72ad038dfc21028233210f5252fa5a5f'},steps}
   let ownedWallet:Awaited<ReturnType<typeof launchUmami>>|undefined
   let ownedBrowser:Browser|undefined
   let consumerContext:BrowserContext|undefined
@@ -61,12 +63,20 @@ test('Umami released desktop permission, signing and disconnect',async ({},info)
       await wallet.context.tracing.start({screenshots:true,snapshots:true,sources:false});walletTracing=true;captureSafe=true
     }
     await app.goto(new URL('/?picker=p2p&wallet=umami',process.env.WALLET_APP_ORIGIN).href)
-    await expect(app.locator('#result')).toHaveAttribute('data-ready','true')
+    async function ready(){
+      await app.waitForFunction(()=>window.dappApi?.page==='mainnet')
+    }
+    async function invoke(action:'permission'|'sign'|'disconnect'|'account'){
+      await app.evaluate(action=>{
+        const api=window.dappApi
+        if(api?.page!=='mainnet'||api.getState().controls[action].disabled)throw new Error('Mainnet action unavailable: '+action)
+        void api.invoke(action)
+      },action)
+    }
+    await ready()
     let sequence=0
-    // Returns null while #result is not a valid completion, for example during a reload.
     async function readResult(){
-      try{const parsed=completion.safeParse(JSON.parse(await app.locator('#result').innerText()));return parsed.success?parsed.data:null}
-      catch{return null}
+      return completion.nullable().parse(await app.evaluate(()=>window.dappApi?.getState().result??null))
     }
     async function completed(operation:string,status:'passed'|'rejected',code?:string){
       const expected=++sequence
@@ -74,11 +84,18 @@ test('Umami released desktop permission, signing and disconnect',async ({},info)
         const result=await readResult()
         return result?{operation:result.operation,sequence:result.sequence,status:result.status}:null
       },{timeout:45000}).toEqual({operation,sequence:expected,status})
-      const result=completion.parse(JSON.parse(await app.locator('#result').innerText()))
+      const result=completion.parse(await readResult())
       if(code){expect(result.error?.code).toBe(code);expect(result.value).toBeUndefined()}
+      if(operation==='permission'||operation==='sign'){
+        const {requestId,responseId}=result.beacon??{}
+        if(!requestId||!responseId||requestId!==responseId||beaconRequests.some(request=>request.requestId===requestId)){
+          throw new Error('Missing, mismatched, or reused Beacon ID for '+operation+' sequence '+expected)
+        }
+        beaconRequests.push({operation,status,requestId,responseId})
+      }
       return result
     }
-    // Every dApp request that goes through the SDK rate limit runs inside paced(), from click to completion.
+    // Every dApp request that goes through the SDK rate limit runs inside paced(), from invocation to completion.
     const pacer=createRequestPacer()
     async function paced<T>(request:()=>Promise<T>){
       await app.waitForTimeout(pacer.waitMs())
@@ -87,10 +104,18 @@ test('Umami released desktop permission, signing and disconnect',async ({},info)
       return result
     }
     // Wait for the wallet dialog, but stop as soon as the dApp reports that the request already ended.
-    async function awaitWalletDialog(dialog:Locator,text:string){
+    async function awaitWalletDialog(operation:'permission'|'sign',dialog:Locator,text:string){
       const pending=sequence+1
       let watching=true
-      const shown=expect(dialog).toContainText(text,{timeout:90000})
+      const shown=Promise.all([
+        expect(dialog).toContainText(text,{timeout:90000}),
+        expect.poll(async()=>{
+          const result=await readResult()
+          const id=result?.beacon?.requestId
+          return result?.operation===operation&&result.sequence===pending&&result.status==='pending'&&
+            !!id&&!beaconRequests.some(request=>request.requestId===id)
+        },{timeout:90000,message:'Expected a fresh Beacon acknowledgement for '+operation}).toBe(true)
+      ])
       const ended=(async()=>{
         while(watching){
           const result=await readResult()
@@ -108,14 +133,21 @@ test('Umami released desktop permission, signing and disconnect',async ({},info)
       await expect(dialog).toBeHidden()
       return paced(async()=>{
         await log.during('p2p-pairing',async()=>{
-          await app.locator('#permission').click()
-          await expect(app.locator('#pairing-p2p')).toHaveAttribute('data-ready','true',{timeout:90000})
-          const serialized=await app.locator('#pairing-p2p').innerText()
+          await invoke('permission')
+          const pairing=await app.waitForFunction(expected=>{
+            const state=(window.dappApi as MainnetApi|undefined)?.getState()
+            if(state?.result?.sequence===expected&&state.result.operation==='permission'){
+              if(state.result.status==='rejected')throw new Error(state.result.error.message)
+              if(state.result.status==='pending'&&state.p2pPairing?.ready)return state.p2pPairing.descriptor
+            }
+          },sequence+1,{timeout:90000})
+          const serialized=await pairing.jsonValue()
+          await pairing.dispose()
           if(!serialized)throw new Error('Public P2P pairing payload is absent')
           await wallet.pair(serialized)
         })
         return log.during('permission-popup',async()=>{
-          await awaitWalletDialog(dialog,'Permission Request')
+          await awaitWalletDialog('permission',dialog,'Permission Request')
           await expect(dialog).toContainText('Umami lifecycle test')
           if(approve){
             await dialog.getByRole('textbox',{name:'address',exact:true}).fill(fixture.address)
@@ -130,7 +162,7 @@ test('Umami released desktop permission, signing and disconnect',async ({},info)
     }
     log.enter('permission-rejection')
     await permission(false)
-    await app.locator('#account').click();expect((await completed('account','passed')).value).toBeNull()
+    await invoke('account');expect((await completed('account','passed')).value).toBeNull()
     steps.push('permission rejected; account remains absent')
     log.enter('permission-approval')
     const granted=(await permission(true)).value
@@ -139,8 +171,8 @@ test('Umami released desktop permission, signing and disconnect',async ({},info)
     expect(deriveAddress(fixture.publicKey)).toBe(fixture.address)
     steps.push('permission recovery; exact independent identity')
     log.enter('authorized-reload')
-    await app.reload();await expect(app.locator('#result')).toHaveAttribute('data-ready','true');sequence=0
-    await app.locator('#account').click();expect((await completed('account','passed')).value).toEqual(identity)
+    await app.reload();await ready();sequence=0
+    await invoke('account');expect((await completed('account','passed')).value).toEqual(identity)
     steps.push('authorized account survives reload')
     const signedRequests:{id:string;signature:string;requestedPayload:string;signingType:unknown}[]=[]
     async function approveSigning() {
@@ -148,8 +180,8 @@ test('Umami released desktop permission, signing and disconnect',async ({},info)
     await expect(dialog).toBeHidden()
     const signed=await paced(async()=>{
       await log.during('signing-popup',async()=>{
-        await app.locator('#sign').click()
-        await awaitWalletDialog(dialog,'Umami lifecycle test/dApp Pairing Request')
+        await invoke('sign')
+        await awaitWalletDialog('sign',dialog,'Umami lifecycle test/dApp Pairing Request')
         await writeFile(info.outputPath('signing-ui.txt'),await dialog.ariaSnapshot())
       })
       await pauseSensitiveCapture()
@@ -178,9 +210,9 @@ test('Umami released desktop permission, signing and disconnect',async ({},info)
     await approveSigning()
     steps.push('signature verified; changed-payload negative control rejected')
     log.enter('disconnect')
-    await app.locator('#disconnect').click();expect((await completed('disconnect','passed')).value).toBeNull()
-    await app.reload();await expect(app.locator('#result')).toHaveAttribute('data-ready','true');sequence=0
-    await app.locator('#account').click();expect((await completed('account','passed')).value).toBeNull()
+    await invoke('disconnect');expect((await completed('disconnect','passed')).value).toBeNull()
+    await app.reload();await ready();sequence=0
+    await invoke('account');expect((await completed('account','passed')).value).toBeNull()
     measurement.disconnectContract={status:'passed',accountAfterReload:null}
     steps.push('disconnect clears account across reload')
     log.enter('recovery-after-disconnect')
@@ -189,12 +221,13 @@ test('Umami released desktop permission, signing and disconnect',async ({},info)
     log.enter('signing-rejection')
     const dialog=wallet.page.getByRole('dialog')
     await paced(()=>log.during('signing-popup',async()=>{
-      await app.locator('#sign').click();await awaitWalletDialog(dialog,'Umami lifecycle test/dApp Pairing Request')
+      await expect(dialog).toBeHidden()
+      await invoke('sign');await awaitWalletDialog('sign',dialog,'Umami lifecycle test/dApp Pairing Request')
       await dialog.getByRole('button',{name:'Close',exact:true}).click()
       await completed('sign','rejected','ABORTED_ERROR')
       await expect(dialog).toBeHidden()
     }))
-    await app.locator('#account').click()
+    await invoke('account')
     const postReject=(await completed('account','passed')).value;measurement.postRejectAccount=postReject
     expect(postReject).toBeNull()
     measurement.signingRejectionContract={status:'passed',expectedAccount:null,observedAccount:postReject,code:'ABORTED_ERROR',walletPolicy:'v2.3.8 removes its Beacon peer when closing the signing dialog'}
