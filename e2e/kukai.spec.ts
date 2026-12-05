@@ -4,31 +4,37 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import path from 'node:path'
 import { z } from 'zod'
+import { InMemorySigner } from '@taquito/signer'
+import { generateMnemonic } from '@scure/bip39'
+import { wordlist } from '@scure/bip39/wordlists/english.js'
 import { observeSandboxHealth } from './sandbox-health'
+import { observeKukaiDeployment } from './kukai-hosted-evidence'
 import { deriveAddress, verifySignature } from '../lib/oracle.ts'
 import { afterCleanup } from '../lib/after-cleanup.ts'
+import { kukaiHostedOrigin } from '../lib/kukai-hosted-origin.mjs'
 import type { MainnetApi } from '../src/mainnet-ui.ts'
 
 const fixture=z.object({mnemonic:z.string(),address:z.string(),publicKey:z.string(),payload:z.string()}).parse(JSON.parse(await readFile('fixtures/account.json','utf8')))
-const account={address:fixture.address,publicKey:fixture.publicKey,network:'mainnet'}
 const outcome=z.object({operation:z.string(),sequence:z.number(),status:z.enum(['pending','passed','rejected']),value:z.unknown().optional(),error:z.object({code:z.string().optional()}).optional()})
+const artifactSchema=z.object({sourceCommit:z.string(),files:z.number(),verified:z.literal(true),manifestSha256:z.string(),provenance:z.literal('clean-install-and-upstream-build')})
 
-async function onboard(page:Page,password:string, walletOrigin:string){
+async function onboard(page:Page,password:string, walletOrigin:string, identity:{mnemonic:string;address:string}){
   await page.goto(walletOrigin+'/import')
   const accept=page.getByRole('button',{name:'Accept',exact:true})
   await expect(accept).toBeVisible()
+  if(new URL(page.url()).origin!==walletOrigin)throw new Error('Unexpected Kukai wallet origin')
   await accept.click()
   await page.getByText('Seed Words',{exact:true}).click()
-  await page.getByPlaceholder('Seed Words (required)').fill(fixture.mnemonic)
+  await page.getByPlaceholder('Seed Words (required)').fill(identity.mnemonic)
   await page.locator('app-ui-toggle-advanced .slider').click()
-  await page.getByPlaceholder('tz1... (optional)').fill(fixture.address)
+  await page.getByPlaceholder('tz1... (optional)').fill(identity.address)
   await page.getByRole('button',{name:'Import',exact:true}).click()
   await expect(page.getByRole('heading',{name:'Set a password',exact:true})).toBeVisible({timeout:25_000})
   await page.getByPlaceholder('Password',{exact:true}).fill(password)
   await page.getByPlaceholder('Confirm Password',{exact:true}).fill(password)
   await page.getByRole('button',{name:'Next',exact:true}).click()
   await expect(page.getByRole('heading',{name:'Wallet created!',exact:true})).toBeVisible()
-  await expect(page.locator('.pkh')).toContainText(fixture.address)
+  await expect(page.locator('.pkh')).toContainText(identity.address)
   const download=page.waitForEvent('download')
   await page.getByRole('button',{name:'Download',exact:true}).click()
   const keystore=await download
@@ -41,11 +47,22 @@ test('Kukai real P2P permission, signing and disconnect',async({},info)=>{
   const appOrigin=process.env.WALLET_APP_ORIGIN
   const walletOrigin=process.env.KUKAI_WALLET_ORIGIN
   const profileRoot=process.env.WALLET_PROFILE_ROOT
-  if(!appOrigin||!walletOrigin||!profileRoot)throw new Error('Run with npm run kukai:lifecycle')
+  const hosted=process.env.KUKAI_DISTRIBUTION==='hosted'
+  if(!appOrigin||!walletOrigin||!profileRoot)throw new Error('Run with npm run kukai:lifecycle or npm run kukai:hosted')
+  if(hosted? walletOrigin!==kukaiHostedOrigin : !/^http:\/\/127\.0\.0\.1:\d+$/.test(walletOrigin))throw new Error('Invalid Kukai distribution origin')
 
-  const verification=JSON.parse(execFileSync(process.execPath,['scripts/kukai-artifact.mjs'],{encoding:'utf8'}))
-  const artifact=z.object({sourceCommit:z.string(),files:z.number(),verified:z.literal(true),manifestSha256:z.string(),provenance:z.literal('clean-install-and-upstream-build')}).parse(verification)
-  await writeFile(info.outputPath('artifact.json'),await readFile(path.join(process.env.KUKAI_ARTIFACT_ROOT??path.join(process.env.WALLET_ARTIFACT_ROOT??'.artifacts','kukai'),'artifact.json')))
+  let artifact: z.infer<typeof artifactSchema>|undefined
+  let identity={mnemonic:fixture.mnemonic,address:fixture.address,publicKey:fixture.publicKey}
+  if(hosted){
+    const mnemonic=generateMnemonic(wordlist)
+    const signer=InMemorySigner.fromMnemonic({mnemonic,derivationPath:"m/44'/1729'/0'/0'"})
+    identity={mnemonic,address:await signer.publicKeyHash(),publicKey:await signer.publicKey()}
+  }else{
+    const verification=JSON.parse(execFileSync(process.execPath,['scripts/kukai-artifact.mjs'],{encoding:'utf8'}))
+    artifact=artifactSchema.parse(verification)
+    await writeFile(info.outputPath('artifact.json'),await readFile(path.join(process.env.KUKAI_ARTIFACT_ROOT??path.join(process.env.WALLET_ARTIFACT_ROOT??'.artifacts','kukai'),'artifact.json')))
+  }
+  const account={address:identity.address,publicKey:identity.publicKey,network:'mainnet'}
   const profile=await mkdtemp(path.join(profileRoot,'kukai-'))
   const context=await chromium.launchPersistentContext(profile,{headless:false,channel:'chromium'}).catch(async(error:unknown)=>{
     await rm(profile,{recursive:true,force:true})
@@ -54,25 +71,28 @@ test('Kukai real P2P permission, signing and disconnect',async({},info)=>{
   context.setDefaultTimeout(25_000)
   const password='Kukai-Test-1!'+randomBytes(12).toString('hex')
   const steps:string[]=[]
+  const deployment=hosted?observeKukaiDeployment(context,walletOrigin):undefined
   let health: ReturnType<typeof observeSandboxHealth>|undefined
   type Measurement = {
-    wallet:'kukai';picker:'p2p';attempt:number;workflow:'failed'|'passed';artifact:typeof artifact;
+    wallet:'kukai';picker:'p2p';attempt:number;workflow:'failed'|'passed';artifact:typeof artifact;distribution?:'hosted';
     browserVersion:string|undefined;steps:string[];account?:unknown;
     signed?:{requestedPayload:string;response:{signature:string;signingType?:unknown}};
+    deployment?:Awaited<ReturnType<ReturnType<typeof observeKukaiDeployment>>>;
     health?:ReturnType<ReturnType<typeof observeSandboxHealth>>;
     phase?:string;secretScan?:{status:'passed'|'failed'}
   }
   const measurement:Measurement={wallet:'kukai',picker:'p2p',attempt:info.repeatEachIndex,workflow:'failed',artifact,browserVersion:context.browser()?.version(),steps}
+  if(hosted)measurement.distribution='hosted'
   let tracing=false
   let phase='onboarding'
   try{
     const wallet=await context.newPage()
     health=observeSandboxHealth(context,appOrigin,walletOrigin,'wallet-startup-and-post-onboarding')
-    await test.step('Import the exact public HD account through Kukai UI',async()=>{
-      try{await onboard(wallet,password,walletOrigin)}
-      catch(error){throw new Error('Kukai onboarding failed: '+String(error).replaceAll(password,'[redacted]').replaceAll(fixture.mnemonic,'[public fixture omitted]'))}
+    await test.step('Import an independently derived HD account through Kukai UI',async()=>{
+      try{await onboard(wallet,password,walletOrigin,identity)}
+      catch(error){throw new Error('Kukai onboarding failed: '+String(error).replaceAll(password,'[redacted]').replaceAll(identity.mnemonic,'[seed omitted]'))}
     })
-    steps.push('onboarded public test account')
+    steps.push(hosted?'onboarded disposable unfunded account':'onboarded public test account')
     await context.tracing.start({screenshots:true,snapshots:true,sources:false})
     tracing=true
     const app=await context.newPage()
@@ -108,7 +128,7 @@ test('Kukai real P2P permission, signing and disconnect',async({},info)=>{
       phase='permission confirmation'
       await expect(modal).toBeVisible({timeout:60_000})
       await expect(modal).toContainText('Kukai lifecycle test')
-      await expect(modal).toContainText(fixture.address.slice(0,5))
+      await expect(modal).toContainText(identity.address.slice(0,5))
       if(approve)await modal.getByRole('button',{name:'Connect',exact:true}).click()
       else await modal.locator('.close').click()
       await expect(modal).toBeHidden()
@@ -124,7 +144,7 @@ test('Kukai real P2P permission, signing and disconnect',async({},info)=>{
       const permitted=(await permission(true)).value
       expect(permitted).toEqual(account)
       measurement.account=permitted
-      expect(deriveAddress(fixture.publicKey)).toBe(fixture.address)
+      expect(deriveAddress(identity.publicKey)).toBe(identity.address)
     })
     steps.push('permission recovery; exact independent identity')
     phase='authorized reload'
@@ -155,8 +175,8 @@ test('Kukai real P2P permission, signing and disconnect',async({},info)=>{
     }
     const signed=z.object({requestedPayload:z.string(),response:z.object({signature:z.string(),signingType:z.unknown().optional()})}).parse((await sign(true)).value)
     expect(signed.requestedPayload).toBe(fixture.payload)
-    expect(verifySignature(fixture.payload,fixture.publicKey,signed.response.signature)).toBe(true)
-    expect(verifySignature(fixture.payload.slice(0,-2)+'00',fixture.publicKey,signed.response.signature)).toBe(false)
+    expect(verifySignature(fixture.payload,identity.publicKey,signed.response.signature)).toBe(true)
+    expect(verifySignature(fixture.payload.slice(0,-2)+'00',identity.publicKey,signed.response.signature)).toBe(false)
     measurement.signed=signed
     steps.push('signature verified; changed-payload negative control rejected')
     await sign(false)
@@ -168,7 +188,7 @@ test('Kukai real P2P permission, signing and disconnect',async({},info)=>{
     await invoke('account');expect((await completed('account','passed')).value).toBeNull()
     steps.push('disconnect clears account across reload')
     await app.screenshot({path:info.outputPath('consumer.png')})
-    execFileSync(process.execPath,['scripts/kukai-artifact.mjs'],{encoding:'utf8'})
+    if(!hosted)execFileSync(process.execPath,['scripts/kukai-artifact.mjs'],{encoding:'utf8'})
     measurement.workflow='passed'
   }catch(error){
     if(tracing){
@@ -186,12 +206,13 @@ test('Kukai real P2P permission, signing and disconnect',async({},info)=>{
       }
     },async()=>{
       measurement.health=health?.()
+      measurement.deployment=await deployment?.()
       measurement.phase=phase
       // Include the just-written measurement in the scan, not only trace resources.
       measurement.secretScan={status:'failed'}
       await writeFile(info.outputPath('measurement.json'),JSON.stringify(measurement,null,2))
       const scan=spawnSync('python3',['scripts/scan-wallet-evidence.py',info.outputDir],{
-        input:JSON.stringify([password,fixture.mnemonic]),encoding:'utf8'
+        input:JSON.stringify([password,identity.mnemonic]),encoding:'utf8'
     })
     measurement.secretScan={status:scan.status===0?'passed':'failed'}
     await writeFile(info.outputPath('measurement.json'),JSON.stringify(measurement,null,2))

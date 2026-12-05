@@ -88,7 +88,7 @@ const controls = [
 ]
 for (const control of controls) {
   const original = before[control.file]
-  assert.ok(original?.includes(control.before), 'Mutation no longer matches current source: ' + control.name)
+  assert.ok(original && original.includes(control.before), 'Mutation no longer matches current source: ' + control.name)
   const javascript = stripTypeScriptTypes(original.replace(control.before, control.after)
     .replace("'zod'", JSON.stringify(import.meta.resolve('zod'))))
   const changed = await import('data:text/javascript;base64,' + Buffer.from(javascript).toString('base64'))

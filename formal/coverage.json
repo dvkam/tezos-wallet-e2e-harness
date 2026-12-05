@@ -9,7 +9,7 @@
   "sha256": {
     "scripts/consumer-graph.ts": "6863809b46717b0ae3f775b12fcad58a43cd72eb7caaec13bfe0cd6b4ee59699",
     "scripts/lifecycle-verdict.ts": "d16a697b40977b9777caaf9511d8cfeebfd96e6cc4b36fa7be3840ed35444ba9",
-    "formal/verify-publication.ts": "a503e86d6e08dad663ba8913412b55be0f34382d9a5a34144247c765ef6ebee2"
+    "formal/verify-publication.ts": "3b812f0434ce277370c6c18e8e7e0cf833b6881942012c281bf23c4b53ae4922"
   },
   "exclusions": [
     "Unbounded input space",

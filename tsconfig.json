@@ -8,6 +8,7 @@
       "DOM"
     ],
     "strict": true,
+    "noUncheckedIndexedAccess": true,
     "skipLibCheck": true,
     "noEmit": true,
     "types": [

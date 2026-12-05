@@ -1,48 +1,51 @@
-import { execFile, fork, spawn } from 'node:child_process'
+import { execFile, fork, spawn, type ChildProcess } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { writeFileSync, renameSync } from 'node:fs'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import os from 'node:os'
-import { parseRunArgs, prepareWorkspace, sha256 } from './consumer-workspace.mjs'
+import { parseRunArgs, prepareWorkspace, sha256 } from './consumer-workspace.ts'
 import { promisify } from 'node:util'
 import { mkdir, mkdtemp, readFile, readdir, rm } from 'node:fs/promises'
 import path from 'node:path'
+import type { RunReport, RunStatus } from './run-report.ts'
 
 const sourceRoot = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
 process.chdir(sourceRoot)
 const { mode, lane } = parseRunArgs(process.argv.slice(2))
 const sandboxRun = mode === 'network' || mode === 'transfer' || mode === 'shadownet-control' ? randomUUID() : undefined
-let workspace
-let temporaryDirectory
+let workspace: string | undefined
+let temporaryDirectory: string | undefined
+let wallet: { directory: string }
 let sandboxAttempted = false
 const repeats = mode === 'lifecycle' ? 3 : 1
-const bounded = { config: 'bounded-transfer', prefix: 'temple-bounded-transfer-', file: 'bounded-transfer.json', verdict: 'bounded-transfer-verdict.ts', name: 'boundedTransferVerdict', key: 'boundedTransfer' }
+const bounded = { config: 'bounded-transfer', prefix: 'temple-bounded-transfer-', file: 'bounded-transfer.json', verdict: 'bounded-transfer-verdict.ts', key: 'boundedTransfer' } as const
 // Every non-lifecycle mode writes one evidence file that its own verdict checks.
 const evidenceModes = {
   'shadownet-control': bounded,
   'shadownet-transfer': bounded,
-  'shadownet-network': { config: 'shadownet', prefix: 'temple-shadownet-', file: 'shadownet.json', verdict: 'shadownet-verdict.ts', name: 'shadownetVerdict', key: 'shadownet' },
-  requests: { config: 'requests', prefix: 'temple-requests-', file: 'requests.json', verdict: 'requests-verdict.ts', name: 'requestsVerdict', key: 'requests' }
-}
-const evidenceMode = evidenceModes[mode]
+  'shadownet-network': { config: 'shadownet', prefix: 'temple-shadownet-', file: 'shadownet.json', verdict: 'shadownet-verdict.ts', key: 'shadownet' },
+  requests: { config: 'requests', prefix: 'temple-requests-', file: 'requests.json', verdict: 'requests-verdict.ts', key: 'requests' }
+} as const
+const evidenceMode = mode === 'shadownet-network' || mode === 'requests' || mode === 'shadownet-control' || mode === 'shadownet-transfer'
+  ? evidenceModes[mode] : undefined
 const playwrightArgs = mode === 'lifecycle' ? ['test'] : ['test', '--config=playwright.' + (evidenceMode?.config ?? 'sandbox') + '.config.ts']
 
 await mkdir('reports', { recursive: true })
 const directory = await mkdtemp(path.resolve('reports', 'temple-' + mode + '-'))
 const profiles = path.join(directory, 'profiles')
-const report = { status: 'running', stage: 'install', scope: 'Temple ' + mode, lane, node: process.version, os: { type: os.type(), release: os.release(), architecture: os.arch() } }
+const report: RunReport = { status: 'running' as RunStatus, stage: 'install', scope: 'Temple ' + mode, lane, node: process.version, os: { type: os.type(), release: os.release(), architecture: os.arch() } }
 if (sandboxRun) report.sandboxRun = sandboxRun
 console.log('Report directory: ' + directory)
 
-let child
-let previewProcess
-let previewClosed
+let child: ChildProcess | undefined
+let previewProcess: ChildProcess | undefined
+let previewClosed: Promise<void> | undefined
 let interrupted = false
-function signalGroup(pid, signal) {
+function signalGroup(pid: number, signal: NodeJS.Signals) {
   try {
     process.kill(-pid, signal)
   } catch (error) {
-    if (error.code !== 'ESRCH') throw error
+    if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error
   }
 }
 function interrupt() {
@@ -59,25 +62,25 @@ process.on('SIGINT', interrupt)
 process.on('SIGTERM', interrupt)
 
 async function startPreview() {
-  previewProcess = fork('scripts/temple-preview.mjs', [], {
+  const preview = previewProcess = fork('scripts/temple-preview.mjs', [], {
     detached: true,
     cwd: workspace,
     env: { ...process.env, TMPDIR: temporaryDirectory },
     stdio: ['ignore', 'inherit', 'inherit', 'ipc']
   })
-  previewClosed = new Promise(resolve => previewProcess.once('close', resolve))
-  const origin = await new Promise((resolve, reject) => {
+  previewClosed = new Promise(resolve => preview.once('close', () => resolve()))
+  const origin = await new Promise<string>((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error('Preview did not start within 15 seconds')), 15_000)
-    previewProcess.once('message', message => {
+    preview.once('message', message => {
       clearTimeout(timer)
       if (typeof message === 'string' && /^http:\/\/127\.0\.0\.1:\d+$/.test(message)) resolve(message)
       else reject(new Error('Preview did not report a loopback address'))
     })
-    previewProcess.once('error', error => {
+    preview.once('error', error => {
       clearTimeout(timer)
       reject(error)
     })
-    previewProcess.once('close', code => {
+    preview.once('close', code => {
       clearTimeout(timer)
       reject(new Error('Preview exited before it was ready (' + code + ')'))
     })
@@ -98,12 +101,12 @@ async function stopPreview() {
   }
 }
 
-async function run(stage, command, args) {
+async function run(stage: string, command: string, args: string[]) {
   if (interrupted) throw new Error('Run interrupted')
   report.stage = stage
   writeFileSync(path.join(directory, 'progress.json.tmp'), JSON.stringify(report, null, 2) + '\n')
   renameSync(path.join(directory, 'progress.json.tmp'), path.join(directory, 'progress.json'))
-  await new Promise((resolve, reject) => {
+  await new Promise<void>((resolve, reject) => {
     const sandboxEnv = sandboxRun ? { TEMPLE_SANDBOX_RUN_ID: sandboxRun } : {}
     const workflowEnv = {
       TMPDIR: temporaryDirectory,
@@ -114,7 +117,7 @@ async function run(stage, command, args) {
       TEMPLE_PICKER: 'custom',
       TEMPLE_SANDBOX_MODE: mode,
       TEMPLE_APP_ORIGIN: report.appOrigin ?? '',
-      TEMPLE_EXTENSION_DIR: path.resolve(sourceRoot, report.wallet.directory)
+      TEMPLE_EXTENSION_DIR: path.resolve(sourceRoot, wallet.directory)
     }
     child = spawn(command, args, {
       detached: true,
@@ -131,7 +134,7 @@ async function run(stage, command, args) {
   })
 }
 
-async function verifyArtifact(stage) {
+async function verifyArtifact(stage: string, workspace: string) {
   for (const name of ['baseline.json', 'scripts/temple_artifact.py']) {
     const original = await readFile(path.join(sourceRoot, name))
     const selected = await readFile(path.join(workspace, name))
@@ -142,7 +145,7 @@ async function verifyArtifact(stage) {
 
 try {
   await mkdir(profiles)
-  const git = (...args) => promisify(execFile)('git', args, { cwd: sourceRoot })
+  const git = (...args: string[]) => promisify(execFile)('git', args, { cwd: sourceRoot })
   report.harnessCommit = (await git('rev-parse', 'HEAD')).stdout.trim()
   report.dirtySource = Boolean((await git('status', '--porcelain')).stdout.trim())
   const prepared = await prepareWorkspace({ sourceRoot, lane, reportDirectory: directory, extraRootFiles: evidenceMode === bounded ? ['playwright.bounded-transfer.config.ts'] : [] })
@@ -150,10 +153,11 @@ try {
   temporaryDirectory = prepared.temporaryDirectory
   report.temporaryWorkspace = workspace
   report.sourceSha256 = prepared.sourceSha256
-  report.wallet = JSON.parse(await readFile(path.join(workspace, 'baseline.json'), 'utf8')).wallet
+  const baseline: { wallet: typeof wallet } = JSON.parse(await readFile(path.join(workspace, 'baseline.json'), 'utf8'))
+  report.wallet = wallet = baseline.wallet
   await run('install', 'npm', ['ci', '--ignore-scripts', '--no-audit', '--no-fund'])
   await run('installed graph', process.execPath, ['scripts/verify-installed.ts', lane, path.join(directory, 'installed-graph.json'), ...(mode === 'check' ? [] : ['--browser'])])
-  if (mode !== 'check') await verifyArtifact('wallet artifact')
+  if (mode !== 'check') await verifyArtifact('wallet artifact', workspace)
   await run('build', 'npm', ['run', 'build'])
   if (mode === 'check') {
     await run('deterministic checks', 'npm', ['test'])
@@ -176,7 +180,8 @@ try {
     }
     if (!interrupted) {
       try {
-        const { stats } = JSON.parse(await readFile(path.join(directory, 'playwright.json'), 'utf8'))
+        const { stats }: { stats: { expected: number; unexpected: number; skipped: number; flaky: number } } =
+          JSON.parse(await readFile(path.join(directory, 'playwright.json'), 'utf8'))
         report.stats = stats
         if (stats.expected !== repeats || stats.unexpected !== 0 || stats.skipped !== 0 || stats.flaky !== 0) {
           throw new Error('Expected all workflows to complete with zero failures, skips, or retries')
@@ -190,12 +195,12 @@ try {
       try {
         const artifacts = path.join(directory, 'artifacts')
         const entries = await readdir(artifacts, { withFileTypes: true })
-        const attempts = []
+        const attempts: unknown[] = []
         for (const entry of entries.filter(entry => entry.isDirectory() && entry.name.startsWith('temple-'))) {
           attempts.push(JSON.parse(await readFile(path.join(artifacts, entry.name, 'measurement.json'), 'utf8')))
         }
         report.lifecycleAttempts = attempts
-        const { lifecycleVerdict } = await import(pathToFileURL(path.join(workspace, 'scripts/lifecycle-verdict.ts')).href)
+        const { lifecycleVerdict }: typeof import('./lifecycle-verdict.ts') = await import(pathToFileURL(path.join(workspace, 'scripts/lifecycle-verdict.ts')).href)
         report.lifecycle = lifecycleVerdict(attempts, report.stats)
       } catch (error) {
         report.lifecycleEvidenceError = String(error)
@@ -207,23 +212,32 @@ try {
         const artifacts = path.join(directory, 'artifacts')
         const entries = await readdir(artifacts, { withFileTypes: true })
         const candidates = entries.filter(entry => entry.isDirectory() && entry.name.startsWith(evidenceMode?.prefix ?? 'temple-sandbox-'))
-        if (candidates.length !== 1) throw new Error('Expected one network evidence directory')
-        const evidence = JSON.parse(await readFile(path.join(artifacts, candidates[0].name, evidenceMode?.file ?? 'sandbox.json'), 'utf8'))
-        if (evidenceMode) {
-          const verdicts = await import(pathToFileURL(path.join(workspace, 'scripts', evidenceMode.verdict)).href)
-          report[evidenceMode.key] = verdicts[evidenceMode.name](evidence)
+        const [candidate] = candidates
+        if (!candidate || candidates.length !== 1) throw new Error('Expected one network evidence directory')
+        const evidence: unknown = JSON.parse(await readFile(path.join(artifacts, candidate.name, evidenceMode?.file ?? 'sandbox.json'), 'utf8'))
+        let verdict
+        if (evidenceMode?.key === 'shadownet') {
+          const { shadownetVerdict }: typeof import('./shadownet-verdict.ts') = await import(pathToFileURL(path.join(workspace, 'scripts', evidenceMode.verdict)).href)
+          report.shadownet = verdict = shadownetVerdict(evidence)
+        } else if (evidenceMode?.key === 'requests') {
+          const { requestsVerdict }: typeof import('./requests-verdict.ts') = await import(pathToFileURL(path.join(workspace, 'scripts', evidenceMode.verdict)).href)
+          report.requests = verdict = requestsVerdict(evidence)
+        } else if (evidenceMode?.key === 'boundedTransfer') {
+          const { boundedTransferVerdict }: typeof import('./bounded-transfer-verdict.ts') = await import(pathToFileURL(path.join(workspace, 'scripts', evidenceMode.verdict)).href)
+          report.boundedTransfer = verdict = boundedTransferVerdict(evidence)
         } else {
-          const { sandboxVerdict } = await import(pathToFileURL(path.join(workspace, 'scripts/sandbox-verdict.ts')).href)
-          report.sandbox = sandboxVerdict(evidence, mode)
+          if (mode !== 'network' && mode !== 'transfer') throw new Error('Unexpected sandbox mode: ' + mode)
+          const { sandboxVerdict }: typeof import('./sandbox-verdict.ts') = await import(pathToFileURL(path.join(workspace, 'scripts/sandbox-verdict.ts')).href)
+          report.sandbox = verdict = sandboxVerdict(evidence, mode)
         }
-        if (report[evidenceMode?.key ?? 'sandbox'].workflow === 'failed' && !workflowError) throw new Error('Sandbox workflow failed')
+        if (verdict.workflow === 'failed' && !workflowError) throw new Error('Sandbox workflow failed')
       } catch (error) {
-        report[(evidenceMode?.key ?? 'sandbox') + 'EvidenceError'] = String(error)
+        report[`${evidenceMode?.key ?? 'sandbox'}EvidenceError`] = String(error)
         if (!workflowError) workflowError = error
       }
     }
     if (!interrupted) {
-      await verifyArtifact('wallet artifact after test')
+      await verifyArtifact('wallet artifact after test', workspace)
     }
     if (workflowError) {
       report.stage = mode
@@ -252,7 +266,7 @@ try {
   }
   if (sandboxAttempted && sandboxRun) {
     try {
-      const docker = (...args) => promisify(execFile)('docker', args, { timeout: 10_000 })
+      const docker = (...args: string[]) => promisify(execFile)('docker', args, { timeout: 10_000 })
       const { stdout } = await docker('ps', '-aq', '--filter', 'label=tezos-wallet-e2e.run=' + sandboxRun)
       const ids = stdout.trim().split(/\s+/).filter(Boolean)
       if (ids.length) await docker('rm', '-f', ...ids)

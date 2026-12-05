@@ -1,7 +1,8 @@
 import { writeFileSync } from 'node:fs'
+import type { RunReport } from './run-report.ts'
 
 // Synchronous: a signal handler cannot run between the guard and the write.
-export function publishAdapterResult(report, interrupted, destination) {
+export function publishAdapterResult(report: Pick<RunReport, 'status'>, interrupted: boolean, destination: string) {
   if (interrupted) report.status = 'interrupted'
   writeFileSync(destination, JSON.stringify(report, null, 2) + '\n')
   return report.status === 'workflow-passed' ? 0 : 1

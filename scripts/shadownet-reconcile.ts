@@ -7,10 +7,11 @@ import { findConfirmedTransfer } from '../e2e/shadownet-receipt.ts'
 import { requireLiveTransfer } from '../lib/bounded-transfer.ts'
 
 try {
-  if (process.argv.length !== 3) throw new Error('Usage: npm run shadownet:reconcile -- <source address>')
-  const journal = await openTransferJournal(path.join(homedir(), '.tezos-wallet-e2e', 'shadownet'), process.argv[2])
+  const [, , source] = process.argv
+  if (process.argv.length !== 3 || source === undefined) throw new Error('Usage: npm run shadownet:reconcile -- <source address>')
+  const journal = await openTransferJournal(path.join(homedir(), '.tezos-wallet-e2e', 'shadownet'), source)
   const entry = await journal.read()
-  if (entry.plan.source !== process.argv[2]) throw new Error('Source does not match the journal')
+  if (entry.plan.source !== source) throw new Error('Source does not match the journal')
   requireLiveTransfer(entry.plan, 'YES', JSON.parse(await readFile('fixtures/account.json', 'utf8')).address)
   if (!entry.hash) throw new Error('No known operation hash; the journal remains reserved')
   const proof = await proveShadownet(shadownet)

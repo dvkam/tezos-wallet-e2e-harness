@@ -39,11 +39,11 @@ export async function startReadOnlyGateway(
     outgoing.setHeader('Access-Control-Allow-Methods', injection ? 'GET, POST, OPTIONS' : 'GET, OPTIONS')
     outgoing.setHeader('Access-Control-Allow-Headers', 'content-type')
     if (method === 'OPTIONS') { outgoing.writeHead(204).end(); return }
-    const path = route?.[2] ?? ''
+    const path = route?.[2]
+    const query = route?.[3]
     const isInjection = path === '/injection/operation'
-    const simulation = /\/helpers\/(scripts\/(run_operation|simulate_operation)|preapply\/operations|forge\/operations)$/.test(path)
-    const allowed = !route?.[3] || isInjection
-    if (!route || closing || !allowed || !(isInjection ? injection && method === 'POST' && client === 'temple'
+    const simulation = /\/helpers\/(scripts\/(run_operation|simulate_operation)|preapply\/operations|forge\/operations)$/.test(path ?? '')
+    if (!path || closing || (query && !isInjection) || !(isInjection ? injection && method === 'POST' && client === 'temple'
       : method === 'GET' || (injection && method === 'POST' && simulation))) {
       calls.push({ client, method, path: 'blocked', status: 403, kind: 'blocked' })
       outgoing.writeHead(403).end('This Shadownet command is read-only')
@@ -52,7 +52,7 @@ export async function startReadOnlyGateway(
     const controller = new AbortController()
     active.add(controller)
     try {
-      const send = (body?: string) => forward(rpc + path + (route[3] ? '?' + route[3] : ''), {
+      const send = (body?: string) => forward(rpc + path + (query ? '?' + query : ''), {
         method, ...(body === undefined ? {} : { body, headers: { 'Content-Type': 'application/json' } }),
         signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]), redirect: 'error'
       })

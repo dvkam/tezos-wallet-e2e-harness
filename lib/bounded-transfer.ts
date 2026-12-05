@@ -40,7 +40,8 @@ function transferContents(raw: unknown, plan: TransferPlan, publicKey: string) {
   const last = transaction.parse(contents.at(-1))
   if (last.source !== plan.source || last.destination !== plan.recipient || last.amount !== BigInt(plan.amountMutez) ||
       last.parameters != null) throw new Error('Unexpected transfer source, destination, amount or parameters')
-  if (contents.length === 2 && (contents[0].source !== plan.source || contents[0].public_key !== publicKey)) {
+  const [first] = contents
+  if (contents.length === 2 && (first?.source !== plan.source || first.public_key !== publicKey)) {
     throw new Error('Unexpected reveal identity')
   }
   return contents
