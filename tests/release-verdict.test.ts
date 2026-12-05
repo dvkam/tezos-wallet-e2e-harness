@@ -80,6 +80,27 @@ test('reuses lifecycle proof and rejects hosted, cross-graph or skipped attempts
   assert.equal(row({ lifecycleAttempts: lifecycleAttempts.slice(0, 2) }).status, 'failed')
 })
 
+test('a diagnostic row cannot invalidate a required report by referencing its directory', () => {
+  const lifecycle = entry('lifecycle')
+  const requests = { ...entry('requests'), directory: lifecycle.directory }
+  const { result, graph } = runner('lifecycle')
+  const lifecycleAttempts = [0, 1, 2].map(attempt => ({
+    attempt, workflow: 'passed', steps: lifecycleSteps, health, signingTypeContract: { expected: 'micheline', observed: 'micheline' }
+  }))
+  const load = () => ({ result: { ...result, lifecycleAttempts }, graph })
+  const report = releaseVerdict(plan, [lifecycle, requests], load)
+  assert.equal(report.rows.find(row => row.id === lifecycle.row)?.status, 'passed')
+  assert.equal(report.rows.find(row => row.id === requests.row)?.status, 'failed')
+
+  const duplicate = { ...lifecycle, row: 'duplicate/stable/lifecycle' }
+  const duplicatePlan = { ...plan, targets: [...plan.targets, { ...plan.targets[0], id: 'duplicate' }] }
+  const reused = releaseVerdict(duplicatePlan, [lifecycle, duplicate], load)
+  for (const row of reused.rows.filter(row => [lifecycle.row, duplicate.row].includes(row.id))) {
+    assert.equal(row.status, 'failed')
+    assert.ok(row.reasons.includes('Runner report reused across rows'))
+  }
+})
+
 test('separates applied, conflicting and unresolved operations from health and RPC evidence', () => {
   function evaluate(artifact: object, status = 'workflow-passed') {
     const { result, graph } = runner('transfer')

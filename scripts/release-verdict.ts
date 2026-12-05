@@ -203,27 +203,27 @@ export function releaseVerdict(plan: ReleasePlan, evidence: ReleaseEvidence[], l
     if (row.mode === 'store-signing' || row.mode === 'shadownet-transfer') {
       return { ...recorded, status: 'blocked', reasons: [unsupportedReason[row.mode]] }
     }
-    directories.set(entry.directory, (directories.get(entry.directory) ?? 0) + 1)
     try {
       const loaded = load(entry)
       const result = runnerResult.parse(loaded.result)
       const graph = graphResult.parse(loaded.graph)
       const expected = row.inputs
-      if (row.lane !== result.lane || row.lane !== graph.lane || result.scope !== 'Temple ' + row.mode || result.stage !== row.mode ||
-          result.harnessCommit !== expected.harnessCommit || result.sourceSha256 !== expected.sourceSha256 ||
-          JSON.stringify(result.os) !== JSON.stringify(expected.os) || result.node !== expected.node || graph.node !== expected.node ||
-          graph.npm !== expected.npm || graph.architecture !== expected.os.architecture || graph.browser.actual !== expected.browser ||
-          JSON.stringify(result.wallet) !== JSON.stringify(expected.wallet) || graph.lockSha256 !== expected.graph.lockSha256 ||
-          graph.manifestSha256 !== expected.graph.manifestSha256 || installedGraphSha256(graph.packages) !== expected.graph.installedSha256) {
-        reasons.push('Runner inputs do not match the declared local row')
-      }
+      const matchesRow = row.lane === result.lane && row.lane === graph.lane &&
+        result.scope === 'Temple ' + row.mode && result.stage === row.mode &&
+        result.harnessCommit === expected.harnessCommit && result.sourceSha256 === expected.sourceSha256 &&
+        JSON.stringify(result.os) === JSON.stringify(expected.os) && result.node === expected.node && graph.node === expected.node &&
+        graph.npm === expected.npm && graph.architecture === expected.os.architecture && graph.browser.actual === expected.browser &&
+        JSON.stringify(result.wallet) === JSON.stringify(expected.wallet) && graph.lockSha256 === expected.graph.lockSha256 &&
+        graph.manifestSha256 === expected.graph.manifestSha256 && installedGraphSha256(graph.packages) === expected.graph.installedSha256
+      if (matchesRow) directories.set(entry.directory, (directories.get(entry.directory) ?? 0) + 1)
+      else reasons.push('Runner inputs do not match the declared local row')
       const { expected: count, unexpected, skipped, flaky } = result.stats
       if (count !== row.attempts || unexpected !== 0 || skipped !== 0 || flaky !== 0) {
         reasons.push('Expected all attempts to pass with zero skips or retries')
       }
       if (row.mode === 'network' || row.mode === 'transfer') {
-        if (result.sandboxRun) runs.set(result.sandboxRun, (runs.get(result.sandboxRun) ?? 0) + 1)
-        else reasons.push('Missing fresh Tezbox run identity')
+        if (!result.sandboxRun) reasons.push('Missing fresh Tezbox run identity')
+        else if (matchesRow) runs.set(result.sandboxRun, (runs.get(result.sandboxRun) ?? 0) + 1)
       }
       const dimensions = workflowEvidence(row, result, loaded.artifact)
       if (!dimensions.consistent) reasons.push('Runner verdict disagrees with its artifact')
