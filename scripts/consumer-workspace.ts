@@ -10,11 +10,11 @@ export const laneVersions = {
   historical: { beacon: '4.8.4-ecad', taquito: '25.1.0' }
 }
 export type ConsumerLane = keyof typeof laneVersions
-const modes = ['lifecycle', 'network', 'transfer', 'check', 'shadownet-network', 'requests', 'picker'] as const
+const modes = ['lifecycle', 'network', 'transfer', 'check', 'shadownet-network', 'requests', 'picker', 'shadownet-control', 'shadownet-transfer'] as const
 
 export function parseRunArgs(args: readonly string[]) {
   const mode = modes.find(candidate => candidate === (args[0] ?? 'lifecycle'))
-  if (!mode) throw new Error('Expected lifecycle, network, transfer, check, shadownet-network, requests, or picker')
+  if (!mode) throw new Error('Expected a mode: ' + modes.join(', '))
   const rest = args.slice(1)
   if (rest.length && (rest.length !== 2 || rest[0] !== '--lane')) throw new Error('Use --lane stable|candidate|historical')
   const lane = rest[1] ?? 'stable'

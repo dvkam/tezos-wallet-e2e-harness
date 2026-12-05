@@ -12,20 +12,24 @@ import type { RunReport, RunStatus } from './run-report.ts'
 const sourceRoot = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
 process.chdir(sourceRoot)
 const { mode, lane } = parseRunArgs(process.argv.slice(2))
-const sandboxRun = mode === 'network' || mode === 'transfer' ? randomUUID() : undefined
+const sandboxRun = mode === 'network' || mode === 'transfer' || mode === 'shadownet-control' ? randomUUID() : undefined
 let workspace: string | undefined
 let temporaryDirectory: string | undefined
 let wallet: Extract<RunReport['wallet'], { directory: string }>
 let sandboxAttempted = false
 const repeats = mode === 'lifecycle' ? 3 : 1
+const bounded = { config: 'bounded-transfer', prefix: 'temple-bounded-transfer-', file: 'bounded-transfer.json', verdict: 'bounded-transfer-verdict.ts', key: 'boundedTransfer' } as const
 const storePicker = mode === 'picker' && Boolean(process.env.TEMPLE_STORE_CHROME)
 // Every non-lifecycle mode writes one evidence file that its own verdict checks.
 const evidenceModes = {
+  'shadownet-control': bounded,
+  'shadownet-transfer': bounded,
   'shadownet-network': { config: 'shadownet', prefix: 'temple-shadownet-', file: 'shadownet.json', verdict: 'shadownet-verdict.ts', key: 'shadownet' },
   requests: { config: 'requests', prefix: 'temple-requests-', file: 'requests.json', verdict: 'requests-verdict.ts', key: 'requests' },
   picker: { config: 'picker', prefix: 'temple-picker-', file: 'picker.json', verdict: 'picker-verdict.ts', key: 'picker' }
 } as const
-const evidenceMode = mode === 'shadownet-network' || mode === 'requests' || mode === 'picker' ? evidenceModes[mode] : undefined
+const evidenceMode = mode === 'shadownet-network' || mode === 'requests' || mode === 'picker' || mode === 'shadownet-control' || mode === 'shadownet-transfer'
+  ? evidenceModes[mode] : undefined
 const playwrightArgs = mode === 'lifecycle' ? ['test'] : ['test', '--config=playwright.' + (evidenceMode?.config ?? 'sandbox') + '.config.ts']
 
 await mkdir('reports', { recursive: true })
@@ -109,6 +113,7 @@ async function run(stage: string, command: string, args: string[]) {
     const workflowEnv = {
       TMPDIR: temporaryDirectory,
       TEMPLE_REPORT_DIR: directory,
+      TEMPLE_SOURCE_ROOT: sourceRoot,
       TEMPLE_PROFILE_ROOT: profiles,
       TEMPLE_REPEATS: String(repeats),
       TEMPLE_PICKER: mode === 'picker' ? 'default' : 'custom',
@@ -145,7 +150,9 @@ try {
   const git = (...args: string[]) => promisify(execFile)('git', args, { cwd: sourceRoot })
   report.harnessCommit = (await git('rev-parse', 'HEAD')).stdout.trim()
   report.dirtySource = Boolean((await git('status', '--porcelain')).stdout.trim())
-  const prepared = await prepareWorkspace({ sourceRoot, lane, reportDirectory: directory, extraRootFiles: mode === 'picker' ? ['playwright.picker.config.ts'] : [] })
+  const extraRootFiles = mode === 'picker' ? ['playwright.picker.config.ts']
+    : evidenceMode === bounded ? ['playwright.bounded-transfer.config.ts'] : []
+  const prepared = await prepareWorkspace({ sourceRoot, lane, reportDirectory: directory, extraRootFiles })
   workspace = prepared.workspace
   temporaryDirectory = prepared.temporaryDirectory
   report.temporaryWorkspace = workspace
@@ -219,6 +226,9 @@ try {
         } else if (evidenceMode?.key === 'requests') {
           const { requestsVerdict }: typeof import('./requests-verdict.ts') = await import(pathToFileURL(path.join(workspace, 'scripts', evidenceMode.verdict)).href)
           report.requests = verdict = requestsVerdict(evidence)
+        } else if (evidenceMode?.key === 'boundedTransfer') {
+          const { boundedTransferVerdict }: typeof import('./bounded-transfer-verdict.ts') = await import(pathToFileURL(path.join(workspace, 'scripts', evidenceMode.verdict)).href)
+          report.boundedTransfer = verdict = boundedTransferVerdict(evidence)
         } else if (evidenceMode?.key === 'picker') {
           const { pickerVerdict }: typeof import('./picker-verdict.ts') = await import(pathToFileURL(path.join(workspace, 'scripts', evidenceMode.verdict)).href)
           report.picker = verdict = pickerVerdict(evidence)
@@ -241,7 +251,8 @@ try {
       throw workflowError
     }
     report.stage = mode
-    report.status = report.lifecycle?.status ?? report.shadownet?.status ?? report.requests?.status ?? report.picker?.status ?? report.sandbox?.status ?? 'failed'
+    report.status = report.lifecycle?.status ?? report.shadownet?.status ?? report.requests?.status ??
+      report.picker?.status ?? report.boundedTransfer?.status ?? report.sandbox?.status ?? 'failed'
     if (report.status !== 'workflow-passed') {
       console.error(report.status + '. See the separate workflow and health results in ' + directory)
       process.exitCode = 1

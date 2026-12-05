@@ -1,5 +1,6 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { proveShadownet } from '../lib/shadownet.ts'
+import type { createOneShotInjection } from './shadownet-injection.ts'
 
 type ChainProof = Awaited<ReturnType<typeof proveShadownet>>
 interface GatewayCall {
@@ -9,7 +10,21 @@ interface GatewayCall {
   status: number
   kind: 'rpc' | 'blocked' | 'unavailable' | 'canceled'
 }
-export async function startReadOnlyGateway(proof: ChainProof, forward: typeof fetch = fetch) {
+async function boundedBody(incoming: IncomingMessage, maxBytes: number) {
+  const chunks: Buffer[] = []
+  let size = 0
+  for await (const chunk of incoming) {
+    size += chunk.length
+    if (size > maxBytes) throw new Error('RPC body too large')
+    chunks.push(chunk)
+  }
+  return Buffer.concat(chunks).toString('utf8')
+}
+
+export async function startReadOnlyGateway(
+  proof: Pick<ChainProof, 'providers'> | { providers: { rpc: string }[] },
+  forward: typeof fetch = fetch, injection?: ReturnType<typeof createOneShotInjection>
+) {
   const calls: GatewayCall[] = []
   const active = new Set<AbortController>()
   const pending = new Set<Promise<void>>()
@@ -18,14 +33,18 @@ export async function startReadOnlyGateway(proof: ChainProof, forward: typeof fe
   const rpc = proof.providers[0].rpc
   async function serve(incoming: IncomingMessage, outgoing: ServerResponse) {
     const method = incoming.method ?? 'GET'
-    const route = /^\/(temple|dapp)(\/chains\/[A-Za-z0-9_~/-]+)$/.exec(incoming.url ?? '')
+    const route = /^\/(temple|dapp)(\/chains\/[A-Za-z0-9_~/-]+|\/injection\/operation)(?:\?(chain=main))?$/.exec(incoming.url ?? '')
     const client = route?.[1] === 'temple' ? 'temple' : route?.[1] === 'dapp' ? 'dapp' : 'unknown'
     outgoing.setHeader('Access-Control-Allow-Origin', '*')
-    outgoing.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS')
+    outgoing.setHeader('Access-Control-Allow-Methods', injection ? 'GET, POST, OPTIONS' : 'GET, OPTIONS')
     outgoing.setHeader('Access-Control-Allow-Headers', 'content-type')
     if (method === 'OPTIONS') { outgoing.writeHead(204).end(); return }
     const path = route?.[2]
-    if (method !== 'GET' || !path || closing) {
+    const query = route?.[3]
+    const isInjection = path === '/injection/operation'
+    const simulation = /\/helpers\/(scripts\/(run_operation|simulate_operation)|preapply\/operations|forge\/operations)$/.test(path ?? '')
+    if (!path || closing || (query && !isInjection) || !(isInjection ? injection && method === 'POST' && client === 'temple'
+      : method === 'GET' || (injection && method === 'POST' && simulation))) {
       calls.push({ client, method, path: 'blocked', status: 403, kind: 'blocked' })
       outgoing.writeHead(403).end('This Shadownet command is read-only')
       return
@@ -33,9 +52,12 @@ export async function startReadOnlyGateway(proof: ChainProof, forward: typeof fe
     const controller = new AbortController()
     active.add(controller)
     try {
-      const response = await forward(rpc + path, {
+      const send = (body?: string) => forward(rpc + path + (query ? '?' + query : ''), {
+        method, ...(body === undefined ? {} : { body, headers: { 'Content-Type': 'application/json' } }),
         signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]), redirect: 'error'
       })
+      const response = isInjection ? await injection!.forward(() => boundedBody(incoming, 4096), send)
+        : await send(method === 'POST' ? await boundedBody(incoming, 256 * 1024) : undefined)
       const body = Buffer.from(await response.arrayBuffer())
       calls.push({ client, method, path, status: response.status, kind: 'rpc' })
       if (!outgoing.destroyed) outgoing.writeHead(response.status, { 'Content-Type': 'application/json' }).end(body)

@@ -23,6 +23,7 @@
     "playwright.config.ts",
     "playwright.sandbox.config.ts",
     "playwright.shadownet.config.ts",
+    "playwright.bounded-transfer.config.ts",
     "playwright.requests.config.ts",
     "playwright.picker.config.ts",
     "vite.config.ts",

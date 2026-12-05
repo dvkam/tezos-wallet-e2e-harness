@@ -1,3 +1,4 @@
+import type { boundedTransferVerdict } from './bounded-transfer-verdict.ts'
 import type { ConsumerLane } from './consumer-workspace.ts'
 import type { kukaiHostedVerdict } from './kukai-hosted-verdict.ts'
 import type { kukaiVerdict } from './kukai-verdict.ts'
@@ -9,7 +10,7 @@ import type { shadownetVerdict } from './shadownet-verdict.ts'
 import type { umamiVerdict } from './umami-verdict.ts'
 
 type LifecycleVerdict = ReturnType<typeof lifecycleVerdict | typeof kukaiVerdict | typeof kukaiHostedVerdict | typeof umamiVerdict>
-type EvidenceVerdict = ReturnType<typeof pickerVerdict | typeof requestsVerdict | typeof sandboxVerdict | typeof shadownetVerdict>
+type EvidenceVerdict = ReturnType<typeof boundedTransferVerdict | typeof pickerVerdict | typeof requestsVerdict | typeof sandboxVerdict | typeof shadownetVerdict>
 export type RunStatus = 'running' | 'interrupted' | 'failed' | 'harness-checks-passed'
   | (LifecycleVerdict | EvidenceVerdict)['status']
 
@@ -36,6 +37,7 @@ export type RunReport = {
   lifecycle?: LifecycleVerdict
   shadownet?: ReturnType<typeof shadownetVerdict>
   requests?: ReturnType<typeof requestsVerdict>
+  boundedTransfer?: ReturnType<typeof boundedTransferVerdict>
   picker?: ReturnType<typeof pickerVerdict>
   sandbox?: ReturnType<typeof sandboxVerdict>
   browserCleanup?: number[]
@@ -46,6 +48,7 @@ export type RunReport = {
   lifecycleEvidenceError?: string
   shadownetEvidenceError?: string
   requestsEvidenceError?: string
+  boundedTransferEvidenceError?: string
   pickerEvidenceError?: string
   sandboxEvidenceError?: string
   previewCleanupError?: string

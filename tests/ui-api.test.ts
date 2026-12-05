@@ -365,10 +365,12 @@ function shadownetPreflight(
   }
 }
 
-test('Shadownet permission and pairing share one click and machine path with no transfer action', async () => {
+test('Shadownet read-only permission and pairing share one click and machine path with transfer disabled', async () => {
   const browser = shadownetPreflight()
   const machine = shadownetPreflight()
-  assert.deepEqual(machine.api.actions, ['permission', 'connect-temple'])
+  assert.deepEqual(machine.api.actions, ['permission', 'connect-temple', 'transfer'])
+  assert.equal(browser.button('transfer').hidden, true)
+  await assert.rejects(machine.api.invoke('transfer'), /Action unavailable/)
   assert.equal(browser.button('connect-temple').disabled, true)
   await assert.rejects(machine.api.invoke('connect-temple'), /Action unavailable/)
 

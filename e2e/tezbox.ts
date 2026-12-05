@@ -164,7 +164,7 @@ export async function startTezbox() {
         '--wait', 'none', 'transfer', '5', 'from', 'alice', 'to', address, '--burn-cap', '1')
     }
     return {
-      origin, calls, rpc, close, fund, image,
+      origin, upstream: base, calls, rpc, close, fund, image,
       async logs() {
         const { stdout, stderr } = await docker('logs', '--tail', '120', ownedContainer)
         return stdout + stderr
