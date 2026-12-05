@@ -12,6 +12,7 @@ import { requireLiveTransfer, verifyAppliedTransfer, verifyTransferLimits } from
 import { deriveAddress } from '../lib/oracle.ts'
 import { openTransferJournal } from '../e2e/shadownet-journal.ts'
 import { createOneShotInjection } from '../e2e/shadownet-injection.ts'
+import { findConfirmedTransfer } from '../e2e/shadownet-receipt.ts'
 import { boundedTransferVerdict } from '../scripts/bounded-transfer-verdict.ts'
 
 const { address: fixture, publicKey } = JSON.parse(await readFile('fixtures/account.json', 'utf8'))
@@ -59,7 +60,7 @@ test('a timed-out submission retains its precomputed hash and cannot be retried'
     const reservation = await journal.reserve(planForSigner, signingKey, 42)
     const gate = createOneShotInjection({ plan: planForSigner, publicKey: signingKey, costPerByte: 250n, recordHash: reservation.recordHash })
     const unsigned = await localForger.forge({
-      branch, contents: [{ ...transaction, source }]
+      branch, contents: [{ ...transaction, source } as Parameters<typeof localForger.forge>[0]['contents'][number]]
     })
     const digest = blake.blake2b(Buffer.from('03' + unsigned, 'hex'), undefined, 32)
     const signature = Buffer.from(nacl.sign.detached(digest, keys.secretKey)).toString('hex')
@@ -81,6 +82,32 @@ test('a timed-out submission retains its precomputed hash and cannot be retried'
     assert.match(entry.hash ?? '', /^o[1-9A-HJ-NP-Za-km-z]{50}$/)
     await assert.rejects(journal.reserve(planForSigner, signingKey, 43), /already has a Shadownet transfer journal/)
   } finally { await rm(directory, { recursive: true, force: true }) }
+})
+
+test('reconciliation finds a confirmed transfer in a replacement of the pre-approval tip', async () => {
+  const hash = 'operation-hash'
+  const blockHash = (char: string) => 'B' + char.repeat(50)
+  const [predecessor, inclusion, successor, confirmation] = ['a', 'b', 'c', 'd'].map(blockHash)
+  const contract = '/context/contracts/' + plan.recipient + '/balance'
+  const receipt = { hash, contents: [{ ...transaction, metadata: {
+    operation_result: { status: 'applied', balance_updates: [{ contract: plan.recipient, change: '1000' }] }
+  } }] }
+  const responses = new Map<string, unknown>([
+    ['head/header', { level: 44 }], ['42/hash', inclusion], ['44/hash', confirmation],
+    [inclusion + '/operations', [[receipt]]], [inclusion + '/header', { level: 42, predecessor }],
+    [inclusion + '/context/constants', { cost_per_byte: '250' }], [inclusion + '/metadata', {}],
+    [predecessor + contract, '0'], [inclusion + contract, '1000'],
+    [confirmation + '/header', { level: 44, predecessor: successor }],
+    [successor + '/header', { level: 43, predecessor: inclusion }]
+  ])
+  const rpc = async (path: string) => {
+    const key = path.replace('/chains/main/blocks/', '')
+    assert.ok(responses.has(key), path)
+    return responses.get(key)
+  }
+  const result = await findConfirmedTransfer(rpc, rpc, hash, 43, plan, publicKey)
+  assert.equal(result?.level, 42)
+  assert.deepEqual(result?.receipt, receipt)
 })
 
 test('an applied transfer is not green with degraded wallet health', () => {

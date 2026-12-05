@@ -21,7 +21,8 @@ export async function findConfirmedTransfer(
   primary: Rpc, observer: Rpc, hash: string, firstLevel: number, plan: TransferPlan, publicKey: string
 ) {
   const head = z.object({ level: z.number().int().positive() }).parse(await primary(base + 'head/header')).level
-  for (let level = firstLevel; level <= Math.min(head - 2, firstLevel + 180); level++) {
+  // The journal stores the successor of the pre-approval tip; that tip can be replaced.
+  for (let level = Math.max(1, firstLevel - 1); level <= Math.min(head - 2, firstLevel + 180); level++) {
     const block = hashSchema.parse(await primary(base + level + '/hash'))
     const [groups, inclusion] = await Promise.all([
       primary(base + block + '/operations').then(value => receiptGroups.parse(value)),
