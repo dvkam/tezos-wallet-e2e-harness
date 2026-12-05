@@ -454,9 +454,15 @@ export async function runWallet(argv: readonly string[]) {
     }
     if (workspace && mode !== 'check') {
       try {
-        const require = createRequire(path.join(workspace, 'package.json'))
-        const { chromium }: typeof import('@playwright/test') = require('@playwright/test')
-        report.browserCleanup = await cleanupOwnedBrowsers(profiles, chromium.executablePath())
+        let executable: string
+        if (storePicker) {
+          executable = process.env.TEMPLE_STORE_CHROME!
+        } else {
+          const require = createRequire(path.join(workspace, 'package.json'))
+          const { chromium }: typeof import('@playwright/test') = require('@playwright/test')
+          executable = chromium.executablePath()
+        }
+        report.browserCleanup = await cleanupOwnedBrowsers(profiles, executable)
       } catch (error) {
         // If installation never completed no browser could have launched.
         if (!['install', undefined].includes(report.stage)) {
