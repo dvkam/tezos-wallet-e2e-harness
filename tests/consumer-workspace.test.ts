@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { prepareWorkspace, parseRunArgs, sha256 } from '../scripts/consumer-workspace.mjs'
@@ -14,6 +14,8 @@ test('prepares selected dependencies without modifying the checkout or copying w
     const prepared = await prepareWorkspace({ sourceRoot, lane: 'stable', reportDirectory })
     workspace = prepared.workspace
     assert.notEqual(workspace, sourceRoot)
+    assert.equal(path.dirname(prepared.temporaryDirectory), workspace)
+    assert.deepEqual(await readdir(prepared.temporaryDirectory), [])
     assert.deepEqual(await readFile(path.join(workspace, 'package-lock.json')), await readFile('consumers/stable/package-lock.json'))
     assert.equal(sha256(await readFile('package-lock.json')), sha256(original))
     await assert.rejects(readFile(path.join(workspace, '.artifacts/temple/chrome.zip')), { code: 'ENOENT' })
