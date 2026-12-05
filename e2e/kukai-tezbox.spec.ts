@@ -136,7 +136,7 @@ test('Kukai Tezbox variant rejects once and applies one exact transfer', async (
       timeout: 40_000, predicate: response => response.url().split('?')[0] === kukaiTezboxRpc + '/injection/operation' &&
         response.request().method() === 'POST' && requestOrigin(response.request()) === walletOrigin
     }), (async () => {
-      tezbox.allowWalletInjection()
+      tezbox.allowWalletInjection(walletOrigin)
       await approve.click()
     })()])
     expect(injection.status()).toBe(200)

@@ -21,6 +21,7 @@ type RpcCall = {
 export function createTezboxProxy(upstreamPort: number, wallet: 'temple' | 'kukai' = 'temple') {
   const calls: RpcCall[] = []
   let injection: 'closed' | 'armed' | 'spent' = 'closed'
+  let walletOrigin: string | undefined
   const proxy = createServer((incoming, outgoing) => {
     const url = incoming.url ?? ''
     const prefix = /^\/(temple|kukai|dapp)(?=\/|\?|$)/.exec(url)?.[0] ?? ''
@@ -80,7 +81,8 @@ export function createTezboxProxy(upstreamPort: number, wallet: 'temple' | 'kuka
       return
     }
     if (path === injectionPath) {
-      if (method !== 'POST' || client !== wallet || injection !== 'armed') {
+      if (method !== 'POST' || client !== wallet || injection !== 'armed' ||
+          (walletOrigin !== undefined && incoming.headers.origin !== walletOrigin)) {
         refuse(403, 'The sandbox allows one approved wallet injection')
         return
       }
@@ -116,8 +118,10 @@ export function createTezboxProxy(upstreamPort: number, wallet: 'temple' | 'kuka
   })
   return {
     proxy, calls,
-    allowWalletInjection() {
+    allowWalletInjection(origin?: string) {
       if (injection !== 'closed') throw new Error('The wallet injection gate cannot be rearmed')
+      if (wallet === 'kukai' && !origin) throw new Error('Kukai injection requires the wallet origin')
+      walletOrigin = origin
       injection = 'armed'
     }
   }

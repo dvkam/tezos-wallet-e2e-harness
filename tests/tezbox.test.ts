@@ -51,15 +51,32 @@ test('the Kukai gateway only forwards one armed Kukai injection, even on failure
   }))
   const { proxy, allowWalletInjection } = createTezboxProxy(upstream, 'kukai')
   const port = await listen(t, proxy)
-  const inject = (client: string) => fetch('http://127.0.0.1:' + port + '/' + client + '/injection/operation', { method: 'POST' })
+  const walletOrigin = 'http://127.0.0.1:19001'
+  const inject = (client: string) => fetch('http://127.0.0.1:' + port + '/' + client + '/injection/operation', {
+    method: 'POST', headers: { origin: walletOrigin }
+  })
   assert.equal((await inject('kukai')).status, 403)
-  allowWalletInjection()
+  allowWalletInjection(walletOrigin)
   assert.equal((await inject('dapp')).status, 403)
   assert.equal((await inject('temple')).status, 404)
   assert.equal((await inject('kukai')).status, 500)
   assert.equal((await inject('kukai')).status, 403)
   assert.throws(allowWalletInjection, /cannot be rearmed/)
   assert.equal(posts, 1)
+})
+
+test('a dApp origin cannot consume the wallet injection slot by using the Kukai URL', async t => {
+  const upstream = await listen(t, createServer((_request, response) => response.writeHead(200).end()))
+  const { proxy, allowWalletInjection } = createTezboxProxy(upstream, 'kukai')
+  const port = await listen(t, proxy)
+  const walletOrigin = 'http://127.0.0.1:19001'
+  const inject = (origin?: string) => fetch('http://127.0.0.1:' + port + '/kukai/injection/operation', {
+    method: 'POST', headers: origin ? { origin } : {}
+  })
+  allowWalletInjection(walletOrigin)
+  assert.equal((await inject('http://127.0.0.1:19002')).status, 403)
+  assert.equal((await inject()).status, 403)
+  assert.equal((await inject(walletOrigin)).status, 200)
 })
 
 test('the variant indexer does not report zero-balance, unused implicit addresses as used', async t => {
