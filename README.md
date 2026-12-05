@@ -31,3 +31,5 @@ npm run shadownet:preflight && xvfb-run -a npm run temple:shadownet:network -- -
 ## Measure dApp wire bytes
 
 After installing Playwright Chromium, run `npm run build` and `npm run wire:measure`. The benchmark opens `/`, `/sandbox.html` and `/shadownet.html` in fresh Chromium browsers, with normal browser compression negotiation, against the same preview server as the Temple runner. It reports exact browser-to-preview TCP payload totals (both directions) and CDP request details. The totals do not include TCP/IP overhead, browser background traffic, wallet workflows, or RPC calls.
+
+Run `node --test tests/beacon-picker-images.browser.mjs` after building to verify that cold loads fetch no picker images and the default Beacon picker fetches and displays them when opened.

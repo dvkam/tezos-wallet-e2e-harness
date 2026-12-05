@@ -1,8 +1,9 @@
 import { createReadStream, statSync, type Stats } from 'node:fs'
-import { extname, relative, resolve, sep } from 'node:path'
+import { basename, extname, relative, resolve, sep } from 'node:path'
 import { pipeline } from 'node:stream'
 import { brotliCompressSync, constants, zstdCompressSync } from 'node:zlib'
 import type { Plugin } from 'vite'
+import { inlineImageName } from './externalize-inline-images.ts'
 
 const encodings = ['zstd', 'br', 'gzip'] as const
 const suffixes = { zstd: '.zst', br: '.br' }
@@ -88,6 +89,8 @@ export function precompressedAssets(): Plugin {
         if (!pathname.startsWith(base)) return next()
         const file = resolve(root, pathname.slice(base.length) || 'index.html')
         if (relative(root, file).split(sep).some(part => part.startsWith('.'))) return next()
+        const immutable = inlineImageName.test(basename(file))
+        if (immutable) res.setHeader('Cache-Control', 'public, max-age=31536000, immutable')
         const type = mimeTypes[extname(file)]
         if (!type) return next()
 
@@ -100,7 +103,7 @@ export function precompressedAssets(): Plugin {
         if (choice) {
           const { compressed, encoding, stats } = choice
           const etag = 'W/"' + stats.size.toString(16) + '-' + stats.mtimeMs.toString(16) + '-' + encoding + '"'
-          res.setHeader('Cache-Control', 'no-cache')
+          if (!immutable) res.setHeader('Cache-Control', 'no-cache')
           res.setHeader('ETag', etag)
           res.setHeader('Last-Modified', stats.mtime.toUTCString())
           const validators = req.headers['if-none-match']?.split(',').map(value => value.trim().replace(/^W\//, ''))
