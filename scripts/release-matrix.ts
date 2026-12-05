@@ -34,8 +34,9 @@ function loadReport(directory: string) {
   const artifacts = inside(directory, 'artifacts')
   const candidates = readdirSync(artifacts, { withFileTypes: true })
     .filter(entry => entry.isDirectory() && entry.name.startsWith(filename === 'sandbox.json' ? 'temple-sandbox-' : 'temple-shadownet-'))
-  if (candidates.length !== 1) throw new Error('Expected one runner evidence directory')
-  const artifactPath = inside(directory, path.join('artifacts', candidates[0].name, filename))
+  const [candidate] = candidates
+  if (!candidate || candidates.length !== 1) throw new Error('Expected one runner evidence directory')
+  const artifactPath = inside(directory, path.join('artifacts', candidate.name, filename))
   return { result, graph, artifact: json(artifactPath), artifactPath }
 }
 
@@ -61,7 +62,7 @@ try {
       }
     }
     console.log(JSON.stringify({ plan, rows: releaseRows(plan) }, null, 2))
-  } else if (command === 'evaluate') {
+  } else if (command === 'evaluate' && manifest) {
     const { plan } = json(input)
     const declared = releasePlan.parse(plan)
     const entries = releaseEvidence.parse(json(manifest)).map(entry => {

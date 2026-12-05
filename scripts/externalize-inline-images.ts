@@ -33,11 +33,11 @@ export function externalizeInlineImages(): Plugin {
       visit(this.parse(code), (node, parent) => {
         if (node.type !== 'Literal' || typeof node.value !== 'string' || node.value.length < 1024) return
         if (parent?.key === node && !parent.computed) return
-        const match = imageUri.exec(node.value)
-        if (!match) return
-        const image = Buffer.from(match[2], 'base64')
+        const [, mediaType, encoded] = imageUri.exec(node.value) ?? []
+        if (!mediaType || !encoded) return
+        const image = Buffer.from(encoded, 'base64')
         if (image.length < 1024) return
-        const mime = match[1].toLowerCase()
+        const mime = mediaType.toLowerCase()
         const extension = mime === 'svg+xml' ? 'svg' : mime === 'jpeg' ? 'jpg' : mime
         const hash = createHash('sha256').update(image).digest('hex')
         const fileName = posix.join(assetsDir, 'inline-image-' + hash + '.' + extension)

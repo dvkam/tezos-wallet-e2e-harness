@@ -11,12 +11,15 @@ const packages = [{ path: 'node_modules/demo', name: 'demo', version: '1.0.0', r
 const stable = { manifestSha256: hash, lockSha256: hash, installedSha256: installedGraphSha256(packages) }
 const candidate = { ...stable, lockSha256: 'c'.repeat(64) }
 const os = { type: 'Linux', release: '6.8', architecture: 'x64' }
+const target: ReleasePlan['targets'][number] = {
+  id: 'linux', os, node: 'v24.22.1', npm: '11.0.0', chromium: 'Chromium 100', storeBrowser: 'Chrome 100',
+  graphs: { stable, candidate }, requests: 'diagnostic'
+}
 const plan: ReleasePlan = {
   harnessCommit: 'a'.repeat(40), sourceSha256: hash,
   pinnedWallet: { name: 'Temple', version: '2.0.34', sha256: hash },
   storeWallet: { name: 'Temple', version: '2.0.34', extensionId: 'a'.repeat(32) },
-  targets: [{ id: 'linux', os, node: 'v24.22.1', npm: '11.0.0', chromium: 'Chromium 100', storeBrowser: 'Chrome 100',
-    graphs: { stable, candidate }, requests: 'diagnostic' }]
+  targets: [target]
 }
 const noLoad = () => assert.fail('Unexpected runner load')
 const clean = { status: 'clean', findings: [], canceledRequests: [] }
@@ -37,15 +40,15 @@ function entry(mode: string, lane = 'stable'): Extract<ReleaseEvidence, { status
 function runner(mode: string, lane: 'stable' | 'candidate' = 'stable') {
   return {
     result: { status: 'workflow-passed', lane, scope: 'Temple ' + mode, stage: mode, os, dirtySource: false, appOrigin: 'http://127.0.0.1:1234',
-      node: plan.targets[0].node, harnessCommit: plan.harnessCommit, sourceSha256: hash, wallet: plan.pinnedWallet,
+      node: target.node, harnessCommit: plan.harnessCommit, sourceSha256: hash, wallet: plan.pinnedWallet,
       stats: { expected: mode === 'lifecycle' ? 3 : 1, unexpected: 0, skipped: 0, flaky: 0 } },
-    graph: { ...plan.targets[0].graphs[lane], packages, lane, node: plan.targets[0].node, npm: plan.targets[0].npm,
-      architecture: os.architecture, browser: { actual: plan.targets[0].chromium } }
+    graph: { ...target.graphs[lane], packages, lane, node: target.node, npm: target.npm,
+      architecture: os.architecture, browser: { actual: target.chromium } }
   }
 }
 
 test('declares the complete matrix for each platform and retains missing and blocked rows', () => {
-  const twin = { ...plan, targets: [...plan.targets, { ...plan.targets[0], id: 'ubuntu-arm', requests: 'optional' as const }] }
+  const twin = { ...plan, targets: [...plan.targets, { ...target, id: 'ubuntu-arm', requests: 'optional' as const }] }
   const declared = releaseRows(twin)
   assert.equal(declared.length, 28)
   assert.equal(declared.filter(row => row.priority === 'required').length, 24)
@@ -71,7 +74,9 @@ test('reuses lifecycle proof and rejects hosted, cross-graph or skipped attempts
     attempt, workflow: 'passed', steps: lifecycleSteps, health, signingTypeContract: { expected: 'micheline', observed: 'micheline' }
   }))
   function row(overrides: object = {}, attestation = graph) {
-    return releaseVerdict(plan, [entry('lifecycle')], () => ({ result: { ...result, lifecycleAttempts, ...overrides }, graph: attestation })).rows[0]
+    const [evaluated] = releaseVerdict(plan, [entry('lifecycle')], () => ({ result: { ...result, lifecycleAttempts, ...overrides }, graph: attestation })).rows
+    assert.ok(evaluated)
+    return evaluated
   }
   assert.equal(row().status, 'passed')
   assert.equal(row({ appOrigin: 'https://hosted.example' }).status, 'failed')
@@ -93,7 +98,7 @@ test('a diagnostic row cannot invalidate a required report by referencing its di
   assert.equal(report.rows.find(row => row.id === requests.row)?.status, 'failed')
 
   const duplicate = { ...lifecycle, row: 'duplicate/stable/lifecycle' }
-  const duplicatePlan = { ...plan, targets: [...plan.targets, { ...plan.targets[0], id: 'duplicate' }] }
+  const duplicatePlan = { ...plan, targets: [...plan.targets, { ...target, id: 'duplicate' }] }
   const reused = releaseVerdict(duplicatePlan, [lifecycle, duplicate], load)
   for (const row of reused.rows.filter(row => [lifecycle.row, duplicate.row].includes(row.id))) {
     assert.equal(row.status, 'failed')
@@ -105,7 +110,9 @@ test('separates applied, conflicting and unresolved operations from health and R
   function evaluate(artifact: object, status = 'workflow-passed') {
     const { result, graph } = runner('transfer')
     const sandbox = sandboxVerdict(artifact, 'transfer')
-    return releaseVerdict(plan, [entry('transfer')], () => ({ result: { ...result, status, sandboxRun, sandbox }, graph, artifact })).rows[3]
+    const evaluated = releaseVerdict(plan, [entry('transfer')], () => ({ result: { ...result, status, sandboxRun, sandbox }, graph, artifact })).rows[3]
+    assert.ok(evaluated)
+    return evaluated
   }
   assert.equal(evaluate(transfer).status, 'passed')
   const finding = { ...transfer, health: { ...health, wallet: { ...clean, status: 'degraded', findings: ['429'] } } }
@@ -114,10 +121,10 @@ test('separates applied, conflicting and unresolved operations from health and R
   assert.equal(unhealthy.dimensions?.operation, 'applied')
   assert.equal(unhealthy.dimensions?.wallet, 'degraded')
   assert.equal(unhealthy.dimensions?.dapp, 'clean')
-  const degradedRpc = evaluate({ ...transfer, rpc: [...transfer.rpc, { ...rpc[0], status: 502 }] })
+  const degradedRpc = evaluate({ ...transfer, rpc: [...transfer.rpc, { ...rpc[0]!, status: 502 }] })
   assert.equal(degradedRpc.status, 'failed')
   assert.equal(degradedRpc.dimensions?.rpc, 'degraded')
-  const refusedRpc = evaluate({ ...transfer, rpc: [...transfer.rpc, { ...rpc[0], client: 'unknown', status: 404 }] })
+  const refusedRpc = evaluate({ ...transfer, rpc: [...transfer.rpc, { ...rpc[0]!, client: 'unknown', status: 404 }] })
   assert.equal(refusedRpc.status, 'failed')
   assert.equal(refusedRpc.dimensions?.rpc, 'degraded')
   assert.equal(refusedRpc.dimensions?.operation, 'applied')

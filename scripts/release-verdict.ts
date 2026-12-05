@@ -142,12 +142,13 @@ function workflowEvidence(row: Row, result: z.infer<typeof runnerResult>, artifa
   const verdict = sandboxVerdict(artifact, mode)
   const { rpc, confirmedTransfer, chain, sandboxRun } = sandboxArtifact.parse(artifact)
   const injections = rpc.filter(call => call.path === '/injection/operation')
+  const [injection] = injections
   const receiptMatches = confirmedTransfer && confirmedTransfer.hash === confirmedTransfer.receipt.hash &&
     confirmedTransfer.receipt.contents.filter(content => content.kind === 'transaction').length === 1 &&
     confirmedTransfer.receipt.contents.every(content => content.metadata.operation_result.status === 'applied')
   const operation = mode === 'network' ? injections.length || confirmedTransfer ? 'conflicting' : 'not-applicable'
-    : confirmedTransfer ? receiptMatches && injections.length === 1 && injections[0].status === 200 &&
-        injections[0].client === 'temple' && injections[0].method === 'POST' ? 'applied' : 'conflicting'
+    : confirmedTransfer ? receiptMatches && injections.length === 1 && injection?.status === 200 &&
+        injection.client === 'temple' && injection.method === 'POST' ? 'applied' : 'conflicting'
       : injections.length ? 'unresolved' : 'not-proven'
   const rpcClean = chain && rpc.every(call => call.client !== 'unknown' && call.status >= 200 && call.status < 300) &&
     ['temple', 'dapp'].every(client => rpc.some(call => call.client === client && call.method === 'GET' && call.path === '/chains/main/chain_id'))

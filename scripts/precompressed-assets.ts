@@ -22,7 +22,7 @@ const threshold = 1024
 export function acceptedEncodings(header: string | undefined) {
   const qualities = new Map<string, number>()
   for (const entry of header?.split(',') ?? []) {
-    const [coding, ...params] = entry.trim().toLowerCase().split(';')
+    const [coding = '', ...params] = entry.trim().toLowerCase().split(';')
     const quality = params.map(value => value.trim()).find(value => /^q\s*=/.test(value))
     const match = quality?.match(/^q\s*=\s*(0(?:\.\d{0,3})?|1(?:\.0{0,3})?)$/)
     qualities.set(coding.trim(), quality === undefined ? 1 : match ? Number(match[1]) : 0)
