@@ -2,6 +2,7 @@ import { chromium, expect, test, type BrowserContext } from '@playwright/test'
 import { randomBytes } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { setTimeout } from 'node:timers/promises'
 import path from 'node:path'
 import { generateMnemonic } from '@scure/bip39'
 import { wordlist } from '@scure/bip39/wordlists/english.js'
@@ -14,6 +15,7 @@ import { onboard } from './kukai-onboard'
 import { observeSandboxHealth, requestOrigin } from './sandbox-health'
 import { startTezbox } from './tezbox'
 import { verifyRecipientDelta } from './tezbox-transfer'
+import { createRequestPacer } from './umami/pacing'
 
 const receipt = z.object({
   hash: z.string(),
@@ -58,6 +60,7 @@ test('Kukai Tezbox variant rejects once and applies one exact transfer', async (
       { timeout: 30_000 }).toBe('5000000')
 
     const app = await browser.newPage()
+    const pacer = createRequestPacer()
     await browser.tracing.start({ screenshots: true, snapshots: true, sources: false })
     tracing = true
     await app.goto(appOrigin + '/kukai-tezbox.html')
@@ -70,10 +73,10 @@ test('Kukai Tezbox variant rejects once and applies one exact transfer', async (
     const injections = () => tezbox.calls.filter(call => call.path === '/injection/operation')
     const head = async () => z.object({ level: z.number().int() }).parse(await tezbox.rpc('/chains/main/blocks/head/header')).level
     function prove(action: string) {
-      return Promise.all([['dapp', appOrigin, tezbox.origin + '/dapp'], ['kukai', walletOrigin, kukaiTezboxRpc]]
-        .flatMap(([client, origin, rpc]) => [
+      return Promise.all(([['dapp', appOrigin, tezbox.origin + '/dapp'], ['kukai', walletOrigin, kukaiTezboxRpc]] as const)
+        .flatMap(([client, origin, rpc]) => ([
           ['/chains/main/chain_id', sandboxChain.id], ['/chains/main/blocks/0/hash', sandboxChain.genesis]
-        ].map(async ([path, value]) => {
+        ] as const).map(async ([path, value]) => {
           const response = await browser.waitForEvent('response', { timeout: 60_000, predicate: response =>
             response.url() === rpc + path && response.request().method() === 'GET' && requestOrigin(response.request()) === origin
           })
@@ -101,6 +104,7 @@ test('Kukai Tezbox variant rejects once and applies one exact transfer', async (
         scopes: ['operation_request']
       }
     })
+    pacer.completed()
 
     const confirmation = wallet.locator('app-confirm-send .kukai-modal')
     const recipientPath = '/chains/main/blocks/head/context/contracts/' + sandboxChain.recipient + '/balance'
@@ -114,12 +118,15 @@ test('Kukai Tezbox variant rejects once and applies one exact transfer', async (
     await expect.poll(async () => (await state())?.result, { timeout: 35_000 }).toMatchObject({
       action: 'reject-transfer', status: 'rejected', error: { code: 'ABORTED_ERROR' }
     })
+    pacer.completed()
     expect(injections()).toEqual([])
     expect(await tezbox.rpc(recipientPath)).toBe(rejectionBalance)
     evidence.rejection = { code: 'ABORTED_ERROR', injectionAttempts: 0, recipientBalance: rejectionBalance }
 
     phase = 'clear rejected wallet request'
     await expect(wallet.locator('app-operations')).toHaveCount(0)
+    const waitMs = pacer.waitMs()
+    if (waitMs > 0) await setTimeout(waitMs)
     phase = 'approve transfer'
     let level = await head()
     await Promise.all([prove('transfer'), (async () => {

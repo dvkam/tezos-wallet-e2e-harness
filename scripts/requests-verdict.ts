@@ -24,7 +24,7 @@ export function requestsVerdict(value: unknown) {
   if (result.health && [result.health.dapp, result.health.wallet].some(side => (side.status === 'clean') !== (side.findings.length === 0))) {
     throw new Error('Request health status disagrees with its findings')
   }
-  if (result.workflow === 'failed') return { ...result, status: 'failed' }
+  if (result.workflow === 'failed') return { ...result, status: 'failed' as const }
   const [raw, operation, rejected] = result.observations
   if (result.observations.length !== 3 || !result.health ||
       raw?.request !== 'sign-raw' || raw.status !== 'passed' || raw.signatureVerified === undefined ||

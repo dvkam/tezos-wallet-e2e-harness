@@ -189,7 +189,7 @@ export async function startTezbox(options: { wallet?: 'kukai'; port?: number; ru
       }
     }
     if (readyError) throw new Error('Tezbox did not start on the pinned chain', { cause: readyError })
-    for (const [path, expected] of [[chainIdPath, sandboxChain.id], [genesisPath, sandboxChain.genesis]]) {
+    for (const [path, expected] of [[chainIdPath, sandboxChain.id], [genesisPath, sandboxChain.genesis]] as const) {
       const verified = await docker('exec', container, 'octez-client', '--endpoint', 'http://127.0.0.1:8732', 'rpc', 'get', path)
       if (JSON.parse(verified.stdout) !== expected) throw new Error('Container and published RPC disagree at ' + path)
     }

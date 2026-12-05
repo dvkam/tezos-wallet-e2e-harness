@@ -3,7 +3,7 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
-import { prepareWorkspace } from '../scripts/consumer-workspace.mjs'
+import { prepareWorkspace } from '../scripts/consumer-workspace.ts'
 import { ensureDiskSpace } from '../scripts/disk-space.mjs'
 
 const blocksPerGiB = 1024 ** 3 / 4096

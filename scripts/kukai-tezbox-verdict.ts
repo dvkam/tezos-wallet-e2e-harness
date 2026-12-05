@@ -46,10 +46,11 @@ export function kukaiTezboxVerdict(attempts: unknown[], stats: unknown, runId: s
     { action, client, path: '/chains/main/blocks/0/hash', value: sandboxChain.genesis }
   ]))
   const injections = rpc.filter(call => call.path === injectionPath)
+  const [injection] = injections
   if (proofs.length !== expectedProofs.length || expectedProofs.some(expected => !proofs.some(proof =>
     proof.action === expected.action && proof.client === expected.client && proof.path === expected.path && proof.value === expected.value
-  )) || injections.length !== 1 || injections[0].client !== 'kukai' || injections[0].method !== 'POST' ||
-    injections[0].status !== 200 || transfer.receipt.hash !== transfer.hash ||
+  )) || injections.length !== 1 || injection?.client !== 'kukai' || injection.method !== 'POST' ||
+    injection.status !== 200 || transfer.receipt.hash !== transfer.hash ||
     transfer.receipt.contents.some(operation => operation.source !== address) ||
     BigInt(transfer.recipientAfter) - BigInt(transfer.recipientBefore) !== BigInt(sandboxChain.amountMutez)) return failed
   const clean = [health.wallet, health.dapp, health.rpc].every(part => part.status === 'clean' && part.findings.length === 0) &&

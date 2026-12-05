@@ -75,6 +75,7 @@ const runnerResult = z.object({
   dirtySource: z.literal(false), os: target.shape.os, node: line, appOrigin: z.string().regex(/^http:\/\/127\.0\.0\.1:\d+$/),
   wallet: releasePlan.shape.pinnedWallet,
   stats: z.object({ expected: z.number(), unexpected: z.number(), skipped: z.number(), flaky: z.number() }),
+  lifecycle: z.unknown().optional(),
   lifecycleAttempts: z.unknown().optional(), requests: z.unknown().optional(),
   sandbox: z.unknown().optional(), shadownet: z.unknown().optional(),
   sandboxRun: z.uuid().optional()
@@ -108,22 +109,40 @@ function sideHealth(values: z.infer<typeof healthSide>[]): 'clean' | 'degraded' 
   return values.some(value => value.status !== 'clean' || value.findings.length) ? 'degraded' : 'clean'
 }
 
+function sortLifecycleAttempts(values: unknown) {
+  if (!Array.isArray(values)) return values
+  return [...values].sort((a, b) => {
+    const left = typeof (a as { attempt?: unknown })?.attempt === 'number' ? (a as { attempt: number }).attempt : Number.NaN
+    const right = typeof (b as { attempt?: unknown })?.attempt === 'number' ? (b as { attempt: number }).attempt : Number.NaN
+    return left - right
+  })
+}
+
+function normalizeLifecycleVerdict(value: unknown) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return value
+  const record = value as Record<string, unknown>
+  return 'attempts' in record ? { ...record, attempts: sortLifecycleAttempts(record.attempts) } : record
+}
+
 function workflowEvidence(row: Row, result: z.infer<typeof runnerResult>, artifact: unknown) {
   const mode = row.mode
   if (mode === 'lifecycle') {
-    const verdict = lifecycleVerdict(result.lifecycleAttempts, result.stats)
+    const verdict = lifecycleVerdict(artifact, result.stats)
+    const consistent = isDeepStrictEqual(sortLifecycleAttempts(artifact), sortLifecycleAttempts(result.lifecycleAttempts)) &&
+      isDeepStrictEqual(normalizeLifecycleVerdict(verdict), normalizeLifecycleVerdict(result.lifecycle))
     return {
       protocol: verdict.attempts.every(attempt => attempt.signingTypeContract.observed === attempt.signingTypeContract.expected) ? 'passed' : 'failed',
       operation: 'not-applicable',
       wallet: sideHealth(verdict.attempts.map(attempt => attempt.health.wallet)),
       dapp: sideHealth(verdict.attempts.map(attempt => attempt.health.dapp)),
-      rpc: 'not-applicable', status: verdict.status, consistent: true
+      rpc: 'not-applicable', status: verdict.status, consistent
     }
   }
   if (mode === 'requests') {
-    const verdict = requestsVerdict(result.requests)
+    const verdict = requestsVerdict(artifact)
     return {
-      protocol: verdict.workflow, operation: 'not-applicable', rpc: 'not-applicable', status: verdict.status, consistent: true,
+      protocol: verdict.workflow, operation: 'not-applicable', rpc: 'not-applicable', status: verdict.status,
+      consistent: isDeepStrictEqual(result.requests, verdict),
       wallet: sideHealth(verdict.health ? [verdict.health.wallet] : []), dapp: sideHealth(verdict.health ? [verdict.health.dapp] : [])
     }
   }
@@ -142,12 +161,13 @@ function workflowEvidence(row: Row, result: z.infer<typeof runnerResult>, artifa
   const verdict = sandboxVerdict(artifact, mode)
   const { rpc, confirmedTransfer, chain, sandboxRun } = sandboxArtifact.parse(artifact)
   const injections = rpc.filter(call => call.path === '/injection/operation')
+  const [injection] = injections
   const receiptMatches = confirmedTransfer && confirmedTransfer.hash === confirmedTransfer.receipt.hash &&
     confirmedTransfer.receipt.contents.filter(content => content.kind === 'transaction').length === 1 &&
     confirmedTransfer.receipt.contents.every(content => content.metadata.operation_result.status === 'applied')
   const operation = mode === 'network' ? injections.length || confirmedTransfer ? 'conflicting' : 'not-applicable'
-    : confirmedTransfer ? receiptMatches && injections.length === 1 && injections[0].status === 200 &&
-        injections[0].client === 'temple' && injections[0].method === 'POST' ? 'applied' : 'conflicting'
+    : confirmedTransfer ? receiptMatches && injections.length === 1 && injection?.status === 200 &&
+        injection.client === 'temple' && injection.method === 'POST' ? 'applied' : 'conflicting'
       : injections.length ? 'unresolved' : 'not-proven'
   const rpcClean = chain && rpc.every(call => call.client !== 'unknown' && call.status >= 200 && call.status < 300) &&
     ['temple', 'dapp'].every(client => rpc.some(call => call.client === client && call.method === 'GET' && call.path === '/chains/main/chain_id'))
