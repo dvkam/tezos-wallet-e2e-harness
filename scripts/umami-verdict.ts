@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import { z } from 'zod'
 import { deriveAddress, verifySignature } from '../lib/oracle.ts'
+import { classifyLifecycleFindings, hasBlockingWalletFindings } from './ambient-findings.ts'
 
 export const umamiSteps = Object.freeze([
   'onboarded public test account',
@@ -77,10 +78,17 @@ export function umamiVerdict(values: unknown, stats: unknown) {
         attempt.recoveryAfterSigningRejection.account.publicKey !== fixture.publicKey) reasons.push('Missing rejection or disconnect recovery evidence')
   }
   const workflow = reasons.length ? 'failed' : 'passed'
+  const contractFindings = attempts.flatMap(attempt => [
+    attempt.signingTypeContract?.observed, ...attempt.signedRequests.map(request => request.signingType)
+  ].filter(observed => observed !== 'micheline').map(observed => ({
+    attempt: attempt.attempt, source: 'contract' as const, finding: { expected: 'micheline', observed: observed ?? null }
+  })))
+  const findings = classifyLifecycleFindings('umami', attempts.map(attempt => attempt.artifact?.archiveSha256), attempts, contractFindings)
   const status = workflow === 'failed' ? 'diagnostic-failed'
-    : attempts.some(attempt => attempt.health?.dapp.status !== 'clean') ? 'workflow-passed-with-dapp-errors'
-    : attempts.some(attempt => attempt.health?.wallet.status !== 'clean') ? 'workflow-passed-with-wallet-findings'
-    : attempts.some(attempt => attempt.signingTypeContract?.observed !== 'micheline' || attempt.signedRequests.some(request => request.signingType !== 'micheline')) ? 'workflow-passed-with-contract-findings'
+    : findings.dapp.length ? 'workflow-passed-with-dapp-errors'
+    : hasBlockingWalletFindings(findings) ? 'workflow-passed-with-wallet-findings'
+    : contractFindings.length ? 'workflow-passed-with-contract-findings'
+    : !findings.baselineMatched ? 'workflow-passed-without-ambient-baseline'
     : 'workflow-passed'
-  return { workflow, status, attempts, reasons }
+  return { workflow, status, attempts, reasons, findings }
 }

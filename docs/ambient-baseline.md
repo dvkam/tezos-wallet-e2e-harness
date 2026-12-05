@@ -1,0 +1,64 @@
+# Ambient findings in lifecycle runs
+
+The Temple and Kukai pinned lifecycle runners and the Umami diagnostics runner
+require a reviewed baseline for the wallet artifact they test. A run can pass
+with a matching ambient finding. A run fails if the artifact has no baseline,
+even if the workflow passes and the run records no findings.
+
+## What the verdict reports
+
+The verdict groups findings by class and keeps their raw records:
+
+- Protocol records Beacon errors such as `No matching request found!` and
+  signing metadata mismatches. The independent identity, signature and
+  workflow checks still apply.
+- dApp records every finding attributed to the dApp, even if its endpoint
+  appears in the wallet baseline.
+- Wallet request handling records other wallet findings and unattributed
+  findings that cannot qualify for the baseline.
+- Ambient service records wallet HTTPS GET failures with an HTTP status or a
+  DNS lookup failure. Only an exact match on endpoint, error kind and HTTP
+  status can pass. An exact Chromium resource error also qualifies if the same
+  attempt records the corresponding wallet GET failure. Other console errors
+  stay blocking.
+
+The verdict reports each ambient finding with a `baselined` flag. Raw health
+can still be degraded on a passing run. Canceled requests stay in their own
+evidence lists. The Temple release matrix recomputes the lifecycle verdict
+from the raw attempts and reports the same four groups. Other Temple modes
+and hosted Kukai do not use this policy.
+
+## Review a baseline change
+
+1. Run the pinned wallet and open the attempt's `measurement.json` and trace.
+   Check the request initiator, method, endpoint and outcome. Confirm the
+   request is background work and the rule cannot cover a protocol error or
+   dApp finding.
+2. Record the artifact digest and the evidence in the review. Temple and Umami
+   use the verified archive SHA-256. Kukai uses the SHA-256 of the ordered
+   distribution file inventory. The Kukai preparation manifest SHA-256 includes
+   timestamps and is not an artifact digest.
+3. Edit `fixtures/ambient-baseline.json` in a PR. Use the exact HTTPS origin and
+   path, without query or fragment. Record the exact HTTP status or DNS
+   failure. Do not copy the previous artifact's rules onto a new digest
+   without checking a run of the new artifact. Use an empty rules list if the
+   artifact is reviewed but no finding qualifies.
+4. Run `npm test`, `npm run verify:publication` and `npm run verify:adapters`.
+   Refresh the coverage hashes and ask the reviewer to compare the rules to
+   the recorded findings.
+
+## Evidence for the initial entries
+
+- Temple candidate observation. Run `temple-lifecycle-8IimSi` completed all
+  three attempts with the pinned Temple 2.0.34 archive. The traces record GET
+  requests to the referral count endpoint with HTTP 400 and two IPFS gateways
+  with HTTP 429. The signing metadata and other wallet findings remain
+  blocking.
+- Kukai. The [Build A observations](kukai.md) record DNS failures at four
+  retired relay endpoints. The Beacon v3 disconnect error remains blocking.
+  A fresh build may produce different distribution bytes and need review.
+- Umami candidate observation. Run `umami-lifecycle-4QEMvo` recorded HTTP 400
+  from TzKT delegates and DNS failures at the RPC constants endpoint and six
+  relay endpoints. The wallet trace records GET for those requests. This
+  review does not cover TLS certificate errors, the wallet's TzKT exception,
+  or the incomplete workflow.

@@ -27,11 +27,14 @@ test('Umami released desktop permission, signing and disconnect',async ({},info)
   const observe=(page:Page,source:Source) => {
     const redact=(text:string)=>ownedWallet?.redact(text)??text
     page.on('pageerror',error=>{log.record(source,{kind:'pageerror',message:redact(error.message)})})
-    page.on('console',message=>{if(message.type()==='error')log.record(source,{kind:'console',message:redact(message.text())})})
-    page.on('response',response=>{if(response.status()>=400){const url=new URL(response.url());log.record(source,{kind:'http',url:url.origin+url.pathname,status:response.status()})}})
+    page.on('console',message=>{if(message.type()==='error'){
+      const url=URL.parse(message.location().url)
+      log.record(source,{kind:'console',message:redact(message.text()),...(url ? {url:redact(url.origin+url.pathname)} : {})})
+    }})
+    page.on('response',response=>{if(response.status()>=400){const url=new URL(response.url());log.record(source,{kind:'http',url:url.origin+url.pathname,status:response.status(),method:response.request().method()})}})
     page.on('requestfailed',request=>{
       const url=new URL(request.url())
-      log.record(source,{kind:'network',url:url.origin+url.pathname,error:request.failure()?.errorText??null})
+      log.record(source,{kind:'network',url:url.origin+url.pathname,error:request.failure()?.errorText??null,method:request.method()})
     })
     page.on('request',request=>{const url=new URL(request.url());if(url.protocol==='https:')externalEndpoints.add(url.origin+url.pathname)})
   }

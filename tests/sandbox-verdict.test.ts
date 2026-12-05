@@ -70,9 +70,9 @@ test('third-origin and unknown-origin observer findings prevent a clean sandbox 
   handlers.get('requestfailed')!({
     serviceWorker: () => null, frame: () => ({ url: () => 'about:blank' }),
     isNavigationRequest: () => false, url: () => origin + '/rpc?query=hidden',
-    failure: () => ({ errorText: 'net::ERR_CONNECTION_REFUSED' })
+    failure: () => ({ errorText: 'net::ERR_CONNECTION_REFUSED' }), method: () => 'GET'
   })
   assert.deepEqual(health().unattributed, [third, {
-    kind: 'request-failed', detail: 'net::ERR_CONNECTION_REFUSED', endpoint: origin + '/rpc'
+    kind: 'request-failed', detail: 'net::ERR_CONNECTION_REFUSED', endpoint: origin + '/rpc', method: 'GET'
   }])
 })

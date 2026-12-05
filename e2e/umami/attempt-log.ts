@@ -1,8 +1,8 @@
 export type Source = 'consumer' | 'wallet'
 type Detail =
-  | { kind: 'pageerror' | 'console'; message: string }
-  | { kind: 'http'; url: string; status: number }
-  | { kind: 'network'; url: string; error: string | null }
+  | { kind: 'pageerror' | 'console'; message: string; url?: string }
+  | { kind: 'http'; url: string; status: number; method?: string }
+  | { kind: 'network'; url: string; error: string | null; method?: string }
 export type Finding = Detail & { source: Source; atMs: number; stage: string; action: string | null }
 
 const canceled = (finding: Finding) => finding.kind === 'network' && /ERR_ABORTED|cancel/i.test(finding.error ?? '')

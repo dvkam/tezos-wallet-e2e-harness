@@ -4,6 +4,7 @@ type Finding = {
   kind: 'console-error' | 'page-error' | 'http-error' | 'request-failed' | 'request-canceled'
   detail: string
   endpoint?: string
+  method?: string
 }
 
 export function requestOrigin(request: Request): string | undefined {
@@ -52,8 +53,9 @@ export function observeSandboxHealth(context: BrowserContext, appOrigin: string,
     else record(requestOrigin(request), finding)
   }
 
-  function endpoint(request: Request) {
-    const url = new URL(request.url())
+  function endpoint(address: string) {
+    const url = URL.parse(address)
+    if (!url) return
     return url.origin + url.pathname
   }
 
@@ -64,7 +66,7 @@ export function observeSandboxHealth(context: BrowserContext, appOrigin: string,
       page: message.page()?.url(),
       source: message.location().url
     })
-    record(origin, { kind: 'console-error', detail: message.text() })
+    record(origin, { kind: 'console-error', detail: message.text(), endpoint: endpoint(message.location().url) })
   })
   context.on('weberror', error => {
     record(originOf(error.page()?.url()), { kind: 'page-error', detail: error.error().message })
@@ -73,7 +75,7 @@ export function observeSandboxHealth(context: BrowserContext, appOrigin: string,
     if (response.status() < 400) return
     const request = response.request()
     recordRequest(request, {
-      kind: 'http-error', detail: String(response.status()), endpoint: endpoint(request)
+      kind: 'http-error', detail: String(response.status()), endpoint: endpoint(request.url()), method: request.method()
     })
   })
   context.on('requestfailed', request => {
@@ -82,7 +84,7 @@ export function observeSandboxHealth(context: BrowserContext, appOrigin: string,
     recordRequest(request, {
       kind: detail === 'net::ERR_ABORTED' ? 'request-canceled' : 'request-failed',
       detail,
-      endpoint: endpoint(request)
+      endpoint: endpoint(request.url()), method: request.method()
     })
   })
 

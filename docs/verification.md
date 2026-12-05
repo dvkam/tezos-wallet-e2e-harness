@@ -74,19 +74,20 @@ Each runner prints its report directory under `reports/` containing `result.json
 ## Exit codes and statuses
 
 - **Deterministic check (`consumer:check`)**: exits `0` on `harness-checks-passed`, `1` on any test, graph, build, formal check, interruption, or cleanup failure.
-- **Real-wallet runners (`temple:*`, `kukai:lifecycle`, `umami:diagnostics`)**: exit `0` **only** on a clean `workflow-passed`. Any non-green status exits `1`:
+- **Real-wallet runners (`temple:*`, `kukai:lifecycle`, `umami:diagnostics`)** exit `0` only on `workflow-passed`. The pinned mainnet lifecycle runners can pass with [reviewed ambient findings](ambient-baseline.md). Any non-green status exits `1`:
   - `workflow-passed-with-dapp-errors`
   - `workflow-passed-with-wallet-findings`
   - `workflow-passed-with-unattributed-findings`
   - `workflow-passed-with-contract-findings`
+  - `workflow-passed-without-ambient-baseline`
   - `failed` or `interrupted`
 - **Release matrix CLI (`node scripts/release-matrix.ts`)**: exits `0` when all required rows pass, `1` when the matrix is `not-green`, and `2` on invalid arguments, declaration, or manifest.
 
 Protocol/operation outcomes and health findings are always recorded separately: an applied transfer or verified signature remains recorded even when wallet health or contract findings force exit `1`.
 
-## Known baseline findings
+## Earlier wallet observations
 
-Local observations on Ubuntu 24.04 / Node `24.22.1` / Temple `2.0.34` (these do not predetermine new runs and are never filtered out for acceptance):
+These observations came from Temple `2.0.34` on Ubuntu 24.04 with Node `24.22.1`. Only the exact entries in the ambient baseline can affect lifecycle acceptance:
 
 - **Stable and historical lifecycle disconnect**: all three attempts reached signing and rejection recovery, then hung on disconnect.
 - **Candidate lifecycle disconnect**: completed all three attempts including disconnect and account absence after reload, but remained non-green due to wallet health and signing-metadata findings.

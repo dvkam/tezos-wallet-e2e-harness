@@ -205,7 +205,7 @@ try {
         }
         report.lifecycleAttempts = attempts
         const { lifecycleVerdict }: typeof import('./lifecycle-verdict.ts') = await import(pathToFileURL(path.join(workspace, 'scripts/lifecycle-verdict.ts')).href)
-        report.lifecycle = lifecycleVerdict(attempts, report.stats)
+        report.lifecycle = lifecycleVerdict(attempts, report.stats, wallet?.sha256)
       } catch (error) {
         report.lifecycleEvidenceError = String(error)
         if (!workflowError) workflowError = error

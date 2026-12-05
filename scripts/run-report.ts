@@ -20,7 +20,7 @@ export type RunReport = {
   os: { type: string; release: string; architecture: string }
   scope?: string
   distribution?: 'hosted'
-  wallet?: 'kukai' | 'umami' | { directory: string; name?: string; distribution?: 'store-installed' }
+  wallet?: 'kukai' | 'umami' | { directory: string; name?: string; distribution?: 'store-installed'; sha256?: string }
   sandboxRun?: string
   stage?: string
   harnessCommit?: string

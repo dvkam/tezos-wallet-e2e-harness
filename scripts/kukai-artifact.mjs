@@ -108,6 +108,6 @@ if(path.resolve(process.argv[1]??'')===fileURLToPath(import.meta.url)){
     else{const manifest=await verifyKukaiArtifact()
       const lock=JSON.parse(await readFile(path.join(source,'package-lock.json'),'utf8'))
       const embeddedPackages=Object.fromEntries(Object.entries(lock.packages).filter(([name])=>/^node_modules\/(@airgap\/beacon[^/]*|@taquito\/[^/]+)$/.test(name)).map(([name,value])=>[name,value.version]))
-      console.log(JSON.stringify({sourceCommit:manifest.sourceCommit,sourceLockSha256:sha(await readFile(path.join(source,'package-lock.json'))),buildNode:manifest.buildNode,files:manifest.files.length,verified:true,manifestSha256:sha(await readFile(manifestPath)),provenance:manifest.provenance,embeddedPackages}))}
+      console.log(JSON.stringify({sourceCommit:manifest.sourceCommit,sourceLockSha256:sha(await readFile(path.join(source,'package-lock.json'))),buildNode:manifest.buildNode,files:manifest.files.length,verified:true,manifestSha256:sha(await readFile(manifestPath)),filesSha256:sha(JSON.stringify(manifest.files)),provenance:manifest.provenance,embeddedPackages}))}
   }catch(error){console.error(error.message);process.exitCode=process.exitCode||1}
 }

@@ -16,7 +16,7 @@ import type { MainnetApi } from '../src/mainnet-ui.ts'
 
 const fixture=z.object({mnemonic:z.string(),address:z.string(),publicKey:z.string(),payload:z.string()}).parse(JSON.parse(await readFile('fixtures/account.json','utf8')))
 const outcome=z.object({operation:z.string(),sequence:z.number(),status:z.enum(['pending','passed','rejected']),value:z.unknown().optional(),error:z.object({code:z.string().optional()}).optional()})
-const artifactSchema=z.object({sourceCommit:z.string(),files:z.number(),verified:z.literal(true),manifestSha256:z.string(),provenance:z.literal('clean-install-and-upstream-build')})
+const artifactSchema=z.object({sourceCommit:z.string(),files:z.number(),verified:z.literal(true),manifestSha256:z.string(),filesSha256:z.string(),provenance:z.literal('clean-install-and-upstream-build')})
 
 async function onboard(page:Page,password:string, walletOrigin:string, identity:{mnemonic:string;address:string}){
   await page.goto(walletOrigin+'/import')

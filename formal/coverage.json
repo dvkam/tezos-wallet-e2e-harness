@@ -3,13 +3,15 @@
   "checkedOn": "2026-12-05",
   "node": "24.22.1",
   "method": "Finite enumeration against production validators, with in-memory mutation controls",
-  "originalCases": 688,
-  "casesIncludingMutations": 4720,
-  "mutationControls": 10,
+  "originalCases": 1328,
+  "casesIncludingMutations": 10480,
+  "mutationControls": 11,
   "sha256": {
     "scripts/consumer-graph.ts": "6863809b46717b0ae3f775b12fcad58a43cd72eb7caaec13bfe0cd6b4ee59699",
-    "scripts/lifecycle-verdict.ts": "d16a697b40977b9777caaf9511d8cfeebfd96e6cc4b36fa7be3840ed35444ba9",
-    "formal/verify-publication.ts": "3b812f0434ce277370c6c18e8e7e0cf833b6881942012c281bf23c4b53ae4922"
+    "scripts/lifecycle-verdict.ts": "e298e2c08079af4f6a81f61d025269f07912c098bc351f6c1e577fc981bea541",
+    "scripts/ambient-findings.ts": "b2e38d7b456c08799c2bfdb693e324823854ca25369e927b501647befbbd38f8",
+    "fixtures/ambient-baseline.json": "7c558d2b85982eea5a7858ab22edc632386c36ef2bf6c392aa4722026667a86a",
+    "formal/verify-publication.ts": "f47bf0990811eee05516202d981df06b7f4ac2c1c6fd457309762d292d8daf38"
   },
   "exclusions": [
     "Unbounded input space",

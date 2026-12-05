@@ -11,6 +11,7 @@ import type { ReleaseEvidence, ReleasePlan } from '../scripts/release-verdict.ts
 import { requestsVerdict } from '../scripts/requests-verdict.ts'
 import { sandboxVerdict } from '../scripts/sandbox-verdict.ts'
 import { sandboxChain } from '../src/sandbox-chain.ts'
+import baseline from '../baseline.json' with { type: 'json' }
 
 const hash = 'a'.repeat(64)
 const packages = [{ path: 'node_modules/demo', name: 'demo', version: '1.0.0', resolved: 'registry demo', integrity: 'sha512-demo' }]
@@ -23,7 +24,7 @@ const target: ReleasePlan['targets'][number] = {
 }
 const plan: ReleasePlan = {
   harnessCommit: 'a'.repeat(40), sourceSha256: hash,
-  pinnedWallet: { name: 'Temple', version: '2.0.34', sha256: hash },
+  pinnedWallet: { name: 'Temple', version: '2.0.34', sha256: baseline.wallet.sha256 },
   storeWallet: { name: 'Temple', version: '2.0.34', extensionId: 'a'.repeat(32) },
   targets: [target]
 }
@@ -79,7 +80,7 @@ test('reuses lifecycle proof and rejects hosted, cross-graph or skipped attempts
   const lifecycleAttempts = [0, 1, 2].map(attempt => ({
     attempt, workflow: 'passed', steps: lifecycleSteps, health, signingTypeContract: { expected: 'micheline', observed: 'micheline' }
   }))
-  const lifecycle = lifecycleVerdict(lifecycleAttempts, result.stats)
+  const lifecycle = lifecycleVerdict(lifecycleAttempts, result.stats, result.wallet.sha256)
   function row(overrides: object = {}, attestation = graph, artifact: unknown = lifecycleAttempts) {
     const [evaluated] = releaseVerdict(plan, [entry('lifecycle')], () => ({
       result: { ...result, lifecycleAttempts, lifecycle, ...overrides }, graph: attestation, artifact
@@ -107,7 +108,7 @@ test('a diagnostic row cannot invalidate a required report by referencing its di
   const lifecycleAttempts = [0, 1, 2].map(attempt => ({
     attempt, workflow: 'passed', steps: lifecycleSteps, health, signingTypeContract: { expected: 'micheline', observed: 'micheline' }
   }))
-  const load = () => ({ result: { ...result, lifecycleAttempts, lifecycle: lifecycleVerdict(lifecycleAttempts, result.stats) }, graph, artifact: lifecycleAttempts })
+  const load = () => ({ result: { ...result, lifecycleAttempts, lifecycle: lifecycleVerdict(lifecycleAttempts, result.stats, result.wallet.sha256) }, graph, artifact: lifecycleAttempts })
   const report = releaseVerdict(plan, [lifecycle, requests], load)
   assert.equal(report.rows.find(row => row.id === lifecycle.row)?.status, 'passed')
   assert.equal(report.rows.find(row => row.id === requests.row)?.status, 'failed')
@@ -119,6 +120,30 @@ test('a diagnostic row cannot invalidate a required report by referencing its di
     assert.equal(row.status, 'failed')
     assert.ok(row.reasons.includes('Runner report reused across rows'))
   }
+})
+
+test('release lifecycle retains accepted ambient findings and rejects new findings', () => {
+  const { result, graph } = runner('lifecycle')
+  const endpoint = 'https://share.templewallet.com/v1/referrals-count'
+  const evaluate = (detail: string) => {
+    const lifecycleAttempts = [0, 1, 2].map(attempt => ({
+      attempt, workflow: 'passed', steps: lifecycleSteps,
+      health: attempt === 0 ? { ...health, wallet: {
+        ...clean, status: 'degraded', findings: [{ kind: 'http-error', detail, endpoint, method: 'GET' }]
+      } } : health,
+      signingTypeContract: { expected: 'micheline', observed: 'micheline' }
+    }))
+    const lifecycle = lifecycleVerdict(lifecycleAttempts, result.stats, result.wallet.sha256)
+    return releaseVerdict(plan, [entry('lifecycle')], () => ({
+      result: { ...result, status: lifecycle.status, lifecycleAttempts, lifecycle }, graph, artifact: lifecycleAttempts
+    })).rows.find(row => row.id === entry('lifecycle').row)
+  }
+  const accepted = evaluate('400')
+  assert.equal(accepted?.status, 'passed')
+  assert.equal(accepted?.dimensions?.findings?.ambientService[0]?.baselined, true)
+  const rejected = evaluate('429')
+  assert.equal(rejected?.status, 'failed')
+  assert.equal(rejected?.dimensions?.findings?.ambientService[0]?.baselined, false)
 })
 
 test('separates applied, conflicting and unresolved operations from health and RPC evidence', () => {
@@ -216,7 +241,7 @@ test('loadReport reopens raw lifecycle measurement.json files and rejects tamper
   const attempts = [0, 1, 2].map(attempt => ({
     attempt, workflow: 'passed', steps: lifecycleSteps, health, signingTypeContract: { expected: 'micheline', observed: 'micheline' }
   }))
-  const lifecycle = lifecycleVerdict(attempts, runner('lifecycle').result.stats)
+  const lifecycle = lifecycleVerdict(attempts, runner('lifecycle').result.stats, plan.pinnedWallet.sha256)
   const rawArtifacts = {
     'artifacts/temple-attempt-0/measurement.json': attempts[0],
     'artifacts/temple-attempt-1/measurement.json': attempts[1],

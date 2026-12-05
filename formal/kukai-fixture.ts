@@ -4,7 +4,8 @@ export function cleanKukaiAttempts() {
   const measurement = (attempt: number) => ({
     attempt, workflow: 'passed', steps: [...kukaiSteps],
     artifact: { verified: true, sourceCommit: '1b79adc438dd4b54f1526c489fcd154e1302f802',
-      manifestSha256: '7333391553533f6c524f22ff7fc0e8aa432093528fbe34c2f734fe80ced90b76' },
+      manifestSha256: '7333391553533f6c524f22ff7fc0e8aa432093528fbe34c2f734fe80ced90b76',
+      filesSha256: '56b4024078ea4aa791ee56f82fa4c8648974bcf9e1bf6c8925dd5de3e2e41bf9' },
     browserVersion: '149.0.7827.55',
     account: { address: fixture.address, publicKey: fixture.publicKey, network: 'mainnet' },
     signed: { requestedPayload: fixture.payload,
