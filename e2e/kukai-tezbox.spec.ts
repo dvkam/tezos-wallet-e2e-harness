@@ -38,6 +38,7 @@ test('Kukai Tezbox variant rejects once and applies one exact transfer', async (
   let context: BrowserContext | undefined
   let sandbox: Awaited<ReturnType<typeof startTezbox>> | undefined
   let health: ReturnType<typeof observeSandboxHealth> | undefined
+  let tracing = false
   const proofs: { action: string; client: string; path: string; value: unknown }[] = []
   const evidence: Record<string, unknown> = { distribution: kukaiTezboxKind, qualifiesPinned: false, runId, address, proofs, workflow: 'failed' }
   let phase = 'starting chain'
@@ -57,6 +58,8 @@ test('Kukai Tezbox variant rejects once and applies one exact transfer', async (
       { timeout: 30_000 }).toBe('5000000')
 
     const app = await browser.newPage()
+    await browser.tracing.start({ screenshots: true, snapshots: true, sources: false })
+    tracing = true
     await app.goto(appOrigin + '/kukai-tezbox.html')
     await app.waitForFunction(() => window.dappApi?.page === 'kukai-tezbox')
     const state = () => app.evaluate(() => window.dappApi?.getState())
@@ -115,6 +118,8 @@ test('Kukai Tezbox variant rejects once and applies one exact transfer', async (
     expect(await tezbox.rpc(recipientPath)).toBe(rejectionBalance)
     evidence.rejection = { code: 'ABORTED_ERROR', injectionAttempts: 0, recipientBalance: rejectionBalance }
 
+    phase = 'clear rejected wallet request'
+    await expect(wallet.locator('app-operations')).toHaveCount(0)
     phase = 'approve transfer'
     let level = await head()
     await Promise.all([prove('transfer'), (async () => {
@@ -122,6 +127,8 @@ test('Kukai Tezbox variant rejects once and applies one exact transfer', async (
       await expect(confirmation).toBeVisible({ timeout: 60_000 })
     })()])
     expect(injections()).toEqual([])
+    await browser.tracing.stop({ path: info.outputPath('trace-before-unlock.zip') })
+    tracing = false
     await confirmation.getByPlaceholder('Password', { exact: true }).fill(password)
     const approve = confirmation.getByRole('button', { name: 'Confirm', exact: true })
     await expect(approve).toBeEnabled()
@@ -157,10 +164,14 @@ test('Kukai Tezbox variant rejects once and applies one exact transfer', async (
   } catch (error) {
     throw new Error(phase + ': ' + String(error).replaceAll(password, '[redacted]').replaceAll(mnemonic, '[seed omitted]'))
   } finally {
-    try { await context?.close() }
-    finally {
-      try { await sandbox?.close() }
-      finally { await rm(profile, { recursive: true, force: true }) }
+    try {
+      if (tracing) await context?.tracing.stop({ path: info.outputPath('trace-before-unlock.zip') })
+    } finally {
+      try { await context?.close() }
+      finally {
+        try { await sandbox?.close() }
+        finally { await rm(profile, { recursive: true, force: true }) }
+      }
     }
     evidence.health = health?.()
     evidence.rpc = sandbox?.calls
