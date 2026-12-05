@@ -2,7 +2,7 @@ import { z } from 'zod'
 import fixture from '../fixtures/account.json' with { type: 'json' }
 import { deriveAddress, verifySignature } from '../lib/oracle.ts'
 import { lifecycleSteps } from './lifecycle-verdict.ts'
-import { classifyLifecycleFindings, hasBlockingWalletFindings } from './ambient-findings.ts'
+import { classifyCapturedFindings, classifyLifecycleFindings, hasBlockingWalletFindings } from './ambient-findings.ts'
 
 export const kukaiSteps = lifecycleSteps
 const side = z.object({
@@ -41,7 +41,8 @@ export function kukaiVerdict(values: unknown, stats: unknown) {
   if (!statistics.safeParse(stats).success) reasons.push('Require three passes with zero skips or retries')
   if (!parsed.success) {
     reasons.push('Missing or invalid complete Kukai evidence: ' + parsed.error.message)
-    return { workflow: 'failed', status: 'diagnostic-failed' as const, attempts: values, reasons }
+    return { workflow: 'failed', status: 'diagnostic-failed' as const, attempts: values, reasons,
+      findings: classifyCapturedFindings('kukai', values) }
   }
   const attempts = parsed.data
   if (new Set(attempts.map(value => value.attempt)).size !== 3) reasons.push('Require three distinct attempt IDs')

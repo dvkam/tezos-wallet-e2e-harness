@@ -204,8 +204,12 @@ try {
           attempts.push(JSON.parse(await readFile(path.join(artifacts, entry.name, 'measurement.json'), 'utf8')))
         }
         report.lifecycleAttempts = attempts
-        const { lifecycleVerdict }: typeof import('./lifecycle-verdict.ts') = await import(pathToFileURL(path.join(workspace, 'scripts/lifecycle-verdict.ts')).href)
-        report.lifecycle = lifecycleVerdict(attempts, report.stats, wallet?.sha256)
+        const { templeLifecycleReport }: typeof import('./lifecycle-verdict.ts') = await import(pathToFileURL(path.join(workspace, 'scripts/lifecycle-verdict.ts')).href)
+        const lifecycle = report.lifecycle = templeLifecycleReport(attempts, report.stats, wallet?.sha256)
+        if ('evidenceError' in lifecycle) {
+          report.lifecycleEvidenceError = lifecycle.evidenceError
+          if (!workflowError) workflowError = new Error(lifecycle.evidenceError)
+        }
       } catch (error) {
         report.lifecycleEvidenceError = String(error)
         if (!workflowError) workflowError = error

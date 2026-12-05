@@ -29,6 +29,24 @@ type Attempt = { attempt: number; health: {
   wallet: { findings: unknown[] }; dapp: { findings: unknown[] }; unattributed?: unknown[]
 } | null }
 
+const findingsSide = z.object({ findings: z.array(z.unknown()) })
+const capturedAttempt = z.object({
+  attempt: z.number().int().min(0),
+  artifact: z.unknown(),
+  health: z.object({
+    wallet: findingsSide, dapp: findingsSide, unattributed: z.array(z.unknown()).optional()
+  }).nullish()
+})
+
+export function classifyCapturedFindings(name: 'temple' | 'kukai', values: unknown, templeDigest?: unknown) {
+  const attempts = (Array.isArray(values) ? values : []).flatMap(value => {
+    const parsed = capturedAttempt.safeParse(value)
+    return parsed.success ? [{ ...parsed.data, health: parsed.data.health ?? null }] : []
+  })
+  const artifacts = name === 'temple' ? [templeDigest] : attempts.map(value => recordOf(value.artifact).filesSha256)
+  return classifyLifecycleFindings(name, artifacts, attempts)
+}
+
 function recordOf(finding: unknown): Record<string, unknown> {
   return typeof finding === 'object' && finding !== null ? finding as Record<string, unknown> : {}
 }

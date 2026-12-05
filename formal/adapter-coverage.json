@@ -2,7 +2,7 @@
   "cases": 134,
   "killedMutants": 6,
   "sourceSha256": {
-    "scripts/kukai-verdict.ts": "bd0e5f7125d6993dc4e115233fb04b414400ddebaf2519271dec5899225121d8",
+    "scripts/kukai-verdict.ts": "e0719cd4b6d3cd93cae75d8fd816f0ffc4d6e9bc4722193e2217fa6924723e47",
     "scripts/run-adapter.ts": "dcec93e25fa8f7cd3f8c1b8d24364bd673cc74e1e56a797d43a66a1db70422ca",
     "e2e/kukai.spec.ts": "a901a36dfb84b192a09726236734ab17d85c0e209e4333e9b1d23b655c0924bc",
     "formal/AdapterPublication.tla": "7cca5faa42a4a5f5e926c5e45db9833aec9403f2d7b04e4263f4beb59a0ead41",

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { lifecycleVerdict, lifecycleSteps } from '../scripts/lifecycle-verdict.ts'
+import { lifecycleVerdict, lifecycleSteps, templeLifecycleReport } from '../scripts/lifecycle-verdict.ts'
 import { parseAmbientBaseline } from '../scripts/ambient-findings.ts'
 import baseline from '../baseline.json' with { type: 'json' }
 
@@ -15,6 +15,18 @@ export function attempt(index: number) {
 const stats = { expected: 3, unexpected: 0, skipped: 0, flaky: 0 }
 const digest = baseline.wallet.sha256
 const check = (values: unknown, counts: unknown) => lifecycleVerdict(values, counts, digest)
+
+test('a disconnect timeout leaves captured findings classified without passing the workflow', () => {
+  const first = attempt(0)
+  const finding = { kind: 'console-error', detail: 'No matching request found!' }
+  const failed = { ...first, workflow: 'failed', steps: first.steps.slice(0, -1), health: {
+    ...first.health, wallet: { ...clean, status: 'degraded', findings: [finding] }
+  } }
+  const report = templeLifecycleReport([failed], { ...stats, expected: 0, unexpected: 1 }, digest)
+  assert.equal(report.status, 'diagnostic-failed')
+  assert.equal(report.findings.protocol[0]?.finding, finding)
+  assert.deepEqual(report.attempts, [failed])
+})
 test('requires three distinct complete attempts rather than trusting summary statistics', () => {
   const all = [attempt(0), attempt(1), attempt(2)]
   assert.equal(check(all, stats).status, 'workflow-passed')

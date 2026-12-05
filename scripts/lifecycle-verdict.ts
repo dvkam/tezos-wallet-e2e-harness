@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { classifyLifecycleFindings, hasBlockingWalletFindings } from './ambient-findings.ts'
+import { classifyCapturedFindings, classifyLifecycleFindings, hasBlockingWalletFindings } from './ambient-findings.ts'
 
 export const lifecycleSteps = [
   'onboarded public test account',
@@ -48,4 +48,15 @@ export function lifecycleVerdict(values: unknown, stats: unknown, artifactSha256
     : !findings.baselineMatched ? 'workflow-passed-without-ambient-baseline'
     : 'workflow-passed'
   return { workflow: 'passed', status, attempts, findings }
+}
+
+export function templeLifecycleReport(values: unknown[], stats: unknown, artifactSha256: unknown) {
+  try {
+    return lifecycleVerdict(values, stats, artifactSha256)
+  } catch (error) {
+    return {
+      workflow: 'failed' as const, status: 'diagnostic-failed' as const, attempts: values,
+      evidenceError: String(error), findings: classifyCapturedFindings('temple', values, artifactSha256)
+    }
+  }
 }
