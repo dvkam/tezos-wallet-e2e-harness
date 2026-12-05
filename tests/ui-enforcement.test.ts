@@ -1,0 +1,114 @@
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { readdirSync, readFileSync } from 'node:fs'
+import { test } from 'node:test'
+import ts from 'typescript'
+import { mainnetActions } from '../src/mainnet-ui.ts'
+import { requestsActions } from '../src/requests-ui.ts'
+import { sandboxActions } from '../src/sandbox-ui.ts'
+import { shadownetActions } from '../src/shadownet-ui.ts'
+
+const actionsByPage: Readonly<Record<string, readonly string[]>> = {
+  'index.html': mainnetActions,
+  'requests.html': requestsActions,
+  'sandbox.html': sandboxActions,
+  'shadownet.html': shadownetActions
+}
+
+const inspectHtml = `
+from html.parser import HTMLParser
+from pathlib import Path
+import json
+import sys
+
+class Controls(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.controls = []
+        self.inline = []
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        self.inline.extend(name for name in attrs if name.startswith('on'))
+        if (tag in {'button', 'input', 'select', 'textarea', 'form', 'summary'}
+            or (tag in {'a', 'area'} and 'href' in attrs)
+            or (tag in {'audio', 'video'} and 'controls' in attrs)
+            or 'tabindex' in attrs
+            or ('contenteditable' in attrs and attrs['contenteditable'] != 'false')
+            or 'button' in (attrs.get('role') or '').lower().split()):
+            self.controls.append({'tag': tag, 'id': attrs.get('id')})
+
+pages = {}
+for filename in sys.argv[1:]:
+    parser = Controls()
+    parser.feed(Path(filename).read_text(encoding='utf-8'))
+    parser.close()
+    pages[filename] = {'controls': parser.controls, 'inline': parser.inline}
+print(json.dumps(pages))
+`
+
+test('every root HTML interaction is covered by exactly one exported UI action', () => {
+  const pages = readdirSync('.', { withFileTypes: true })
+    .filter(entry => entry.isFile() && entry.name.endsWith('.html'))
+    .map(entry => entry.name).sort()
+  assert.deepEqual(pages, Object.keys(actionsByPage).sort(), 'register the API for every root HTML page')
+  const parsed: Record<string, { controls: { tag: string; id: string | null }[]; inline: string[] }> =
+    JSON.parse(execFileSync('python3', ['-c', inspectHtml, ...pages], { encoding: 'utf8' }))
+
+  for (const filename of pages) {
+    const { controls, inline } = parsed[filename]
+    assert.deepEqual(inline, [], filename + ': inline event handlers bypass the API')
+    for (const control of controls) {
+      assert.ok(control.id, filename + ': interactive <' + control.tag + '> has no ID')
+      assert.equal(control.tag, 'button', filename + ': non-button controls need support in bindUi')
+    }
+    assert.deepEqual(controls.map(control => control.id).sort(), [...actionsByPage[filename]].sort(), filename)
+    assert.equal(new Set(actionsByPage[filename]).size, actionsByPage[filename].length, filename + ': duplicate action')
+  }
+})
+
+function propertyName(node: ts.Node) {
+  if (ts.isPropertyAccessExpression(node)) return node.name.text
+  if (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression)) {
+    return node.argumentExpression.text
+  }
+}
+
+test('the DOM binder is the only source of event listeners and only invokes the API', () => {
+  const listeners: string[] = []
+  for (const path of readdirSync('src', { recursive: true, withFileTypes: true })) {
+    if (!path.isFile() || !path.name.endsWith('.ts')) continue
+    const filename = path.parentPath + '/' + path.name
+    const source = ts.createSourceFile(filename, readFileSync(filename, 'utf8'), ts.ScriptTarget.Latest, true)
+    function visit(node: ts.Node) {
+      const line = source.getLineAndCharacterOfPosition(node.getStart()).line + 1
+      const location = filename + ':' + line
+      if (ts.isBinaryExpression(node) &&
+          node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
+          node.operatorToken.kind <= ts.SyntaxKind.LastAssignment) {
+        assert.doesNotMatch(propertyName(node.left) ?? '', /^on[a-z]/i, location + ': event-handler assignment')
+      }
+      if (propertyName(node) === 'addEventListener') {
+        assert.equal(filename, 'src/ui-binding.ts', location + ': listener outside the DOM binder')
+        const call = node.parent
+        assert.ok(ts.isCallExpression(call) && call.expression === node, location + ': unexpected listener access')
+        const [type, handler] = call.arguments
+        assert.equal(call.arguments.length, 2, location)
+        assert.ok(ts.isStringLiteral(type) && type.text === 'click', location)
+        assert.ok(ts.isArrowFunction(handler) && ts.isBlock(handler.body), location)
+        const [statement] = handler.body.statements
+        assert.equal(handler.body.statements.length, 1, location)
+        assert.ok(ts.isExpressionStatement(statement) && ts.isVoidExpression(statement.expression), location)
+        const invoke = statement.expression.expression
+        assert.ok(ts.isCallExpression(invoke) && ts.isPropertyAccessExpression(invoke.expression), location)
+        assert.equal(invoke.expression.expression.getText(source), 'api', location)
+        assert.equal(invoke.expression.name.text, 'invoke', location)
+        assert.deepEqual(invoke.arguments.map(arg => arg.getText(source)), ['id'], location)
+        listeners.push(filename)
+      }
+      ts.forEachChild(node, visit)
+    }
+    visit(source)
+  }
+  assert.deepEqual(listeners, ['src/ui-binding.ts'])
+})
