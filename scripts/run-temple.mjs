@@ -151,7 +151,7 @@ try {
   report.wallet = storePicker ? { name: 'Temple', distribution: 'store-installed', directory: '' }
     : JSON.parse(await readFile(path.join(workspace, 'baseline.json'), 'utf8')).wallet
   await run('install', 'npm', ['ci', '--ignore-scripts', '--no-audit', '--no-fund'])
-  await run('installed graph', process.execPath, ['scripts/verify-installed.ts', lane, path.join(directory, 'installed-graph.json'), ...(mode === 'check' ? [] : ['--browser'])])
+  await run('installed graph', process.execPath, ['scripts/verify-installed.ts', lane, path.join(directory, 'installed-graph.json'), ...(mode === 'check' || storePicker ? [] : ['--browser'])])
   if (mode !== 'check' && !storePicker) await verifyArtifact('wallet artifact')
   await run('build', 'npm', ['run', 'build'])
   if (mode === 'check') {
