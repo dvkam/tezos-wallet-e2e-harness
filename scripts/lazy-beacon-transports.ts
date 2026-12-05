@@ -13,7 +13,7 @@ export function lazyBeaconTransports(): Plugin {
     transform(code, id) {
       if (id.endsWith(dappClient)) {
         const pairing = pairingInfo.exec(code)
-        if (!pairing || !pairing[2].includes('await p2pTransport.connect()')) {
+        if (!pairing?.[2]?.includes('await p2pTransport.connect()')) {
           this.error('Unexpected Beacon Matrix pairing initialization; update the lazy pairing info for this SDK version.')
         }
         return { code: code.replace(pairingInfo, '$1const p2pPeerInfo = createLazyPromise(() => $2)$3'), map: null }

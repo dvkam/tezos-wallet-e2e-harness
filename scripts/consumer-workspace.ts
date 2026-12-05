@@ -9,22 +9,25 @@ export const laneVersions = {
   candidate: { beacon: '4.9.0-ecad-beta.0', taquito: '25.2.0-beta1' },
   historical: { beacon: '4.8.4-ecad', taquito: '25.1.0' }
 }
-export function parseRunArgs(args) {
-  const mode = args[0] ?? 'lifecycle'
-  if (!['lifecycle', 'network', 'transfer', 'check', 'shadownet-network', 'requests'].includes(mode)) throw new Error('Expected lifecycle, network, transfer, check, shadownet-network, or requests')
+export type ConsumerLane = keyof typeof laneVersions
+const modes = ['lifecycle', 'network', 'transfer', 'check', 'shadownet-network', 'requests'] as const
+
+export function parseRunArgs(args: readonly string[]) {
+  const mode = modes.find(candidate => candidate === (args[0] ?? 'lifecycle'))
+  if (!mode) throw new Error('Expected lifecycle, network, transfer, check, shadownet-network, or requests')
   const rest = args.slice(1)
   if (rest.length && (rest.length !== 2 || rest[0] !== '--lane')) throw new Error('Use --lane stable|candidate|historical')
   const lane = rest[1] ?? 'stable'
   if (!Object.hasOwn(laneVersions, lane)) throw new Error('Unknown consumer lane: ' + lane)
-  return { mode, lane }
+  return { mode, lane: lane as ConsumerLane }
 }
-export const sha256 = data => createHash('sha256').update(data).digest('hex')
+export const sha256 = (data: string | Uint8Array) => createHash('sha256').update(data).digest('hex')
 
 // These directories contain the runnable harness. Never snapshot .env files, profiles or reports.
 const directories = ['src', 'e2e', 'lib', 'tests', 'scripts', 'public', 'fixtures', 'formal', 'consumers']
 const rootFiles = ['index.html', 'sandbox.html', 'shadownet.html', 'requests.html', 'playwright.shadownet.config.ts', 'playwright.requests.config.ts', 'baseline.json', 'tsconfig.json', 'vite.config.ts', 'playwright.config.ts', 'playwright.sandbox.config.ts']
 
-async function filesBelow(directory, prefix = '') {
+async function filesBelow(directory: string, prefix = ''): Promise<string[]> {
   const files = []
   for (const entry of await readdir(directory, { withFileTypes: true })) {
     if (entry.name.startsWith('.') || ['__pycache__', 'node_modules', 'dist'].includes(entry.name)) continue
@@ -35,19 +38,24 @@ async function filesBelow(directory, prefix = '') {
   }
   return files
 }
-export async function prepareWorkspace({ sourceRoot, lane, reportDirectory, extraRootFiles = [] }) {
+export async function prepareWorkspace({ sourceRoot, lane, reportDirectory, extraRootFiles = [] }: {
+  sourceRoot: string
+  lane: ConsumerLane
+  reportDirectory: string
+  extraRootFiles?: readonly string[]
+}) {
   const temporaryRoot = path.resolve(tmpdir())
   await ensureDiskSpace([temporaryRoot, reportDirectory])
   const workspace = await mkdtemp(path.join(temporaryRoot, 'temple-consumer-'))
   try {
     const temporaryDirectory = path.join(workspace, '.tmp')
     await mkdir(temporaryDirectory)
-    const sourceHashes = {}
+    const sourceHashes: Record<string, string> = {}
     for (const name of directories) {
       const source = path.join(sourceRoot, name)
       let files
       try { files = await filesBelow(source) }
-      catch (error) { if (error.code === 'ENOENT' && name === 'formal') continue; throw error }
+      catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT' && name === 'formal') continue; throw error }
       for (const file of files) {
         const relative = path.join(name, file)
         const body = await readFile(path.join(sourceRoot, relative))

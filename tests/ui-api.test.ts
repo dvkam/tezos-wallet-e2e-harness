@@ -97,7 +97,7 @@ test('mainnet buttons and direct invocation share calls, controls, and sequenced
   assert.deepEqual(browser.paired, machine.paired)
   assert.equal(browser.button('connect-temple').disabled, true)
   await assert.rejects(machine.api.invoke('connect-temple'), /Action unavailable/)
-  assert.deepEqual(browserStates[0].result, { operation: 'permission', sequence: 1, status: 'pending', history: [] })
+  assert.deepEqual(browserStates[0]?.result, { operation: 'permission', sequence: 1, status: 'pending', history: [] })
   const history = [
     { operation: 'permission', sequence: 1, status: 'passed', value: account },
     { operation: 'sign', sequence: 2, status: 'rejected',

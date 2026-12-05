@@ -5,7 +5,7 @@ import { once } from 'node:events'
 import { mkdtemp, mkdir, rm, readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { cleanupOwnedBrowsers } from '../scripts/adapter-cleanup.mjs'
+import { cleanupOwnedBrowsers } from '../scripts/adapter-cleanup.ts'
 
 test('reaps only the exact executable with this run-owned profile, leaving unrelated processes alive', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'adapter-cleanup-'))

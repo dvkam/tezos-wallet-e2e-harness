@@ -4,13 +4,13 @@ import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { setTimeout as pause } from 'node:timers/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { sha256 } from './consumer-workspace.mjs'
+import { sha256 } from './consumer-workspace.ts'
 
 const rootLock = sha256(await readFile('package-lock.json'))
 const sentinel = await mkdtemp(path.join(tmpdir(), 'wp01-unrelated-'))
 await writeFile(path.join(sentinel, 'keep'), 'not owned by the runner')
 let output = ''
-const child = spawn(process.execPath, ['scripts/run-temple.mjs', 'check', '--lane', 'stable'], { stdio: ['ignore', 'pipe', 'pipe'] })
+const child = spawn(process.execPath, ['scripts/run-temple.ts', 'check', '--lane', 'stable'], { stdio: ['ignore', 'pipe', 'pipe'] })
 child.stdout.on('data', data => { output += data })
 child.stderr.on('data', data => { output += data })
 const closed = new Promise(resolve => child.once('close', (code, signal) => resolve({ code, signal })))

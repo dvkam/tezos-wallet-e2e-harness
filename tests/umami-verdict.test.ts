@@ -11,7 +11,7 @@ test('three incomplete Umami attempts remain diagnostic failures with their stag
   const result = umamiVerdict(attempts, { expected: 0, unexpected: 3, skipped: 0, flaky: 0 })
   assert.equal(result.status, 'diagnostic-failed')
   assert.equal(result.attempts.length, 3)
-  assert.equal(result.attempts[1].stage, 'recovery-after-signing-rejection')
+  assert.equal(result.attempts[1]?.stage, 'recovery-after-signing-rejection')
 })
 import {completeAttempts,passedStats} from './umami-fixture.ts'
 test('completed evidence passes only with independent signatures and exact identity',()=>{

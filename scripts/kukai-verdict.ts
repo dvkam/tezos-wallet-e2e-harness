@@ -39,7 +39,7 @@ export function kukaiVerdict(values: unknown, stats: unknown) {
   if (!statistics.safeParse(stats).success) reasons.push('Require three passes with zero skips or retries')
   if (!parsed.success) {
     reasons.push('Missing or invalid complete Kukai evidence: ' + parsed.error.message)
-    return { workflow: 'failed', status: 'diagnostic-failed', attempts: values, reasons }
+    return { workflow: 'failed', status: 'diagnostic-failed' as const, attempts: values, reasons }
   }
   const attempts = parsed.data
   if (new Set(attempts.map(value => value.attempt)).size !== 3) reasons.push('Require three distinct attempt IDs')
@@ -53,7 +53,7 @@ export function kukaiVerdict(values: unknown, stats: unknown) {
       if ((health.status === 'clean') !== (health.findings.length === 0)) reasons.push('Health status disagrees with findings')
     }
   }
-  if (reasons.length) return { workflow: 'failed', status: 'diagnostic-failed', attempts, reasons }
+  if (reasons.length) return { workflow: 'failed', status: 'diagnostic-failed' as const, attempts, reasons }
   const status = attempts.some(value => value.health.dapp.status !== 'clean') ? 'workflow-passed-with-dapp-errors'
     : attempts.some(value => value.health.wallet.status !== 'clean') ? 'workflow-passed-with-wallet-findings'
     : attempts.some(value => value.health.unattributed.length > 0) ? 'workflow-passed-with-unattributed-findings'
