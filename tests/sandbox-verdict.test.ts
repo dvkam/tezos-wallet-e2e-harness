@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { consoleOrigin } from '../e2e/sandbox-health.ts'
+import { consoleOrigin, observeSandboxHealth } from '../e2e/sandbox-health.ts'
 import { sandboxVerdict } from '../scripts/sandbox-verdict.ts'
 
 test('retains a confirmed transfer alongside dApp and wallet health findings', () => {
   const transfer = {
     workflow: 'passed', transfer: 'passed',
-    health: { scope: 'post-onboarding', dapp: { status: 'clean', findings: [], canceledRequests: [] }, wallet: { status: 'degraded', findings: [{ detail: '429' }], canceledRequests: [] } }
+    health: { scope: 'post-onboarding', unattributed: [], dapp: { status: 'clean', findings: [], canceledRequests: [] }, wallet: { status: 'degraded', findings: [{ detail: '429' }], canceledRequests: [] } }
   }
   const result = sandboxVerdict(transfer, 'transfer')
   assert.equal(result.status, 'workflow-passed-with-wallet-findings')
@@ -26,7 +26,7 @@ test('requires health evidence and the requested operation outcome for a workflo
 test('cannot report clean health alongside recorded errors', () => {
   assert.throws(() => sandboxVerdict({
     workflow: 'passed', transfer: 'not-run',
-    health: { scope: 'post-onboarding', dapp: { status: 'clean', findings: [{ detail: 'error' }], canceledRequests: [] }, wallet: { status: 'clean', findings: [], canceledRequests: [] } }
+    health: { scope: 'post-onboarding', unattributed: [], dapp: { status: 'clean', findings: [{ detail: 'error' }], canceledRequests: [] }, wallet: { status: 'clean', findings: [], canceledRequests: [] } }
   }, 'network'), /status disagrees/)
 })
 
@@ -36,6 +36,7 @@ test('keeps a cancellation visible without counting it as a health failure', () 
     workflow: 'passed', transfer: 'not-run',
     health: {
       scope: 'post-onboarding',
+      unattributed: [],
       dapp: { status: 'clean', findings: [], canceledRequests: [] },
       wallet: { status: 'clean', findings: [], canceledRequests }
     }
@@ -50,4 +51,28 @@ test('attributes Temple content-script errors to the wallet on a dApp page', () 
   assert.equal(consoleOrigin(wallet, { page: dapp, source: wallet + '/scripts/main.js' }), wallet)
   assert.equal(consoleOrigin(wallet, { page: dapp, source: 'https://example.org/script.js' }), dapp)
   assert.equal(consoleOrigin(wallet, { worker: wallet + '/worker.js', source: '' }), wallet)
+})
+
+test('third-origin and unknown-origin observer findings prevent a clean sandbox verdict', () => {
+  const handlers = new Map<string, (value: unknown) => void>()
+  const context = { on: (event: string, handler: (value: unknown) => void) => { handlers.set(event, handler) } }
+  const health = observeSandboxHealth(context as never, 'http://127.0.0.1:1234', 'chrome-extension://' + 'a'.repeat(32))
+  const origin = 'https://other.example'
+  handlers.get('weberror')!({ page: () => ({ url: () => origin + '/page' }), error: () => new Error('third origin') })
+  const summary = health()
+  assert.equal(summary.dapp.status, 'clean')
+  assert.equal(summary.wallet.status, 'clean')
+  const third = { kind: 'page-error', detail: 'third origin', origin }
+  const evidence = { workflow: 'passed', transfer: 'not-run', health: summary }
+  const verdict = sandboxVerdict(evidence, 'network')
+  assert.equal(verdict.status, 'workflow-passed-with-unattributed-findings')
+  assert.deepEqual(verdict.health?.unattributed, [third])
+  handlers.get('requestfailed')!({
+    serviceWorker: () => null, frame: () => ({ url: () => 'about:blank' }),
+    isNavigationRequest: () => false, url: () => origin + '/rpc?query=hidden',
+    failure: () => ({ errorText: 'net::ERR_CONNECTION_REFUSED' })
+  })
+  assert.deepEqual(health().unattributed, [third, {
+    kind: 'request-failed', detail: 'net::ERR_CONNECTION_REFUSED', endpoint: origin + '/rpc'
+  }])
 })

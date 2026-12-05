@@ -39,10 +39,12 @@ export function observeSandboxHealth(context: BrowserContext, appOrigin: string,
   const dapp: Finding[] = []
   const wallet: Finding[] = []
   const rpc: Finding[] = []
+  const unattributed: (Finding & { origin?: string })[] = []
 
   function record(origin: string | undefined, finding: Finding) {
     if (origin === appOrigin) dapp.push(finding)
     if (origin === extensionOrigin) wallet.push(finding)
+    if (origin !== appOrigin && origin !== extensionOrigin) unattributed.push(origin ? { ...finding, origin } : finding)
   }
 
   function recordRequest(request: Request, finding: Finding) {
@@ -94,6 +96,7 @@ export function observeSandboxHealth(context: BrowserContext, appOrigin: string,
     scope,
     dapp: summarize(dapp, 'failed'),
     wallet: summarize(wallet, 'degraded'),
+    unattributed: [...unattributed],
     ...(rpcOrigin ? { rpc: summarize(rpc, 'degraded') } : {})
   })
 }

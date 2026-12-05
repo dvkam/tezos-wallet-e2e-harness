@@ -7,7 +7,7 @@ export function attempt(index: number) {
   return {
     attempt: index, workflow: 'passed', steps: [...lifecycleSteps],
     signingTypeContract: { expected: 'micheline', observed: 'micheline' },
-    health: { scope: 'post-onboarding', dapp: clean, wallet: clean }
+    health: { scope: 'post-onboarding', dapp: clean, wallet: clean, unattributed: [] }
   }
 }
 const stats = { expected: 3, unexpected: 0, skipped: 0, flaky: 0 }
@@ -32,6 +32,7 @@ test('retains protocol success but cannot accept wallet health or response-contr
     signingTypeContract: { expected: 'micheline', observed: null },
     health: {
       scope: 'post-onboarding',
+      unattributed: [],
       dapp: { ...clean, status: 'failed', findings: [{ detail: 'pageerror' }] },
       wallet: { ...clean, status: 'degraded', findings: [{ detail: 'HTTP 429' }] }
     }

@@ -14,7 +14,7 @@ const observation = z.object({
 const evidence = z.object({
   workflow: z.enum(['passed', 'failed']),
   observations: z.array(observation),
-  health: z.object({ scope: z.literal('post-onboarding'), dapp: healthSide, wallet: healthSide }).nullable()
+  health: z.object({ scope: z.literal('post-onboarding'), dapp: healthSide, wallet: healthSide, unattributed: z.array(z.unknown()) }).nullable()
 })
 
 export function requestsVerdict(value: unknown) {
@@ -34,6 +34,7 @@ export function requestsVerdict(value: unknown) {
   }
   const status = result.health.dapp.status !== 'clean' ? 'workflow-passed-with-dapp-errors'
     : result.health.wallet.status !== 'clean' ? 'workflow-passed-with-wallet-findings'
+    : result.health.unattributed.length ? 'workflow-passed-with-unattributed-findings'
     : !raw.signatureVerified || !operation.signatureVerified ? 'workflow-passed-with-contract-findings'
     : 'workflow-passed'
   return { ...result, status }

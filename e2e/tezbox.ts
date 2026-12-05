@@ -3,7 +3,7 @@ import { createServer, request as httpRequest } from 'node:http'
 import { setTimeout } from 'node:timers/promises'
 import { promisify } from 'node:util'
 import { z } from 'zod'
-import { sandboxChain } from '../src/sandbox-chain'
+import { sandboxChain } from '../src/sandbox-chain.ts'
 
 const docker = (...args: string[]) => promisify(execFile)('docker', args, { timeout: 30_000 })
 const image = 'ghcr.io/tez-capital/tezbox:tezos-v25.2@sha256:02896feb500cd5383bb9985d6812db579aebf13bace2f78a5f97a8866efe3caf'
@@ -12,10 +12,76 @@ const genesisPath = '/chains/main/blocks/0/hash'
 const injectionPath = '/injection/operation'
 
 type RpcCall = {
-  client: 'temple' | 'dapp'
+  client: 'temple' | 'dapp' | 'unknown'
   method: string
   path: string
   status: number
+}
+
+export function createTezboxProxy(upstreamPort: number) {
+  const calls: RpcCall[] = []
+  let injectionAllowed = false
+  const proxy = createServer((incoming, outgoing) => {
+    const url = incoming.url ?? ''
+    const prefix = /^\/(temple|dapp)(?=\/|\?|$)/.exec(url)?.[0] ?? ''
+    const client = prefix === '/temple' ? 'temple' : prefix === '/dapp' ? 'dapp' : 'unknown'
+    const rpcPath = url.slice(prefix.length)
+    const path = rpcPath.split('?')[0] || '/'
+    const method = incoming.method ?? 'GET'
+    function refuse(status: number, message?: string) {
+      calls.push({ client, method, path, status })
+      outgoing.writeHead(status).end(message)
+    }
+    if (client === 'unknown' || !/^\/(?:chains\/[^?]*|injection\/operation)(?:\?.*)?$/.test(rpcPath)) {
+      refuse(404)
+      return
+    }
+    outgoing.setHeader('Access-Control-Allow-Origin', '*')
+    outgoing.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
+    outgoing.setHeader('Access-Control-Allow-Headers', 'content-type')
+    if (method === 'OPTIONS') {
+      outgoing.writeHead(204).end()
+      return
+    }
+    if (path === injectionPath) {
+      if (method !== 'POST' || client !== 'temple' || !injectionAllowed) {
+        refuse(403, 'The sandbox allows one approved Temple injection')
+        return
+      }
+      injectionAllowed = false
+    } else if (!/^\/chains\/[A-Za-z0-9_~/-]+$/.test(path) || !(
+      method === 'GET' || (method === 'POST' && /\/helpers\/(scripts\/(run_operation|simulate_operation)|preapply\/operations|forge\/operations)$/.test(path))
+    )) {
+      refuse(403, 'RPC method or path is outside the sandbox test')
+      return
+    }
+    const forward = httpRequest({
+      hostname: '127.0.0.1', port: upstreamPort, method, path: rpcPath,
+      headers: { 'content-type': incoming.headers['content-type'] ?? 'application/json' }
+    }, response => {
+      const status = response.statusCode ?? 502
+      if (status >= 300 && status < 400) {
+        response.resume()
+        refuse(502, 'Tezbox returned an unexpected redirect')
+        return
+      }
+      calls.push({ client, method, path, status })
+      outgoing.writeHead(status, { 'Content-Type': response.headers['content-type'] ?? 'application/json' })
+      response.pipe(outgoing)
+    })
+    forward.setTimeout(10_000, () => forward.destroy(new Error('Tezbox RPC timed out')))
+    forward.on('error', () => {
+      calls.push({ client, method, path, status: 502 })
+      if (outgoing.headersSent) outgoing.destroy()
+      else outgoing.writeHead(502).end('Tezbox RPC unavailable')
+    })
+    incoming.on('aborted', () => forward.destroy())
+    incoming.pipe(forward)
+  })
+  return {
+    proxy, calls,
+    allowWalletInjection() { injectionAllowed = true }
+  }
 }
 
 export async function startTezbox() {
@@ -29,68 +95,14 @@ export async function startTezbox() {
   })
   const name = 'temple-e2e-' + runId
   const label = 'tezos-wallet-e2e.run=' + runId
-  const calls: RpcCall[] = []
-  let upstreamPort: number
-  let injectionAllowed = false
-  const proxy = createServer((incoming, outgoing) => {
-    const route = /^\/(temple|dapp)(\/(?:chains\/[^?]*|injection\/operation)(?:\?.*)?)$/.exec(incoming.url ?? '')
-    const client = route?.[1]
-    if (!route || (client !== 'temple' && client !== 'dapp')) {
-      outgoing.writeHead(404).end()
-      return
-    }
-    const rpcPath = route[2]
-    const path = rpcPath.split('?')[0]
-    const method = incoming.method ?? 'GET'
-    outgoing.setHeader('Access-Control-Allow-Origin', '*')
-    outgoing.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
-    outgoing.setHeader('Access-Control-Allow-Headers', 'content-type')
-    if (method === 'OPTIONS') {
-      outgoing.writeHead(204).end()
-      return
-    }
-    if (path === injectionPath) {
-      if (method !== 'POST' || client !== 'temple' || !injectionAllowed) {
-        calls.push({ client, method, path, status: 403 })
-        outgoing.writeHead(403).end('The sandbox allows one approved Temple injection')
-        return
-      }
-      injectionAllowed = false
-    } else if (!/^\/chains\/[A-Za-z0-9_~/-]+$/.test(path) || !(
-      method === 'GET' || (method === 'POST' && /\/helpers\/(scripts\/(run_operation|simulate_operation)|preapply\/operations|forge\/operations)$/.test(path))
-    )) {
-      outgoing.writeHead(403).end('RPC method or path is outside the sandbox test')
-      return
-    }
-    const forward = httpRequest({
-      hostname: '127.0.0.1', port: upstreamPort, method, path: rpcPath,
-      headers: { 'content-type': incoming.headers['content-type'] ?? 'application/json' }
-    }, response => {
-      const status = response.statusCode ?? 502
-      calls.push({ client, method, path, status })
-      if (status >= 300 && status < 400) {
-        response.resume()
-        outgoing.writeHead(502).end('Tezbox returned an unexpected redirect')
-        return
-      }
-      outgoing.writeHead(status, { 'Content-Type': response.headers['content-type'] ?? 'application/json' })
-      response.pipe(outgoing)
-    })
-    forward.setTimeout(10_000, () => forward.destroy(new Error('Tezbox RPC timed out')))
-    forward.on('error', () => {
-      calls.push({ client, method, path, status: 502 })
-      if (outgoing.headersSent) outgoing.destroy()
-      else outgoing.writeHead(502).end('Tezbox RPC unavailable')
-    })
-    incoming.on('aborted', () => forward.destroy())
-    incoming.pipe(forward)
-  })
+  let proxy: ReturnType<typeof createTezboxProxy>['proxy'] | undefined
   let container: string | undefined
   async function close() {
     try {
-      if (proxy.listening) await new Promise<void>((resolve, reject) => {
-        proxy.close(error => error ? reject(error) : resolve())
-        proxy.closeAllConnections()
+      const server = proxy
+      if (server?.listening) await new Promise<void>((resolve, reject) => {
+        server.close(error => error ? reject(error) : resolve())
+        server.closeAllConnections()
       })
     } finally {
       const { stdout } = await docker('ps', '-aq', '--filter', 'name=^/' + name + '$', '--filter', 'label=' + label)
@@ -106,7 +118,7 @@ export async function startTezbox() {
     const mapping = (await docker('port', container, '8732/tcp')).stdout.trim()
     const match = /^127\.0\.0\.1:(\d+)$/.exec(mapping)
     if (!match) throw new Error('Expected a loopback Tezbox port, got ' + mapping)
-    upstreamPort = Number(match[1])
+    const upstreamPort = Number(match[1])
     const base = 'http://127.0.0.1:' + upstreamPort
     async function rpc(path: string) {
       const response = await fetch(base + path, { redirect: 'error', signal: AbortSignal.timeout(4000) })
@@ -138,11 +150,13 @@ export async function startTezbox() {
       const verified = await docker('exec', container, 'octez-client', '--endpoint', 'http://127.0.0.1:8732', 'rpc', 'get', path)
       if (JSON.parse(verified.stdout) !== expected) throw new Error('Container and published RPC disagree at ' + path)
     }
+    const { proxy: server, calls, allowWalletInjection } = createTezboxProxy(upstreamPort)
+    proxy = server
     await new Promise<void>((resolve, reject) => {
-      proxy.once('error', reject)
-      proxy.listen(0, '127.0.0.1', resolve)
+      server.once('error', reject)
+      server.listen(0, '127.0.0.1', resolve)
     })
-    const address = proxy.address()
+    const address = server.address()
     if (!address || typeof address === 'string') throw new Error('Tezbox proxy has no TCP address')
     const origin = 'http://127.0.0.1:' + address.port
     async function fund(address: string) {
@@ -155,7 +169,7 @@ export async function startTezbox() {
         const { stdout, stderr } = await docker('logs', '--tail', '120', ownedContainer)
         return stdout + stderr
       },
-      allowWalletInjection() { injectionAllowed = true }
+      allowWalletInjection
     }
   } catch (error) {
     if (container) {

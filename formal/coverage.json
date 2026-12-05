@@ -3,13 +3,13 @@
   "checkedOn": "2026-12-05",
   "node": "24.22.1",
   "method": "Finite enumeration against production validators, with in-memory mutation controls",
-  "originalCases": 368,
-  "casesIncludingMutations": 2160,
-  "mutationControls": 9,
+  "originalCases": 688,
+  "casesIncludingMutations": 4720,
+  "mutationControls": 10,
   "sha256": {
     "scripts/consumer-graph.ts": "6863809b46717b0ae3f775b12fcad58a43cd72eb7caaec13bfe0cd6b4ee59699",
-    "scripts/lifecycle-verdict.ts": "c0b6697632f5cb87fa1144eb7c32dc9e4af8fd112451a3d7b62d1102d07081c8",
-    "formal/verify-publication.ts": "1ee1e28345b7159bfb20d65dede0bfccabbc616ea11e248bee2b95273a02716d"
+    "scripts/lifecycle-verdict.ts": "d16a697b40977b9777caaf9511d8cfeebfd96e6cc4b36fa7be3840ed35444ba9",
+    "formal/verify-publication.ts": "a503e86d6e08dad663ba8913412b55be0f34382d9a5a34144247c765ef6ebee2"
   },
   "exclusions": [
     "Unbounded input space",

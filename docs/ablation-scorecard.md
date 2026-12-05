@@ -33,7 +33,7 @@ All 13 unstructured agent-facing Markdown and skill files on `main` (total: **60
 | Formal coverage JSON SHA-256 hashes must match covered source files | `tests/harness-invariants.test.ts` |
 | CI workflow must pin Node `24.22.1`; `.gitignore` must exclude artifacts, reports, builds, and `*.tgz` | `tests/harness-invariants.test.ts` + added `*.tgz` to `.gitignore` |
 | Run adapter formal verification as part of deterministic checks | `scripts/run-temple.mjs` (`consumer:check` now runs `npm run verify:adapters`) |
-| Registry provenance must enforce `sha512-` integrity and clean `https://registry.npmjs.org/...tgz` URLs (including scoped `@scope/pkg` tarballs) | `scripts/consumer-graph.ts`, `formal/verify-publication.ts` (9 mutation controls, 368 original / 2,160 total cases), `tests/consumer-graph.test.ts`, `tests/lifecycle-verdict.test.ts`, `formal/coverage.json` |
+| Registry provenance must enforce `sha512-` integrity and clean `https://registry.npmjs.org/...tgz` URLs (including scoped `@scope/pkg` tarballs) | `scripts/consumer-graph.ts`, `formal/verify-publication.ts` (10 mutation controls, 688 original / 4,720 total cases), `tests/consumer-graph.test.ts`, `tests/lifecycle-verdict.test.ts`, `formal/coverage.json` |
 
 ---
 
