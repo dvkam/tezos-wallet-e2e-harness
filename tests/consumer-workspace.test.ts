@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import fs, { mkdtemp, readFile, readdir, rm } from 'node:fs/promises'
+import os, { tmpdir } from 'node:os'
 import path from 'node:path'
 import { prepareWorkspace, parseRunArgs, sha256 } from '../scripts/consumer-workspace.mjs'
 
-test('prepares selected dependencies without modifying the checkout or copying wallet state', async () => {
+test('prepares selected dependencies without modifying the checkout or copying wallet state', async t => {
+  t.mock.method(os, 'release', () => 'linux')
+  t.mock.method(fs, 'statfs', async () => ({ bavail: 1024 ** 2, bsize: 4096 }))
   const sourceRoot = process.cwd()
   const reportDirectory = await mkdtemp(path.join(tmpdir(), 'consumer-preparation-test-'))
   const original = await readFile('package-lock.json')
