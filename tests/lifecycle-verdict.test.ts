@@ -27,5 +27,15 @@ test('retains protocol success but cannot accept wallet health or response-contr
   assert.equal(result.status, 'workflow-passed-with-wallet-findings')
   const contract = { ...first, signingTypeContract: { expected: 'micheline', observed: null } }
   assert.equal(lifecycleVerdict([contract, attempt(1), attempt(2)], stats).status, 'workflow-passed-with-contract-findings')
+  const dappFailure = {
+    ...first,
+    signingTypeContract: { expected: 'micheline', observed: null },
+    health: {
+      scope: 'post-onboarding',
+      dapp: { ...clean, status: 'failed', findings: [{ detail: 'pageerror' }] },
+      wallet: { ...clean, status: 'degraded', findings: [{ detail: 'HTTP 429' }] }
+    }
+  }
+  assert.equal(lifecycleVerdict([dappFailure, attempt(1), attempt(2)], stats).status, 'workflow-passed-with-dapp-errors')
   assert.throws(() => lifecycleVerdict([{ ...walletFailure, health: { ...walletFailure.health, wallet: { ...walletFailure.health.wallet, status: 'clean' } } }, attempt(1), attempt(2)], stats), /disagrees/)
 })

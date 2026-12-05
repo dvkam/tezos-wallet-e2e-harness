@@ -7,6 +7,14 @@ const entry = z.object({
 const lockSchema = z.object({ packages: z.record(z.string(), entry) })
 const installedSchema = z.array(z.object({ path: z.string(), name: z.string(), version: z.string() }))
 
+function isRegistryTarballUrl(resolved: string): boolean {
+  let url: URL
+  try { url = new URL(resolved) } catch { return false }
+  return url.protocol === 'https:' && url.hostname === 'registry.npmjs.org' && url.port === '' &&
+    url.username === '' && url.password === '' && url.search === '' && url.hash === '' &&
+    url.pathname.endsWith('.tgz')
+}
+
 export function validateGraph(value: unknown, inventory: unknown) {
   const lock = lockSchema.parse(value)
   const installed = installedSchema.parse(inventory)
@@ -21,6 +29,12 @@ export function validateGraph(value: unknown, inventory: unknown) {
     if (pkg.version !== expected.version) throw new Error('Installed version differs from lock at ' + pkg.path)
     if (!expected.integrity || !expected.resolved?.startsWith('https://registry.npmjs.org/')) {
       throw new Error('Missing registry provenance at ' + pkg.path)
+    }
+    if (expected.integrity && !expected.integrity.startsWith('sha512-')) {
+      throw new Error('Weak or malformed integrity digest at ' + pkg.path)
+    }
+    if (expected.resolved && !isRegistryTarballUrl(expected.resolved)) {
+      throw new Error('Invalid registry tarball URL at ' + pkg.path)
     }
     return { ...pkg, resolved: expected.resolved, integrity: expected.integrity }
   })
