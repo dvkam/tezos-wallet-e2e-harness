@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
@@ -253,11 +253,12 @@ function writeReportDir(mode: 'lifecycle' | 'requests', resultOverrides: object,
 test('adapter source hashes match the snapshot format and include the selected Playwright config', () => {
   const { dir } = writeReportDir('lifecycle', {}, {})
   try {
-    const hashes = adapterSourceHashes(path.join(dir, 'source-files.json'))
+    const readConfig = (name: string) => Buffer.from('contents of ' + name)
+    const hashes = adapterSourceHashes(path.join(dir, 'source-files.json'), readConfig)
     assert.notEqual(hashes.kukai, hashes.umami)
     for (const wallet of ['kukai', 'umami']) {
       const config = `playwright.${wallet}.config.ts`
-      const bytes = readFileSync(new URL('../' + config, import.meta.url))
+      const bytes = readConfig(config)
       const snapshot = JSON.stringify({ [config]: createHash('sha256').update(bytes).digest('hex') }, null, 2) + '\n'
       assert.equal(hashes[wallet], createHash('sha256').update(snapshot).digest('hex'))
     }

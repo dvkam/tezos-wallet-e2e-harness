@@ -17,7 +17,7 @@ function rawJson(file: string) {
 }
 const json = (file: string) => rawJson(file).contents
 
-export function adapterSourceHashes(file: string) {
+export function adapterSourceHashes(file: string, readConfig: (name: string) => Buffer) {
   const { contents, sha256 } = rawJson(file)
   const files = z.record(z.string().min(1), releasePlan.shape.sourceSha256).parse(contents)
   const serialize = (values: typeof files) => JSON.stringify(Object.fromEntries(Object.entries(values).sort()), null, 2) + '\n'
@@ -25,7 +25,7 @@ export function adapterSourceHashes(file: string) {
   return Object.fromEntries(adapterWallet.options.map(wallet => {
     const config = 'playwright.' + wallet + '.config.ts'
     if (Object.hasOwn(files, config)) throw new Error('Use source-files.json from consumer:check, not an adapter run')
-    return [wallet, digest(serialize({ ...files, [config]: digest(readFileSync(path.join(root, config))) }))]
+    return [wallet, digest(serialize({ ...files, [config]: digest(readConfig(config)) }))]
   }))
 }
 function inside(directory: string, file: string) {
@@ -91,7 +91,7 @@ if (isMainModule()) {
     if (command === 'graph-hash') {
       console.log(installedGraphSha256(json(input).packages))
     } else if (command === 'adapter-source-hashes') {
-      console.log(JSON.stringify(adapterSourceHashes(input), null, 2))
+      console.log(JSON.stringify(adapterSourceHashes(input, name => readFileSync(path.join(root, name))), null, 2))
     } else if (command === 'declare') {
       const plan = releasePlan.parse(json(input))
       const wallet = releasePlan.shape.pinnedWallet.parse(json(path.join(root, 'baseline.json')).wallet)
