@@ -1,6 +1,7 @@
 import type { boundedTransferVerdict } from './bounded-transfer-verdict.ts'
 import type { ConsumerLane } from './consumer-workspace.ts'
 import type { kukaiHostedVerdict } from './kukai-hosted-verdict.ts'
+import type { kukaiTezboxVerdict } from './kukai-tezbox-verdict.ts'
 import type { kukaiVerdict } from './kukai-verdict.ts'
 import type { lifecycleVerdict } from './lifecycle-verdict.ts'
 import type { pickerVerdict } from './picker-verdict.ts'
@@ -10,7 +11,7 @@ import type { shadownetVerdict } from './shadownet-verdict.ts'
 import type { umamiVerdict } from './umami-verdict.ts'
 
 type LifecycleVerdict = ReturnType<typeof lifecycleVerdict | typeof kukaiVerdict | typeof kukaiHostedVerdict | typeof umamiVerdict>
-type EvidenceVerdict = ReturnType<typeof boundedTransferVerdict | typeof pickerVerdict | typeof requestsVerdict | typeof sandboxVerdict | typeof shadownetVerdict>
+type EvidenceVerdict = ReturnType<typeof boundedTransferVerdict | typeof kukaiTezboxVerdict | typeof pickerVerdict | typeof requestsVerdict | typeof sandboxVerdict | typeof shadownetVerdict>
 export type RunStatus = 'running' | 'interrupted' | 'failed' | 'harness-checks-passed'
   | (LifecycleVerdict | EvidenceVerdict)['status']
 
@@ -19,7 +20,8 @@ export type RunReport = {
   node: string
   os: { type: string; release: string; architecture: string }
   scope?: string
-  distribution?: 'hosted'
+  distribution?: 'hosted' | 'tezbox-source-variant'
+  qualifiesPinned?: false
   wallet?: 'kukai' | 'umami' | { directory: string; name?: string; distribution?: 'store-installed' }
   sandboxRun?: string
   stage?: string
@@ -40,6 +42,7 @@ export type RunReport = {
   boundedTransfer?: ReturnType<typeof boundedTransferVerdict>
   picker?: ReturnType<typeof pickerVerdict>
   sandbox?: ReturnType<typeof sandboxVerdict>
+  transfer?: ReturnType<typeof kukaiTezboxVerdict>
   browserCleanup?: number[]
   measurementReadErrors?: string[]
   error?: string
@@ -56,6 +59,7 @@ export type RunReport = {
   workspaceCleanupError?: string
   serverCleanupError?: string
   walletCleanupError?: string
+  sandboxCleanupError?: string
   browserCleanupError?: string
   cleanupError?: string
 } & { [Status in RunStatus]: { status: Status } }[RunStatus]
