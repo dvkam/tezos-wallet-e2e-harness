@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>Temple request types</title>
+  </head>
+  <body>
+    <main>
+      <h1>Temple request types</h1>
+      <p>Dedicated public test account. Signing requests and one operation request that must not be broadcast.</p>
+      <button id="permission">Request permission</button>
+      <button id="connect-temple" disabled hidden>Connect installed Temple</button>
+      <button id="sign-raw">Sign raw payload</button>
+      <button id="sign-operation">Sign operation bytes</button>
+      <button id="operation">Request operation</button>
+      <button id="account">Read active account</button>
+      <pre id="result" aria-live="polite"></pre>
+    </main>
+    <script type="module" src="/src/requests-main.ts"></script>
+  </body>
+</html>

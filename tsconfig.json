@@ -22,11 +22,13 @@
     "playwright.config.ts",
     "playwright.sandbox.config.ts",
     "playwright.shadownet.config.ts",
+    "playwright.requests.config.ts",
     "vite.config.ts",
     "lib",
     "tests",
     "scripts/*.ts",
     "formal/*.ts",
-    "playwright.kukai.config.ts"
+    "playwright.kukai.config.ts",
+    "playwright.umami.config.ts"
   ]
 }

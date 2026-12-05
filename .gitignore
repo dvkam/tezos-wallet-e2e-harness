@@ -5,3 +5,4 @@ reports/
 playwright-report/
 test-results/
 __pycache__/
+*.tgz
