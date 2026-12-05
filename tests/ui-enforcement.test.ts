@@ -112,3 +112,44 @@ test('the DOM binder is the only source of event listeners and only invokes the 
   }
   assert.deepEqual(listeners, ['src/ui-binding.ts'])
 })
+
+test('Kukai drives the harness page only through window.dappApi', () => {
+  const filename = 'e2e/kukai.spec.ts'
+  const source = ts.createSourceFile(filename, readFileSync(filename, 'utf8'), ts.ScriptTarget.Latest, true)
+  const browserMethods = new Set(['goto', 'reload', 'screenshot', 'waitForFunction', 'evaluate'])
+  const apiMembers = new Set(['page', 'getState', 'invoke'])
+  const invoked = new Set<string>()
+  function visit(node: ts.Node) {
+    if (ts.isIdentifier(node) && node.text === 'app' &&
+        !(ts.isVariableDeclaration(node.parent) && node.parent.name === node)) {
+      const access = node.parent
+      const location = filename + ':' + (source.getLineAndCharacterOfPosition(node.getStart()).line + 1)
+      assert.ok(ts.isPropertyAccessExpression(access) && access.expression === node &&
+        browserMethods.has(access.name.text), location + ': use window.dappApi instead of direct browser interaction')
+      const call = access.parent
+      assert.ok(ts.isCallExpression(call) && call.expression === access, location + ': unexpected browser method access')
+      if (access.name.text === 'evaluate' || access.name.text === 'waitForFunction') {
+        const callback = call.arguments[0]
+        assert.ok(callback && ts.isArrowFunction(callback), location + ': expected inline dApp API callback')
+        const parameters = new Set(callback.parameters.map(param => param.name.getText(source)))
+        function inspect(part: ts.Node) {
+          if (ts.isIdentifier(part)) {
+            const member = part.parent
+            const api = ts.isPropertyAccessExpression(member) && member.name === part &&
+              ((part.text === 'dappApi' && member.expression.getText(source) === 'window') ||
+              (apiMembers.has(part.text) && member.expression.getText(source) === 'window.dappApi'))
+            assert.ok(api || ['window', 'Error'].includes(part.text) || parameters.has(part.text),
+              location + ': unexpected browser callback identifier ' + part.text)
+            if (api) invoked.add(part.text)
+          }
+          assert.ok(!ts.isElementAccessExpression(part), location + ': use named dApp API properties')
+          ts.forEachChild(part, inspect)
+        }
+        inspect(callback.body)
+      }
+    }
+    ts.forEachChild(node, visit)
+  }
+  visit(source)
+  assert.ok(invoked.has('invoke') && invoked.has('getState'), 'expect to drive and observe the dApp through its API')
+})
