@@ -1,4 +1,5 @@
 import type { ConsumerLane } from './consumer-workspace.ts'
+import type { kukaiHostedVerdict } from './kukai-hosted-verdict.ts'
 import type { kukaiVerdict } from './kukai-verdict.ts'
 import type { lifecycleVerdict } from './lifecycle-verdict.ts'
 import type { requestsVerdict } from './requests-verdict.ts'
@@ -6,7 +7,7 @@ import type { sandboxVerdict } from './sandbox-verdict.ts'
 import type { shadownetVerdict } from './shadownet-verdict.ts'
 import type { umamiVerdict } from './umami-verdict.ts'
 
-type LifecycleVerdict = ReturnType<typeof lifecycleVerdict | typeof kukaiVerdict | typeof umamiVerdict>
+type LifecycleVerdict = ReturnType<typeof lifecycleVerdict | typeof kukaiVerdict | typeof kukaiHostedVerdict | typeof umamiVerdict>
 type EvidenceVerdict = ReturnType<typeof requestsVerdict | typeof sandboxVerdict | typeof shadownetVerdict>
 export type RunStatus = 'running' | 'interrupted' | 'failed' | 'harness-checks-passed'
   | (LifecycleVerdict | EvidenceVerdict)['status']
@@ -16,6 +17,7 @@ export type RunReport = {
   node: string
   os: { type: string; release: string; architecture: string }
   scope?: string
+  distribution?: 'hosted'
   wallet?: 'kukai' | 'umami' | { directory: string }
   sandboxRun?: string
   stage?: string

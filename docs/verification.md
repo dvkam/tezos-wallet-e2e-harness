@@ -45,10 +45,10 @@ To update a lane:
 
 1. Pin exact versions in `consumers/<lane>/package.json` and regenerate `consumers/<lane>/package-lock.json` with Node `24.22.1`.
 2. Keep `scripts`, `devDependencies`, `engines`, and `overrides` synchronized with root `package.json` (enforced by `tests/harness-invariants.test.ts`).
-3. Update `laneVersions` in `scripts/consumer-workspace.mjs`.
+3. Update `laneVersions` in `scripts/consumer-workspace.ts`.
 4. Run `npm run consumer:check -- --lane <lane>`, then run the real-wallet commands sequentially for that lane. Never edit a prior report to describe a new dependency graph.
 
-If you edit files covered by `formal/coverage.json` (`scripts/consumer-graph.ts`, `scripts/lifecycle-verdict.ts`, `formal/verify-publication.ts`) or `formal/adapter-coverage.json` (`scripts/kukai-verdict.ts`, `scripts/run-adapter.mjs`, `e2e/kukai.spec.ts`, `formal/AdapterPublication.tla`, `scripts/adapter-publication.mjs`, `scripts/adapter-cleanup.mjs`), refresh the recorded SHA-256 hashes from `npm run verify:publication` or `npm run verify:adapters`.
+If you edit files covered by `formal/coverage.json` (`scripts/consumer-graph.ts`, `scripts/lifecycle-verdict.ts`, `formal/verify-publication.ts`) or `formal/adapter-coverage.json` (`scripts/kukai-verdict.ts`, `scripts/run-adapter.ts`, `e2e/kukai.spec.ts`, `formal/AdapterPublication.tla`, `scripts/adapter-publication.ts`, `scripts/adapter-cleanup.ts`), refresh the recorded SHA-256 hashes from `npm run verify:publication` or `npm run verify:adapters`.
 
 ## Workflows
 
