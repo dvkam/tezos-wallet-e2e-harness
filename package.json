@@ -11,6 +11,7 @@
     "wallet:verify": "python3 scripts/temple_artifact.py",
     "test": "node --test tests/*.test.ts && python3 -m unittest discover -s scripts -p 'test_*.py'",
     "temple:lifecycle": "node scripts/run-temple.mjs lifecycle",
+    "temple:picker": "node scripts/run-temple.mjs picker",
     "temple:network": "node scripts/run-temple.mjs network",
     "temple:transfer": "node scripts/run-temple.mjs transfer",
     "consumer:check": "node scripts/run-temple.mjs check",

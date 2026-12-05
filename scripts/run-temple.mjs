@@ -16,10 +16,12 @@ let workspace
 let temporaryDirectory
 let sandboxAttempted = false
 const repeats = mode === 'lifecycle' ? 3 : 1
+const storePicker = mode === 'picker' && Boolean(process.env.TEMPLE_STORE_CHROME)
 // Every non-lifecycle mode writes one evidence file that its own verdict checks.
 const evidenceModes = {
   'shadownet-network': { config: 'shadownet', prefix: 'temple-shadownet-', file: 'shadownet.json', verdict: 'shadownet-verdict.ts', name: 'shadownetVerdict', key: 'shadownet' },
-  requests: { config: 'requests', prefix: 'temple-requests-', file: 'requests.json', verdict: 'requests-verdict.ts', name: 'requestsVerdict', key: 'requests' }
+  requests: { config: 'requests', prefix: 'temple-requests-', file: 'requests.json', verdict: 'requests-verdict.ts', name: 'requestsVerdict', key: 'requests' },
+  picker: { config: 'picker', prefix: 'temple-picker-', file: 'picker.json', verdict: 'picker-verdict.ts', name: 'pickerVerdict', key: 'picker' }
 }
 const evidenceMode = evidenceModes[mode]
 const playwrightArgs = mode === 'lifecycle' ? ['test'] : ['test', '--config=playwright.' + (evidenceMode?.config ?? 'sandbox') + '.config.ts']
@@ -107,10 +109,10 @@ async function run(stage, command, args) {
       TEMPLE_REPORT_DIR: directory,
       TEMPLE_PROFILE_ROOT: profiles,
       TEMPLE_REPEATS: String(repeats),
-      TEMPLE_PICKER: 'custom',
+      TEMPLE_PICKER: mode === 'picker' ? 'default' : 'custom',
       TEMPLE_SANDBOX_MODE: mode,
       TEMPLE_APP_ORIGIN: report.appOrigin ?? '',
-      TEMPLE_EXTENSION_DIR: path.resolve(sourceRoot, report.wallet.directory)
+      TEMPLE_EXTENSION_DIR: storePicker ? '' : path.resolve(sourceRoot, report.wallet.directory)
     }
     child = spawn(command, args, {
       detached: true,
@@ -141,15 +143,16 @@ try {
   const git = (...args) => promisify(execFile)('git', args, { cwd: sourceRoot })
   report.harnessCommit = (await git('rev-parse', 'HEAD')).stdout.trim()
   report.dirtySource = Boolean((await git('status', '--porcelain')).stdout.trim())
-  const prepared = await prepareWorkspace({ sourceRoot, lane, reportDirectory: directory })
+  const prepared = await prepareWorkspace({ sourceRoot, lane, reportDirectory: directory, extraRootFiles: mode === 'picker' ? ['playwright.picker.config.ts'] : [] })
   workspace = prepared.workspace
   temporaryDirectory = prepared.temporaryDirectory
   report.temporaryWorkspace = workspace
   report.sourceSha256 = prepared.sourceSha256
-  report.wallet = JSON.parse(await readFile(path.join(workspace, 'baseline.json'), 'utf8')).wallet
+  report.wallet = storePicker ? { name: 'Temple', distribution: 'store-installed', directory: '' }
+    : JSON.parse(await readFile(path.join(workspace, 'baseline.json'), 'utf8')).wallet
   await run('install', 'npm', ['ci', '--ignore-scripts', '--no-audit', '--no-fund'])
   await run('installed graph', process.execPath, ['scripts/verify-installed.ts', lane, path.join(directory, 'installed-graph.json'), ...(mode === 'check' ? [] : ['--browser'])])
-  if (mode !== 'check') await verifyArtifact('wallet artifact')
+  if (mode !== 'check' && !storePicker) await verifyArtifact('wallet artifact')
   await run('build', 'npm', ['run', 'build'])
   if (mode === 'check') {
     await run('deterministic checks', 'npm', ['test'])
@@ -218,7 +221,7 @@ try {
         if (!workflowError) workflowError = error
       }
     }
-    if (!interrupted) {
+    if (!interrupted && !storePicker) {
       await verifyArtifact('wallet artifact after test')
     }
     if (workflowError) {
@@ -226,7 +229,7 @@ try {
       throw workflowError
     }
     report.stage = mode
-    report.status = report.lifecycle?.status ?? report.shadownet?.status ?? report.requests?.status ?? report.sandbox?.status ?? 'failed'
+    report.status = report.lifecycle?.status ?? report.shadownet?.status ?? report.requests?.status ?? report.picker?.status ?? report.sandbox?.status ?? 'failed'
     if (report.status !== 'workflow-passed') {
       console.error(report.status + '. See the separate workflow and health results in ' + directory)
       process.exitCode = 1

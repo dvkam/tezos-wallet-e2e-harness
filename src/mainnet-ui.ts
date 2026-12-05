@@ -1,4 +1,5 @@
 import type { NetworkType, SignPayloadResponseOutput } from '@ecadlabs/beacon-types'
+import type { DefaultPickerApi } from './beacon-picker-ui.ts'
 import { describeError } from './errors.ts'
 import type { P2PPairingControl } from './p2p-pairing.ts'
 import type { TemplePairingControl } from './temple-pairing.ts'
@@ -37,10 +38,11 @@ type MainnetResult = (Completion | (Request & { status: 'pending' })) & {
 
 export interface MainnetApi extends UiApi<MainnetAction, MainnetResult> {
   readonly page: 'mainnet'
+  readonly defaultPicker?: DefaultPickerApi
 }
 
 export function createMainnetApi(
-  wallet: MainnetWallet, pairing: TemplePairingControl, p2pPairing?: P2PPairingControl
+  wallet: MainnetWallet, pairing: TemplePairingControl, p2pPairing?: P2PPairingControl, defaultPicker?: DefaultPickerApi
 ): MainnetApi {
   let sequence = 0
   let result: MainnetResult | null = null
@@ -72,6 +74,7 @@ export function createMainnetApi(
 
   return {
     page: 'mainnet',
+    defaultPicker,
     actions: mainnetActions,
     getState,
     subscribe: updates.subscribe,
