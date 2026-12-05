@@ -70,6 +70,34 @@ permission's RPC URL. Renaming the test chain to mainnet or intercepting its URL
 would not prove that the wallet chose Tezbox. A separate, explicitly configured
 and hashed custom-network distribution is needed before wiring the shared
 transfer oracle. No transfer or approval was attempted against mainnet.
+The pinned Tezbox image did start successfully on the test host: the harness's
+read-only startup check returned chain ID `NetXtJqPyJGB6Pc` and genesis
+`BL7aN4FRNydwCVRo4KB16FibBmu6LdzuTC4hxGqyziCVRhkdFBp`. The blocker is wallet
+network support, not Tezbox availability.
 
 Shadownet is blocked by lifecycle health and the absence of a dedicated funded
 test signer. The public fixture must not be funded or used for live transfers.
+
+## Hosted compatibility smoke (#16)
+
+```sh
+xvfb-run -a npm run kukai:hosted -- --lane stable
+xvfb-run -a npm run kukai:hosted -- --lane candidate
+```
+
+This observes `https://wallet.kukai.app` once per command with zero retries, a
+fresh profile, and a new disposable, unfunded HD account. It writes only to
+`reports/kukai-hosted-lifecycle-*`; pinned lifecycle reports remain under
+`reports/kukai-lifecycle-*`. The report records the origin, observation time,
+and same-origin document, script and stylesheet paths and SHA-256 values when
+available. Unknown SDK metadata is not inferred from the selected dApp graph.
+Keep raw reports private.
+
+On December 5, 2026, both graphs completed the permission rejection and
+recovery, exact signing and rejection, and disconnect workflow on Chromium
+156.0.8078.4. Stable (09:03:47Z) and candidate (09:04:31Z) each had one pass,
+zero retries and clean wallet and dApp health. Both observations captured
+`main.13b696c8e48f9d25.js` with SHA-256
+`d1854c575ede47663f95df9646d613bef0434fa8378c0b75233b1b4df7572da5`; the embedded
+SDK version was not observable. This is compatibility evidence for the
+observed hosted deployment, not pinned wallet or transfer qualification.
