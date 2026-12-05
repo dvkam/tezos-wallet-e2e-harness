@@ -1,6 +1,6 @@
 # Tezos wallet end-to-end tests
 
-Real-wallet end-to-end harness for Beacon and Taquito across pinned dependency lanes (`stable`, `candidate`, `historical`).
+Real-wallet end-to-end harness for Beacon and Taquito across pinned dependency lanes (`stable`, `candidate`, `historical`). Test dApps expose all page controls programmatically on `window.dappApi`.
 
 ## Quickstart
 
@@ -18,6 +18,7 @@ Real-wallet commands default to `stable` (add `-- --lane candidate` for the cand
 
 ```sh
 npm run wallet:acquire && xvfb-run -a npm run temple:lifecycle
+xvfb-run -a npm run temple:requests -- --lane candidate
 npm run shadownet:preflight && xvfb-run -a npm run temple:shadownet:network -- --lane candidate
 ```
 
