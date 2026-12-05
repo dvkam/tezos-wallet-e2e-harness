@@ -10,10 +10,10 @@ export function cleanKukaiAttempts() {
     signed: { requestedPayload: fixture.payload,
       response: { signature: 'edsigu4QgRjMBRfXuoMVfXDpM8uoQcBaNnjRzeAwpbNCAsKjBKkMrFu6WLud8dATuCmffABZJdT8VvnNbUFWtR2bVuty9mSPN7k', signingType: 'micheline' } },
     health: { scope: 'wallet-startup-and-post-onboarding',
+      unattributed: [] as { kind: string; detail: string }[],
       dapp: { status: 'clean', findings: [] as { kind: string; detail: string }[], canceledRequests: [] },
       wallet: { status: 'clean', findings: [] as { kind: string; detail: string }[], canceledRequests: [] } },
     secretScan: { status: 'passed' }
   }))
 }
 export const completeStats = { expected: 3, unexpected: 0, skipped: 0, flaky: 0 }
-

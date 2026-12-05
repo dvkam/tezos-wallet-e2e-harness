@@ -13,8 +13,8 @@ const files = ['scripts/kukai-verdict.ts', 'scripts/run-adapter.mjs', 'e2e/kukai
   'formal/AdapterPublication.tla', 'scripts/adapter-publication.mjs', 'scripts/adapter-cleanup.mjs']
 const before = await Promise.all(files.map(file => readFile(file, 'utf8')))
 let cases = 0
-// Exhaust every subset of these six independent evidence failures against the real validator.
-for (let mask = 0; mask < 64; mask++) {
+// Exhaust every subset of these seven independent evidence failures against the real validator.
+for (let mask = 0; mask < 128; mask++) {
   const attempts = cleanKukaiAttempts()
   if (mask & 1) attempts[1].attempt = 0
   if (mask & 2) attempts[0].signed.response.signature = 'invalid'
@@ -24,11 +24,14 @@ for (let mask = 0; mask < 64; mask++) {
     attempts[0].health.wallet.status = 'degraded'
     attempts[0].health.wallet.findings.push({ kind: 'console-error', detail: 'control' })
   }
+  if (mask & 64) attempts[2].health.unattributed.push({ kind: 'console-error', detail: 'third origin' })
   const stats = mask & 32 ? { ...completeStats, skipped: 1 } : completeStats
   assert.equal(kukaiVerdict(attempts, stats).status === 'workflow-passed', mask === 0)
   cases++
 }
 const controls = [
+  ['attempts.some(value => value.health.unattributed.length > 0)', 'false', 'unattributed health',
+    () => { const v = cleanKukaiAttempts(); v[2].health.unattributed.push({kind:'console-error',detail:'control'}); return [v,completeStats] }],
   ["if (!statistics.safeParse(stats).success)", 'if (false)', 'statistics',
     () => [cleanKukaiAttempts(), { ...completeStats, skipped: 1 }]],
   ["if (new Set(attempts.map(value => value.attempt)).size !== 3)", 'if (false)', 'duplicate attempt',

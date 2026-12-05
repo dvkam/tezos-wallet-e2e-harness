@@ -74,7 +74,7 @@ test('verdict requires both actual client observations and rejects blocked attem
   const extensionOrigin = 'chrome-extension://' + 'a'.repeat(32)
   const evidence = {
     workflow: 'passed', transfer: 'not-run',
-    health: { scope: 'post-onboarding', dapp: { status: 'clean', findings: [], canceledRequests: [] }, wallet: { status: 'clean', findings: [], canceledRequests: [] } },
+    health: { scope: 'post-onboarding', unattributed: [], dapp: { status: 'clean', findings: [], canceledRequests: [] }, wallet: { status: 'clean', findings: [], canceledRequests: [] } },
     rpc: { status: 'verified', proof: await proveShadownet(rpcs, read, now) },
     appOrigin, extensionOrigin, injections: [],
     observed: [{ client: 'temple', origin: extensionOrigin, chain: shadownet.id }, { client: 'dapp', origin: appOrigin, chain: shadownet.id }],

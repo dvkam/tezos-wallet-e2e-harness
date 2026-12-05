@@ -10,7 +10,8 @@ const evidence = z.object({
     }),
     wallet: z.object({
       status: z.enum(['clean', 'degraded']), findings: z.array(z.unknown()), canceledRequests: z.array(z.unknown())
-    })
+    }),
+    unattributed: z.array(z.unknown())
   }).nullable()
 })
 
@@ -25,6 +26,7 @@ export function sandboxVerdict(value: unknown, mode: 'network' | 'transfer') {
   const status = result.workflow === 'failed' ? 'failed'
     : result.health?.dapp.status === 'failed' ? 'workflow-passed-with-dapp-errors'
     : result.health?.wallet.status === 'degraded' ? 'workflow-passed-with-wallet-findings'
+    : result.health?.unattributed.length ? 'workflow-passed-with-unattributed-findings'
     : 'workflow-passed'
   return { ...result, status }
 }

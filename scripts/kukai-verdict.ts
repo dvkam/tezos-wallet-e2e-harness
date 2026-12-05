@@ -27,7 +27,7 @@ export const kukaiMeasurement = z.object({
     response: z.object({ signature: z.string(), signingType: z.unknown().optional() })
   }),
   health: z.object({
-    scope: z.literal('wallet-startup-and-post-onboarding'), dapp: side, wallet: side
+    scope: z.literal('wallet-startup-and-post-onboarding'), dapp: side, wallet: side, unattributed: z.array(z.unknown())
   }),
   secretScan: z.object({ status: z.literal('passed') })
 })
@@ -56,6 +56,7 @@ export function kukaiVerdict(values: unknown, stats: unknown) {
   if (reasons.length) return { workflow: 'failed', status: 'diagnostic-failed', attempts, reasons }
   const status = attempts.some(value => value.health.dapp.status !== 'clean') ? 'workflow-passed-with-dapp-errors'
     : attempts.some(value => value.health.wallet.status !== 'clean') ? 'workflow-passed-with-wallet-findings'
+    : attempts.some(value => value.health.unattributed.length > 0) ? 'workflow-passed-with-unattributed-findings'
     : attempts.some(value => value.signed.response.signingType !== 'micheline') ? 'workflow-passed-with-contract-findings'
     : 'workflow-passed'
   return { workflow: 'passed', status, attempts, reasons }
