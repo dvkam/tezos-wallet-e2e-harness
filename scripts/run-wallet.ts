@@ -73,8 +73,13 @@ export async function runWallet(argv: readonly string[]) {
     ? randomUUID()
     : undefined
 
-  const defaultRepeats = (isAdapter ? !hosted && !tezbox : mode === 'lifecycle') ? 3 : 1
-  const repeats = repeatsOverride ?? parseRepeatCount(process.env.WALLET_REPEATS ?? process.env.TEMPLE_REPEATS, defaultRepeats)
+  const multiAttempt = isAdapter ? !hosted && !tezbox : mode === 'lifecycle'
+  if (!multiAttempt && repeatsOverride !== undefined && repeatsOverride !== 1) {
+    throw new Error(`--repeats is only supported for multi-attempt lifecycle runs (got ${repeatsOverride} for ${target})`)
+  }
+  const repeats = multiAttempt
+    ? (repeatsOverride ?? parseRepeatCount(process.env.WALLET_REPEATS ?? process.env.TEMPLE_REPEATS, 3))
+    : 1
 
   const evidenceMode = !isAdapter && Object.hasOwn(templeEvidenceModes, mode)
     ? templeEvidenceModes[mode as keyof typeof templeEvidenceModes]

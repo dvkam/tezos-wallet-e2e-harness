@@ -8,7 +8,7 @@ const tezbox = process.env.KUKAI_DISTRIBUTION === 'tezbox-source-variant'
 if (!report || !process.env.WALLET_APP_ORIGIN || !process.env.KUKAI_WALLET_ORIGIN) {
   throw new Error('Run through npm run kukai:lifecycle, kukai:hosted, or kukai:tezbox')
 }
-const repeats = parseRepeatCount(process.env.WALLET_REPEATS, hosted || tezbox ? 1 : 3)
+const repeats = hosted || tezbox ? 1 : parseRepeatCount(process.env.WALLET_REPEATS, 3)
 export default defineConfig({
   testDir: './e2e', testMatch: tezbox ? 'kukai-tezbox.spec.ts' : 'kukai.spec.ts', workers: 1, retries: 0,
   repeatEach: repeats,
