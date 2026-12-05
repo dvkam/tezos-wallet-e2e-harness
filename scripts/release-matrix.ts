@@ -2,15 +2,31 @@ import { createHash } from 'node:crypto'
 import { readFileSync, realpathSync, readdirSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { installedGraphSha256, releaseEvidence, releasePlan, releaseRows, releaseVerdict } from './release-verdict.ts'
+import { z } from 'zod'
+import { adapterWallet, installedGraphSha256, releaseEvidence, releasePlan, releaseRows, releaseVerdict } from './release-verdict.ts'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
-const sha256 = (file: string) => createHash('sha256').update(readFileSync(file)).digest('hex')
-function json(file: string) {
+const digest = (contents: string | Buffer) => createHash('sha256').update(contents).digest('hex')
+const sha256 = (file: string) => digest(readFileSync(file))
+function rawJson(file: string) {
   const stats = statSync(file)
   if (!stats.isFile() || stats.size > 8 * 1024 * 1024) throw new Error('Expected a JSON file of at most 8 MiB')
-  try { return JSON.parse(readFileSync(file, 'utf8')) }
+  const raw = readFileSync(file)
+  try { return { contents: JSON.parse(raw.toString('utf8')), sha256: digest(raw) } }
   catch { throw new Error('Unable to read a valid JSON evidence file: ' + path.basename(file)) }
+}
+const json = (file: string) => rawJson(file).contents
+
+export function adapterSourceHashes(file: string, readConfig: (name: string) => Buffer) {
+  const { contents, sha256 } = rawJson(file)
+  const files = z.record(z.string().min(1), releasePlan.shape.sourceSha256).parse(contents)
+  const serialize = (values: typeof files) => JSON.stringify(Object.fromEntries(Object.entries(values).sort()), null, 2) + '\n'
+  if (digest(serialize(files)) !== sha256) throw new Error('Expected an unmodified consumer source-files.json')
+  return Object.fromEntries(adapterWallet.options.map(wallet => {
+    const config = 'playwright.' + wallet + '.config.ts'
+    if (Object.hasOwn(files, config)) throw new Error('Use source-files.json from consumer:check, not an adapter run')
+    return [wallet, digest(serialize({ ...files, [config]: digest(readConfig(config)) }))]
+  }))
 }
 function inside(directory: string, file: string) {
   const resolved = realpathSync(path.join(directory, file))
@@ -35,14 +51,18 @@ export function loadReport(directory: string) {
       sha256(inside(directory, 'package.json')) !== graph.manifestSha256) {
     throw new Error('Saved source or lock evidence does not match the runner report')
   }
-  if (result.scope === 'Temple lifecycle') {
+  const adapter = adapterWallet.safeParse(result.wallet)
+  if (result.scope === 'Temple lifecycle' || (adapter.success && result.stage === 'lifecycle')) {
+    const wallet = adapter.success ? adapter.data : 'temple'
     const artifacts = inside(directory, 'artifacts')
     const candidates = readdirSync(artifacts, { withFileTypes: true })
-      .filter(entry => entry.isDirectory() && entry.name.startsWith('temple-'))
+      .filter(entry => entry.isDirectory() && entry.name.startsWith(wallet + '-'))
       .sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0)
     if (candidates.length !== 3) throw new Error('Expected three lifecycle runner evidence directories')
-    const artifact = candidates.map(entry => json(inside(directory, path.join('artifacts', entry.name, 'measurement.json'))))
-    return { result, graph, artifact }
+    const artifactFile = (name: string, file: string) => inside(directory, path.join('artifacts', name, file))
+    const artifact = candidates.map(entry => json(artifactFile(entry.name, 'measurement.json')))
+    const kukaiManifests = wallet === 'kukai' ? candidates.map(entry => rawJson(artifactFile(entry.name, 'artifact.json'))) : undefined
+    return { result, graph, artifact, kukaiManifests }
   }
   const scope: unknown = result.scope
   const single = typeof scope === 'string' ? singleArtifacts[scope] : undefined
@@ -66,10 +86,12 @@ if (isMainModule()) {
   const [command, input, manifest, ...rest] = process.argv.slice(2)
   try {
     if (!input || rest.length || (command === 'evaluate' ? !manifest : manifest)) {
-      throw new Error('Use declare PLAN.json, graph-hash installed-graph.json, or evaluate PLAN.json EVIDENCE.json')
+      throw new Error('Use declare PLAN.json, graph-hash installed-graph.json, adapter-source-hashes source-files.json, or evaluate PLAN.json EVIDENCE.json')
     }
     if (command === 'graph-hash') {
       console.log(installedGraphSha256(json(input).packages))
+    } else if (command === 'adapter-source-hashes') {
+      console.log(JSON.stringify(adapterSourceHashes(input, name => readFileSync(path.join(root, name))), null, 2))
     } else if (command === 'declare') {
       const plan = releasePlan.parse(json(input))
       const wallet = releasePlan.shape.pinnedWallet.parse(json(path.join(root, 'baseline.json')).wallet)
