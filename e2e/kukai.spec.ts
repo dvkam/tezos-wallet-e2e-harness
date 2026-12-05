@@ -1,4 +1,4 @@
-import { test, expect, chromium, type Page } from '@playwright/test'
+import { test, expect, chromium } from '@playwright/test'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
@@ -9,6 +9,7 @@ import { generateMnemonic } from '@scure/bip39'
 import { wordlist } from '@scure/bip39/wordlists/english.js'
 import { observeSandboxHealth } from './sandbox-health'
 import { observeKukaiDeployment } from './kukai-hosted-evidence'
+import { onboard } from './kukai-onboard'
 import { deriveAddress, verifySignature } from '../lib/oracle.ts'
 import { afterCleanup } from '../lib/after-cleanup.ts'
 import { kukaiHostedOrigin } from '../lib/kukai-hosted-origin.mjs'
@@ -17,31 +18,6 @@ import type { MainnetApi } from '../src/mainnet-ui.ts'
 const fixture=z.object({mnemonic:z.string(),address:z.string(),publicKey:z.string(),payload:z.string()}).parse(JSON.parse(await readFile('fixtures/account.json','utf8')))
 const outcome=z.object({operation:z.string(),sequence:z.number(),status:z.enum(['pending','passed','rejected']),value:z.unknown().optional(),error:z.object({code:z.string().optional()}).optional()})
 const artifactSchema=z.object({sourceCommit:z.string(),files:z.number(),verified:z.literal(true),manifestSha256:z.string(),provenance:z.literal('clean-install-and-upstream-build')})
-
-async function onboard(page:Page,password:string, walletOrigin:string, identity:{mnemonic:string;address:string}){
-  await page.goto(walletOrigin+'/import')
-  const accept=page.getByRole('button',{name:'Accept',exact:true})
-  await expect(accept).toBeVisible()
-  if(new URL(page.url()).origin!==walletOrigin)throw new Error('Unexpected Kukai wallet origin')
-  await accept.click()
-  await page.getByText('Seed Words',{exact:true}).click()
-  await page.getByPlaceholder('Seed Words (required)').fill(identity.mnemonic)
-  await page.locator('app-ui-toggle-advanced .slider').click()
-  await page.getByPlaceholder('tz1... (optional)').fill(identity.address)
-  await page.getByRole('button',{name:'Import',exact:true}).click()
-  await expect(page.getByRole('heading',{name:'Set a password',exact:true})).toBeVisible({timeout:25_000})
-  await page.getByPlaceholder('Password',{exact:true}).fill(password)
-  await page.getByPlaceholder('Confirm Password',{exact:true}).fill(password)
-  await page.getByRole('button',{name:'Next',exact:true}).click()
-  await expect(page.getByRole('heading',{name:'Wallet created!',exact:true})).toBeVisible()
-  await expect(page.locator('.pkh')).toContainText(identity.address)
-  const download=page.waitForEvent('download')
-  await page.getByRole('button',{name:'Download',exact:true}).click()
-  const keystore=await download
-  await keystore.delete()
-  await page.getByRole('button',{name:'Open Wallet',exact:true}).click()
-  await expect(page.locator('app-mnemonic-import-wallet')).toBeHidden()
-}
 
 test('Kukai real P2P permission, signing and disconnect',async({},info)=>{
   const appOrigin=process.env.WALLET_APP_ORIGIN
