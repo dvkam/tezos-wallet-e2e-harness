@@ -9,7 +9,7 @@
   "sha256": {
     "scripts/consumer-graph.ts": "6863809b46717b0ae3f775b12fcad58a43cd72eb7caaec13bfe0cd6b4ee59699",
     "scripts/lifecycle-verdict.ts": "fe5a40d690a82f2258fa38d39ef7f242d889f2033c4b9bfd558ab7e28648c479",
-    "scripts/ambient-findings.ts": "35058c901a0b7707f64b767411bae311d8cd1adc8c1f389bea976cb24e221697",
+    "scripts/ambient-findings.ts": "5422edd279748fea8b2b694287459e98727fd2f7c99c524295093aab92d901e3",
     "fixtures/ambient-baseline.json": "7c558d2b85982eea5a7858ab22edc632386c36ef2bf6c392aa4722026667a86a",
     "formal/verify-publication.ts": "f47bf0990811eee05516202d981df06b7f4ac2c1c6fd457309762d292d8daf38"
   },

@@ -32,7 +32,7 @@ type Attempt = { attempt: number; health: {
 const findingsSide = z.object({ findings: z.array(z.unknown()) })
 const capturedAttempt = z.object({
   attempt: z.number().int().min(0),
-  artifact: z.unknown(),
+  artifact: z.unknown().optional(),
   health: z.object({
     wallet: findingsSide, dapp: findingsSide, unattributed: z.array(z.unknown()).optional()
   }).nullish()
