@@ -25,14 +25,14 @@ export async function launchTemple(profile: string) {
   return context
 }
 
-export async function onboard(context: BrowserContext): Promise<Page> {
+export async function onboard(context: BrowserContext, mnemonic = fixture.mnemonic): Promise<Page> {
   await expect.poll(() => context.pages().some(p => p.url().startsWith('chrome-extension:'))).toBe(true)
   const page = context.pages().find(p => p.url().startsWith('chrome-extension:'))
   if (!page) throw new Error('Temple did not open onboarding')
   await page.getByTestId('Welcome/Import Existing Wallet button').click()
   const inputs = page.getByTestId('Import Seed Form/Word Input')
   await expect(inputs).toHaveCount(12)
-  for (const [index, word] of fixture.mnemonic.split(' ').entries()) await inputs.nth(index).fill(word)
+  for (const [index, word] of mnemonic.split(' ').entries()) await inputs.nth(index).fill(word)
   await page.getByTestId('Import Seed Form/Next Button').click()
   const password = 'Temple-Test-1!' + randomBytes(12).toString('hex')
   await page.getByTestId('Register Form/Password Field').fill(password)

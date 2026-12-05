@@ -31,6 +31,9 @@
     "verify:umami-cleanup": "node scripts/verify-umami-cleanup.ts",
     "shadownet:preflight": "node scripts/shadownet-preflight.ts",
     "temple:shadownet:network": "node scripts/run-temple.ts shadownet-network",
+    "temple:shadownet:transfer": "node scripts/run-temple.ts shadownet-transfer",
+    "temple:shadownet:control": "node scripts/run-temple.ts shadownet-control",
+    "shadownet:reconcile": "node scripts/shadownet-reconcile.ts",
     "temple:requests": "node scripts/run-temple.ts requests"
   },
   "dependencies": {
