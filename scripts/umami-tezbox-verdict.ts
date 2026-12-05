@@ -2,7 +2,9 @@ import { isDeepStrictEqual } from 'node:util'
 import { z } from 'zod'
 import { umamiTezboxNetwork, umamiTezboxRpc } from '../lib/umami-tezbox.ts'
 import { sandboxChain } from '../src/sandbox-chain.ts'
+import { classifyLifecycleFindings } from './ambient-findings.ts'
 import { forkRelayObserved, umamiArtifactSchema } from './umami-verdict.ts'
+import { healthEvidenceSchema } from './verdict-core.ts'
 
 const mutez = z.string().regex(/^\d+$/)
 export const umamiTezboxReceipt = z.object({
@@ -36,7 +38,7 @@ const evidence = z.object({
   rpc: z.array(z.object({ client: z.string(), method: z.string(), path: z.string(), status: z.number() })),
   rejection: z.object({ code: z.literal('ABORTED_ERROR'), injectionAttempts: z.literal(0), recipientBalance: mutez }),
   transfer: z.object({ hash: z.string(), level: z.number().int().positive(), receipt: umamiTezboxReceipt, recipientBefore: mutez, recipientAfter: mutez }),
-  health: z.object({ dapp: z.object({ status: z.literal('clean') }), wallet: z.object({ status: z.enum(['clean', 'degraded']) }) }),
+  health: healthEvidenceSchema,
   secretScan: z.object({ status: z.literal('passed') }),
   cleanupErrors: z.tuple([])
 })
@@ -53,6 +55,16 @@ export function umamiTezboxVerdict(attempts: unknown, stats: unknown, runId: str
   if (!data) reasons.push('Missing complete Umami Tezbox evidence')
   else {
     if (data.runId !== runId || !isDeepStrictEqual(data.artifact, artifact)) reasons.push('Run or artifact identity changed')
+    const { health } = data
+    const findings = classifyLifecycleFindings('umami', [verified?.archiveSha256, data.artifact.archiveSha256], [{ attempt: 0, health }])
+    if (!findings.baselineMatched) reasons.push('Missing reviewed ambient baseline for the Umami artifact')
+    if (health.dapp.status !== 'clean' || findings.dapp.length) reasons.push('Umami Tezbox dApp health findings')
+    if (health.wallet.status === 'failed' || (health.wallet.status === 'clean') !== (health.wallet.findings.length === 0)) {
+      reasons.push('Umami Tezbox wallet health status failed or disagrees with findings')
+    }
+    if (findings.protocol.length) reasons.push('Umami Tezbox protocol health findings')
+    if (findings.walletRequestHandling.length) reasons.push('Umami Tezbox wallet request-handling or unattributed health findings')
+    if (findings.ambientService.some(finding => !finding.baselined)) reasons.push('Unbaselined Umami Tezbox ambient health findings')
     if ('distribution' in data.artifact &&
         (data.distribution !== 'forked-linux-deb' || data.qualifiesPublished !== false || !forkRelayObserved(data.artifact, data.walletEndpoints))) {
       reasons.push('Missing fork relay evidence or observed a retired papers.tech wallet relay')

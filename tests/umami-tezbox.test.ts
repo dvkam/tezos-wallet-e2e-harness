@@ -8,7 +8,8 @@ import { completeAttempts, passedStats } from './umami-fixture.ts'
 
 test('Umami Tezbox verdict binds fork identity, relays, RPC evidence and receipt', () => {
   const metadata = { distribution: 'forked-linux-deb', qualifiesPublished: false }
-  const artifact = { ...completeAttempts()[0]!.artifact, ...metadata, sourceCommit: forkFixture.sourceCommit,
+  const { artifact: publishedArtifact, health } = completeAttempts()[0]!
+  const artifact = { ...publishedArtifact, ...metadata, sourceCommit: forkFixture.sourceCommit,
     archiveSha256: forkFixture.sha256, relayHosts: forkFixture.relayHosts,
     source: 'https://github.com/dvkam/umami-v2/tree/' + forkFixture.sourceCommit }
   const runId = '72ef9086-a2d1-41d4-8c01-76f8f8663247'
@@ -35,19 +36,45 @@ test('Umami Tezbox verdict binds fork identity, relays, RPC evidence and receipt
       { ...applied, kind: 'reveal', public_key: publicKey },
       { ...applied, kind: 'transaction', destination: sandboxChain.recipient, amount: String(sandboxChain.amountMutez) }
     ] } },
-    health: { dapp: { status: 'clean' }, wallet: { status: 'degraded' } },
+    health,
     secretScan: { status: 'passed' }, cleanupErrors: []
   }
   const verdict = (attempt: unknown) => umamiTezboxVerdict([attempt], { ...passedStats, expected: 1 }, runId, artifact)
-  assert.deepEqual(verdict(sample), { ...metadata, status: 'workflow-passed', reasons: [] })
-  for (const invalid of [
-    { qualifiesPublished: true },
-    { walletEndpoints: [...sample.walletEndpoints, 'https://relay.papers.tech/_matrix/client'] },
-    { walletEndpoints: [] },
-    { requests: sample.requests.map(request => ({ ...request, requestId: '0', responseId: '0' })) },
-    { rpc: [...sample.rpc, sample.rpc[3]] },
-    { transfer: { ...sample.transfer, recipientAfter: '1100001' } }
-  ]) {
-    assert.equal(verdict({ ...sample, ...invalid }).status, 'failed')
+  const missingBaseline = 'Missing reviewed ambient baseline for the Umami artifact'
+  assert.deepEqual(verdict(sample), { ...metadata, status: 'failed', reasons: [missingBaseline] })
+  for (const [invalid, reason] of [
+    [{ qualifiesPublished: true }, 'Missing complete Umami Tezbox evidence'],
+    [{ walletEndpoints: [...sample.walletEndpoints, 'https://relay.papers.tech/_matrix/client'] }, 'Missing fork relay evidence or observed a retired papers.tech wallet relay'],
+    [{ walletEndpoints: [] }, 'Missing fork relay evidence or observed a retired papers.tech wallet relay'],
+    [{ requests: sample.requests.map(request => ({ ...request, requestId: '0', responseId: '0' })) }, 'Beacon requests were not uniquely correlated'],
+    [{ rpc: [...sample.rpc, sample.rpc[3]] }, 'Transfer did not match the approved operation and Tezbox balance delta'],
+    [{ transfer: { ...sample.transfer, recipientAfter: '1100001' } }, 'Transfer did not match the approved operation and Tezbox balance delta']
+  ] as const) {
+    const result = verdict({ ...sample, ...invalid })
+    assert.equal(result.status, 'failed')
+    assert.ok(result.reasons.includes(reason))
   }
+
+  const ambient = { kind: 'http', method: 'GET', url: 'https://api.mainnet.tzkt.io/v1/delegates', status: 400 }
+  const withWalletFindings = (...findings: unknown[]) => ({ ...health, wallet: { ...health.wallet, status: 'degraded', findings } })
+  const published = { ...sample, artifact: publishedArtifact }
+  const publishedVerdict = (overrides: Record<string, unknown> = {}, verified = publishedArtifact) =>
+    umamiTezboxVerdict([{ ...published, ...overrides }], { ...passedStats, expected: 1 }, runId, verified)
+  assert.equal(publishedVerdict().status, 'workflow-passed')
+  assert.equal(publishedVerdict({ health: withWalletFindings(ambient) }).status, 'workflow-passed')
+  assert.deepEqual(publishedVerdict({
+    health: withWalletFindings(ambient, { kind: 'pageerror', message: 'No matching request found!' })
+  }), { status: 'failed', reasons: ['Umami Tezbox protocol health findings'] })
+  assert.ok(publishedVerdict({
+    health: withWalletFindings({ kind: 'pageerror', message: 'Error while processing Beacon request' })
+  }).reasons.includes('Umami Tezbox wallet request-handling or unattributed health findings'))
+  assert.ok(publishedVerdict({
+    health: withWalletFindings({ ...ambient, status: 429 })
+  }).reasons.includes('Unbaselined Umami Tezbox ambient health findings'))
+  assert.ok(publishedVerdict({
+    health: { ...health, dapp: { ...health.dapp, findings: [ambient] } }
+  }).reasons.includes('Umami Tezbox dApp health findings'))
+  assert.ok(publishedVerdict(
+    { health: withWalletFindings(ambient) }, { ...publishedArtifact, archiveSha256: 'a'.repeat(64) }
+  ).reasons.includes('Run or artifact identity changed'))
 })
