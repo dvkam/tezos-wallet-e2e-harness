@@ -3,11 +3,11 @@
   "killedMutants": 6,
   "sourceSha256": {
     "scripts/kukai-verdict.ts": "2e9e151de74d3e910495844a75095cdb9894cff42651cdbe1fdbb424c0d27c41",
-    "scripts/run-adapter.mjs": "2b1c8c5ca3fa1feedf49983b7e184c2daf621ef6255ec960df26be852ad05357",
+    "scripts/run-adapter.mjs": "92b182aeee58a8614f7282f290ffaa9971fdcf89a7bb34bf626b28c7c3a7df91",
     "e2e/kukai.spec.ts": "9b0d0d8f29ee2d26fe4bc7f8e5ef4d36be19f5b673c8415293ab6b4b3fd78c79",
     "formal/AdapterPublication.tla": "7cca5faa42a4a5f5e926c5e45db9833aec9403f2d7b04e4263f4beb59a0ead41",
     "scripts/adapter-publication.mjs": "76791dee941d794e38f6e039e9e3556428c772ac8059269767560403ae68c56b",
-    "scripts/adapter-cleanup.mjs": "fef63e92ae252abd5b06556989a7ffd37c178f4ae4ab53569e1fc9f321dcef30"
+    "scripts/adapter-cleanup.mjs": "a2998055ae391abbb73629d37f1b7f5d304d90e0a878c728a28a0ddbd79582a8"
   },
   "sourceRevision": "0d3e2a5b1b0932c8ea9d3b231daf27a1cc27f173",
   "modelChecking": {

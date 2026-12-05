@@ -2,6 +2,7 @@ import { cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/pr
 import { createHash } from 'node:crypto'
 import path from 'node:path'
 import { tmpdir } from 'node:os'
+import { ensureDiskSpace } from './disk-space.mjs'
 
 export const laneVersions = {
   stable: { beacon: '4.8.5-ecad', taquito: '25.1.1' },
@@ -35,8 +36,12 @@ async function filesBelow(directory, prefix = '') {
   return files
 }
 export async function prepareWorkspace({ sourceRoot, lane, reportDirectory, extraRootFiles = [] }) {
-  const workspace = await mkdtemp(path.join(tmpdir(), 'temple-consumer-'))
+  const temporaryRoot = path.resolve(tmpdir())
+  await ensureDiskSpace([temporaryRoot, reportDirectory])
+  const workspace = await mkdtemp(path.join(temporaryRoot, 'temple-consumer-'))
   try {
+    const temporaryDirectory = path.join(workspace, '.tmp')
+    await mkdir(temporaryDirectory)
     const sourceHashes = {}
     for (const name of directories) {
       const source = path.join(sourceRoot, name)
@@ -62,7 +67,7 @@ export async function prepareWorkspace({ sourceRoot, lane, reportDirectory, extr
     }
     const snapshot = JSON.stringify(Object.fromEntries(Object.entries(sourceHashes).sort()), null, 2) + '\n'
     await writeFile(path.join(reportDirectory, 'source-files.json'), snapshot)
-    return { workspace, sourceSha256: sha256(snapshot) }
+    return { workspace, temporaryDirectory, sourceSha256: sha256(snapshot) }
   } catch (error) {
     await rm(workspace, { recursive: true, force: true })
     throw error
