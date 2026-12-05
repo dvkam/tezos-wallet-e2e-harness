@@ -95,7 +95,7 @@ export const umamiVerdictSpec: WalletVerdictSpec<UmamiAttempt> = {
   requireDistinctSignatureIds: true,
   attemptSchema: umamiMeasurementSchema,
   artifactDigests: attempts => attempts.map(item => item.artifact?.archiveSha256),
-  contractChecks: [michelineSigningTypeCheck<UmamiAttempt>({ signatureSource: 'signedRequests' })],
+  contractChecks: [michelineSigningTypeCheck<UmamiAttempt>({ signatureSource: 'signedRequests', requireSummary: true })],
   extraChecks(attempt) {
     const reasons: string[] = []
     if (!attempt.artifact || !attempt.walletRuntimeVersion || !attempt.consumerBrowserVersion || attempt.secretScan?.status !== 'passed') {

@@ -131,21 +131,19 @@ export function extractSignedRecords(
 }
 
 export function michelineSigningTypeCheck<TAttempt extends BaseWalletAttempt>(
-  options: { signatureSource?: SignatureSource } = {}
+  options: { signatureSource?: SignatureSource; requireSummary?: boolean } = {}
 ): ContractCheck<TAttempt> {
   const signatureSource = options.signatureSource ?? 'signed'
+  const requireSummary = options.requireSummary ?? false
   return {
     name: 'micheline-signing-type',
     check(attempt) {
       const observedValues: unknown[] = []
-      if (attempt.signingTypeContract) {
-        observedValues.push(attempt.signingTypeContract.observed)
+      if (attempt.signingTypeContract || (requireSummary && attempt.workflow === 'passed')) {
+        observedValues.push(attempt.signingTypeContract?.observed)
       }
-      const records = extractSignedRecords(attempt, signatureSource)
-      for (const record of records) {
-        if (!attempt.signingTypeContract || records.length > 1) {
-          observedValues.push(record.signingType)
-        }
+      for (const record of extractSignedRecords(attempt, signatureSource)) {
+        observedValues.push(record.signingType)
       }
       return observedValues
         .filter(observed => observed !== 'micheline')
