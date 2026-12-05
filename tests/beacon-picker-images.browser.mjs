@@ -10,7 +10,7 @@ const sandboxQuery = new URLSearchParams({
   picker: 'custom', extensionId: 'a'.repeat(32), rpc: 'http://127.0.0.1:18999', mode: 'network'
 })
 
-test('Beacon picker images are requested only when the default picker displays them', async () => {
+test('Beacon uses on-demand picker images and Matrix pairing', async () => {
   const preview = fork(previewScript)
   const exited = once(preview, 'exit')
   try {
@@ -27,12 +27,22 @@ test('Beacon picker images are requested only when the default picker displays t
           const images = new Map()
           const isImage = url => url.startsWith(origin + '/assets/inline-image-')
           const page = await context.newPage()
+          const relayRequests = []
+          page.on('request', request => {
+            if (/^beacon-node-\d+\.octez\.io$/.test(new URL(request.url()).hostname)) relayRequests.push(request.url())
+          })
           page.on('request', request => { if (isImage(request.url())) images.set(request.url(), 0) })
           page.on('response', response => { if (isImage(response.url())) images.set(response.url(), response.status()) })
           await page.goto(origin + path)
           await expect(page.locator('#result')).toHaveAttribute('data-ready', 'true')
           await page.waitForLoadState('networkidle')
           assert.equal(images.size, 0, 'No picker images should load before pairing')
+          if (path.startsWith('/?picker=custom')) {
+            await page.getByRole('button', { name: 'Request permission' }).click()
+            await expect(page.getByRole('button', { name: 'Connect installed Temple' })).toBeEnabled()
+            await page.waitForLoadState('networkidle')
+            assert.deepEqual(relayRequests, [], 'Preparing Temple extension pairing should not connect to Matrix')
+          }
           if (path !== '/') continue
 
           await page.getByRole('button', { name: 'Request permission' }).click()
@@ -49,6 +59,15 @@ test('Beacon picker images are requested only when the default picker displays t
         } finally {
           await context.close()
         }
+      }
+      const p2p = await browser.newPage()
+      try {
+        await p2p.goto(origin + '/?picker=p2p&wallet=kukai')
+        await p2p.getByRole('button', { name: 'Request permission' }).click()
+        const pairing = p2p.locator('#pairing-p2p[data-ready=true]')
+        await expect(pairing).toHaveText(/\S/, { timeout: 20_000 })
+      } finally {
+        await p2p.close()
       }
     } finally {
       await browser.close()

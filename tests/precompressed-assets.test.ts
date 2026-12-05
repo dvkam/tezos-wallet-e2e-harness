@@ -47,6 +47,20 @@ test('Vite emits sidecars and both previews negotiate compressed assets and reva
     plugins: [{
       name: 'incompressible-test-asset',
       generateBundle() { this.emitFile({ type: 'asset', fileName: noiseAsset, source: noise }) }
+    }, {
+      name: 'assert-walletconnect-code-split',
+      generateBundle(_options, bundle) {
+        const chunks = Object.values(bundle).filter(chunk => chunk.type === 'chunk')
+        const signClientPath = '/node_modules/@walletconnect/sign-client/'
+        const signClientChunks = chunks.filter(chunk => Object.keys(chunk.modules).some(id => id.includes(signClientPath)))
+        assert(signClientChunks.some(chunk => chunk.isDynamicEntry), 'The real SignClient must have an async entry')
+        const coldChunks = new Set(chunks.filter(chunk => chunk.isEntry).map(chunk => chunk.fileName))
+        for (const name of coldChunks) {
+          const chunk = bundle[name]
+          if (chunk.type === 'chunk') for (const imported of chunk.imports) coldChunks.add(imported)
+        }
+        for (const chunk of signClientChunks) assert(!coldChunks.has(chunk.fileName), 'No page should statically load SignClient')
+      }
     }]
   })
   const assets = await readdir(path.join(outDir, 'assets'))
