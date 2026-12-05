@@ -2,10 +2,10 @@ import { createHash } from 'node:crypto'
 import { readFile, readdir, lstat } from 'node:fs/promises'
 import { writeFileSync, renameSync, appendFileSync } from 'node:fs'
 import { spawnSync, spawn } from 'node:child_process'
-import { homedir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { mkdir } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
-import { statfs } from 'node:fs/promises'
+import { ensureDiskSpace } from './disk-space.mjs'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 
@@ -23,13 +23,14 @@ function git(args){
 function checkSource(){
   if(git(['rev-parse','HEAD']).trim()!==commit||git(['status','--porcelain','--untracked-files=normal']).trim())throw new Error('Kukai source differs from the pinned clean production commit')
 }
-async function inventory(folder){
+/** @returns {Promise<{path: string, sha256: string, bytes: number}[]>} */
+export async function inventory(folder,sourceRoot){
   const result=[]
-  for(const entry of (await readdir(folder,{withFileTypes:true})).sort((a,b)=>a.name.localeCompare(b.name))){
+  for(const entry of (await readdir(folder,{withFileTypes:true})).sort((a,b)=>a.name<b.name?-1:a.name>b.name?1:0)){
     const file=path.join(folder,entry.name)
     if(entry.isSymbolicLink())throw new Error('Artifact contains symlink: '+file)
-    if(entry.isDirectory())result.push(...await inventory(file))
-    else if(entry.isFile())result.push({path:path.relative(source,file),sha256:sha(await readFile(file)),bytes:(await lstat(file)).size})
+    if(entry.isDirectory())result.push(...await inventory(file,sourceRoot))
+    else if(entry.isFile())result.push({path:path.relative(sourceRoot,file),sha256:sha(await readFile(file)),bytes:(await lstat(file)).size})
   }
   return result
 }
@@ -47,21 +48,18 @@ export async function verifyKukaiArtifact(){
   checkSource()
   if(manifest.sourceCommit!==commit||manifest.provenance!=='clean-install-and-upstream-build'||manifest.buildNode!=='v22.23.4')throw new Error('Kukai artifact lacks a completed clean preparation; run --prepare')
   if(JSON.stringify(await trackedInventory())!==JSON.stringify(manifest.sourceFiles))throw new Error('Kukai build inputs changed since preparation')
-  if(JSON.stringify(await inventory(path.join(source,'dist')))!==JSON.stringify(manifest.files))throw new Error('Kukai built artifact differs from the prepared baseline')
+  if(JSON.stringify(await inventory(path.join(source,'dist'),source))!==JSON.stringify(manifest.files))throw new Error('Kukai built artifact differs from the prepared baseline; run npm run kukai:acquire to re-prepare')
   return manifest
 }
 async function prepare(){
   await mkdir(artifactRoot,{recursive:true})
+  await ensureDiskSpace([artifactRoot,tmpdir()])
   if(!existsSync(source)){
     const clone=spawnSync('git',['clone','--filter=blob:none','https://github.com/kukai-wallet/kukai.git',source],{stdio:'inherit'})
     if(clone.status!==0)throw new Error('Kukai source acquisition failed')
     git(['checkout','--detach',commit])
   }
   checkSource()
-  for(const folder of [root,'/mnt/c']){
-    try{const stats=await statfs(folder);if(stats.bavail*stats.bsize<3*1024**3)throw new Error('Less than 3 GiB free: '+folder)}
-    catch(error){if(error.code!=='ENOENT')throw error}
-  }
   const before=await trackedInventory()
   const node=process.env.KUKAI_BUILD_NODE??path.join(homedir(),'.nvm/versions/node/v22.23.4/bin/node')
   const version=spawnSync(node,['--version'],{encoding:'utf8'})
@@ -96,7 +94,7 @@ async function prepare(){
     checkSource()
     const after=await trackedInventory()
     if(JSON.stringify(before)!==JSON.stringify(after))throw new Error('Kukai build inputs changed during preparation')
-    const manifest={kind:'production-source-build',source:'https://github.com/kukai-wallet/kukai',sourceCommit:commit,version:'2.1.0',provenance:'clean-install-and-upstream-build',buildNode:version.stdout.trim(),buildCommands:['npm ci --ignore-scripts --no-audit --no-fund','node patch.js','npm run build-prod'],preparedAt:new Date().toISOString(),log:path.relative(root,log),sourceFiles:after,files:await inventory(path.join(source,'dist'))}
+    const manifest={kind:'production-source-build',source:'https://github.com/kukai-wallet/kukai',sourceCommit:commit,version:'2.1.0',provenance:'clean-install-and-upstream-build',buildNode:version.stdout.trim(),buildCommands:['npm ci --ignore-scripts --no-audit --no-fund','node patch.js','npm run build-prod'],preparedAt:new Date().toISOString(),log:path.relative(root,log),sourceFiles:after,files:await inventory(path.join(source,'dist'),source)}
     if(interrupted)throw new Error('Kukai preparation interrupted before artifact publication')
     writeFileSync(manifestPath+'.tmp',JSON.stringify(manifest,null,2)+'\n')
     renameSync(manifestPath+'.tmp',manifestPath)

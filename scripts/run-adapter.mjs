@@ -23,6 +23,7 @@ const report = { status: 'running', wallet, lane, node: process.version,
   os: { type: os.type(), release: os.release(), architecture: os.arch() } }
 console.log('Report directory: ' + directory)
 let workspace
+let temporaryDirectory
 let child
 let interrupted = false
 const servers = []
@@ -41,6 +42,7 @@ function interrupt() {
 process.on('SIGINT', interrupt)
 process.on('SIGTERM', interrupt)
 const env = () => ({ ...process.env, WALLET_REPORT_DIR: directory, WALLET_PROFILE_ROOT: profiles,
+  ...(temporaryDirectory ? { TMPDIR: temporaryDirectory } : {}),
   WALLET_ARTIFACT_ROOT: artifactRoot, WALLET_APP_ORIGIN: report.appOrigin ?? '',
   KUKAI_WALLET_ORIGIN: report.walletOrigin ?? '' })
 async function run(stage, command, args) {
@@ -103,6 +105,7 @@ try {
   const prepared = await prepareWorkspace({ sourceRoot, lane, reportDirectory: directory,
     extraRootFiles: ['playwright.' + wallet + '.config.ts'] })
   workspace = prepared.workspace
+  temporaryDirectory = prepared.temporaryDirectory
   report.temporaryWorkspace = workspace
   report.sourceSha256 = prepared.sourceSha256
   await run('install', 'npm', ['ci', '--ignore-scripts', '--no-audit', '--no-fund'])

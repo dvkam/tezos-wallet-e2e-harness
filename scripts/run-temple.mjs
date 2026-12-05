@@ -13,6 +13,7 @@ process.chdir(sourceRoot)
 const { mode, lane } = parseRunArgs(process.argv.slice(2))
 const sandboxRun = mode === 'network' || mode === 'transfer' ? randomUUID() : undefined
 let workspace
+let temporaryDirectory
 let sandboxAttempted = false
 const repeats = mode === 'lifecycle' ? 3 : 1
 // Every non-lifecycle mode writes one evidence file that its own verdict checks.
@@ -58,6 +59,7 @@ async function startPreview() {
   previewProcess = fork('scripts/temple-preview.mjs', [], {
     detached: true,
     cwd: workspace,
+    env: { ...process.env, TMPDIR: temporaryDirectory },
     stdio: ['ignore', 'inherit', 'inherit', 'ipc']
   })
   previewClosed = new Promise(resolve => previewProcess.once('close', resolve))
@@ -101,6 +103,7 @@ async function run(stage, command, args) {
   await new Promise((resolve, reject) => {
     const sandboxEnv = sandboxRun ? { TEMPLE_SANDBOX_RUN_ID: sandboxRun } : {}
     const workflowEnv = {
+      TMPDIR: temporaryDirectory,
       TEMPLE_REPORT_DIR: directory,
       TEMPLE_PROFILE_ROOT: profiles,
       TEMPLE_REPEATS: String(repeats),
@@ -140,6 +143,7 @@ try {
   report.dirtySource = Boolean((await git('status', '--porcelain')).stdout.trim())
   const prepared = await prepareWorkspace({ sourceRoot, lane, reportDirectory: directory })
   workspace = prepared.workspace
+  temporaryDirectory = prepared.temporaryDirectory
   report.temporaryWorkspace = workspace
   report.sourceSha256 = prepared.sourceSha256
   report.wallet = JSON.parse(await readFile(path.join(workspace, 'baseline.json'), 'utf8')).wallet

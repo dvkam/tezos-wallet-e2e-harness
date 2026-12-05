@@ -24,7 +24,9 @@ export async function cleanupOwnedBrowsers(profileRoot, executable) {
   const killed = []
   for (const pid of (await readdir('/proc')).filter(name => /^\d+$/.test(name)).map(Number)) {
     if (!await owned(pid)) continue
-    const stat = await readFile('/proc/' + pid + '/stat', 'utf8')
+    let stat
+    try { stat = await readFile('/proc/' + pid + '/stat', 'utf8') }
+    catch (error) { if (['ENOENT', 'ESRCH'].includes(error.code)) continue; throw error }
     const group = Number(stat.slice(stat.lastIndexOf(')') + 2).split(' ')[2])
     const target = group === pid ? -pid : pid
     async function alive() {
@@ -39,7 +41,8 @@ export async function cleanupOwnedBrowsers(profileRoot, executable) {
       }
       return false
     }
-    process.kill(target, 'SIGTERM')
+    try { process.kill(target, 'SIGTERM') }
+    catch (error) { if (error.code === 'ESRCH') continue; throw error }
     for (let attempt = 0; attempt < 20 && await alive(); attempt++) await pause(50)
     if (await alive()) {
       try { process.kill(target, 'SIGKILL') }

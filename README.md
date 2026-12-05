@@ -24,6 +24,16 @@ npm run shadownet:preflight && xvfb-run -a npm run temple:shadownet:network -- -
 
 For release qualification, [declare and evaluate the Temple release matrix](docs/release-matrix.md) rather than treating successful harness checks as a release pass.
 
+If you prepared Kukai with an older version of this harness, rerun `npm run kukai:acquire` to regenerate the manifest in code-unit order.
+
+### Temporary disk space
+
+Budget up to about 4 GiB of temporary space per consumer or wallet diagnostic run; one Umami stable run used about 3 GB on its WSL host. The runners require at least 4 GiB free on both the temporary-workspace and report filesystems before installing. Kukai preparation checks its artifact and temporary filesystems too. Docker images and downloaded wallet artifacts need additional space.
+
+On WSL, the runners also require 4 GiB free on the mounted Windows drive storing the distro (the default is `C:`, even if it isn't mounted at `/mnt/c`). If you moved the distro to another drive, set `WALLET_WSL_HOST_DRIVE` to that drive letter, e.g. `D`. Removing Linux files after a run does not automatically shrink a WSL virtual disk.
+
+The runners remove their workspace (including child-process scratch files) and browser/wallet profiles on exit. Reports and the normal npm cache are retained.
+
 ## Non-negotiable safety rules
 
 - Never fund the public test account in `fixtures/account.json` on any public chain, and never use personal wallet profiles or keys.
