@@ -76,11 +76,14 @@ export type ContractCheck<TAttempt extends BaseWalletAttempt = BaseWalletAttempt
   check: (attempt: TAttempt) => { expected: string; observed: unknown }[]
 }
 
+export type SignatureSource = 'signed' | 'signedRequests'
+
 export type WalletVerdictSpec<TAttempt extends BaseWalletAttempt = BaseWalletAttempt> = {
   wallet: WalletName
   steps: readonly string[]
   expectedAttempts?: number
   healthScopes: readonly string[]
+  signatureSource?: SignatureSource
   requiredSignatures?: number
   requireDistinctSignatureIds?: boolean
   expectedAccount?: { address: string; publicKey: string; network: string }
@@ -109,8 +112,13 @@ export function parseRepeatCount(raw: string | undefined, defaultRepeats = 3): n
   return value
 }
 
-export function extractSignedRecords(attempt: BaseWalletAttempt): SignedRecord[] {
-  if (attempt.signedRequests && attempt.signedRequests.length > 0) return attempt.signedRequests
+export function extractSignedRecords(
+  attempt: BaseWalletAttempt,
+  source: SignatureSource = 'signed'
+): SignedRecord[] {
+  if (source === 'signedRequests') {
+    return Array.isArray(attempt.signedRequests) ? attempt.signedRequests : []
+  }
   if (attempt.signed) {
     return [{
       ...(attempt.signed.response.id ? { id: attempt.signed.response.id } : {}),
@@ -122,7 +130,10 @@ export function extractSignedRecords(attempt: BaseWalletAttempt): SignedRecord[]
   return []
 }
 
-export function michelineSigningTypeCheck<TAttempt extends BaseWalletAttempt>(): ContractCheck<TAttempt> {
+export function michelineSigningTypeCheck<TAttempt extends BaseWalletAttempt>(
+  options: { signatureSource?: SignatureSource } = {}
+): ContractCheck<TAttempt> {
+  const signatureSource = options.signatureSource ?? 'signed'
   return {
     name: 'micheline-signing-type',
     check(attempt) {
@@ -130,7 +141,7 @@ export function michelineSigningTypeCheck<TAttempt extends BaseWalletAttempt>():
       if (attempt.signingTypeContract) {
         observedValues.push(attempt.signingTypeContract.observed)
       }
-      const records = extractSignedRecords(attempt)
+      const records = extractSignedRecords(attempt, signatureSource)
       for (const record of records) {
         if (!attempt.signingTypeContract || records.length > 1) {
           observedValues.push(record.signingType)
@@ -162,7 +173,8 @@ function verifyAttemptSignatures(
   expectedAccount: { address: string; publicKey: string; network: string },
   expectedPayload: string,
   requiredSignatures: number,
-  requireDistinctIds: boolean
+  requireDistinctIds: boolean,
+  signatureSource: SignatureSource
 ): string[] {
   const reasons: string[] = []
   const account = attempt.account
@@ -174,7 +186,7 @@ function verifyAttemptSignatures(
     reasons.push('Independent account identity verification failed')
     return reasons
   }
-  const records = extractSignedRecords(attempt)
+  const records = extractSignedRecords(attempt, signatureSource)
   if (records.length !== requiredSignatures) {
     reasons.push(`Expected ${requiredSignatures} signed payload record(s), observed ${records.length}`)
     return reasons
@@ -214,9 +226,10 @@ export function evaluateWalletVerdict<TAttempt extends BaseWalletAttempt>(
     network: 'mainnet'
   }
   const expectedPayload = spec.expectedPayload ?? fixture.payload
+  const signatureSource = spec.signatureSource ?? 'signed'
   const requiredSignatures = spec.requiredSignatures ?? 1
   const requireDistinctIds = spec.requireDistinctSignatureIds ?? false
-  const contractChecks = spec.contractChecks ?? [michelineSigningTypeCheck<TAttempt>()]
+  const contractChecks = spec.contractChecks ?? [michelineSigningTypeCheck<TAttempt>({ signatureSource })]
 
   const statisticsSchema = z.object({
     expected: z.literal(expectedAttempts),
@@ -290,7 +303,7 @@ export function evaluateWalletVerdict<TAttempt extends BaseWalletAttempt>(
         reasons.push(`Attempt ${attempt.attempt} has incomplete, failed, or reordered steps`)
       }
       reasons.push(
-        ...verifyAttemptSignatures(attempt, expectedAccount, expectedPayload, requiredSignatures, requireDistinctIds)
+        ...verifyAttemptSignatures(attempt, expectedAccount, expectedPayload, requiredSignatures, requireDistinctIds, signatureSource)
       )
       if (spec.extraChecks) {
         reasons.push(...spec.extraChecks(attempt))

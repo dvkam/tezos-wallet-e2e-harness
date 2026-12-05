@@ -90,11 +90,12 @@ export const umamiVerdictSpec: WalletVerdictSpec<UmamiAttempt> = {
   wallet: 'umami',
   steps: umamiSteps,
   healthScopes: ['after-CDP-attachment-including-onboarding', 'wallet-startup-and-post-onboarding'],
+  signatureSource: 'signedRequests',
   requiredSignatures: 2,
   requireDistinctSignatureIds: true,
   attemptSchema: umamiMeasurementSchema,
   artifactDigests: attempts => attempts.map(item => item.artifact?.archiveSha256),
-  contractChecks: [michelineSigningTypeCheck<UmamiAttempt>()],
+  contractChecks: [michelineSigningTypeCheck<UmamiAttempt>({ signatureSource: 'signedRequests' })],
   extraChecks(attempt) {
     const reasons: string[] = []
     if (!attempt.artifact || !attempt.walletRuntimeVersion || !attempt.consumerBrowserVersion || attempt.secretScan?.status !== 'passed') {
