@@ -1,6 +1,6 @@
-# Temple release matrix
+# Wallet release matrix
 
-The release matrix records local release evidence, not CI status. Declare the matrix before collecting acceptance runs. For each declared platform, both `stable` and `candidate` locked graphs require these six rows:
+Declare the matrix before collecting local acceptance evidence. Each platform needs the following rows on both the `stable` and `candidate` consumer locks. CI does not qualify a wallet.
 
 | Distribution | Required workflow | Attempts |
 | --- | --- | ---: |
@@ -10,19 +10,42 @@ The release matrix records local release evidence, not CI status. Declare the ma
 | Pinned unpacked Temple | Transfer on a separate fresh Tezbox chain | 1 |
 | Pinned unpacked Temple | Shadownet read-only network proof | 1 |
 | Pinned unpacked Temple | Bounded Shadownet transfer | 1 |
+| Pinned Kukai production source build | Lifecycle | 3 |
+| Pinned Kukai production source build | Tezbox transfer | 1 |
+| Pinned Kukai production source build | Bounded Shadownet transfer | 1 |
+| Pinned Umami Linux amd64 release | Permission, signing, disconnect and rejection recovery | 3 |
+| Pinned Umami Linux amd64 release | Tezbox transfer | 1 |
+| Pinned Umami Linux amd64 release | Bounded Shadownet transfer | 1 |
 
-The three-attempt lifecycle bundle counts as one row, and no attempt may be skipped or retried. You may also declare the Temple request-type suite as optional or diagnostic on each platform. Diagnostic results stay visible in the report without changing release status. Hosted deployments do not attest the local lockfile. Kukai and Umami remain outside this matrix until they pass their qualification gates, and WalletConnect under the audit override is not a qualified lane.
+A lifecycle bundle counts as one row. It requires three attempts with no skips or retries. You can declare the Temple request-type suite as optional or diagnostic. The report includes its result, but it cannot change the release verdict. Hosted deployments and WalletConnect under the audit override do not qualify these rows.
+
+## Qualification state
+
+The table records known blockers, not verdicts for a new declaration. Without evidence, a row evaluates as `unrun`.
+
+| Wallet | Stable | Candidate |
+| --- | --- | --- |
+| Temple | No clean lifecycle qualification. The recorded run stopped at disconnect. | All lifecycle attempts completed in the recorded comparison. Signing metadata and wallet findings still block qualification. |
+| Kukai | The pinned build completed the lifecycle in the documented comparison. Beacon request handling findings still block qualification. | The same build completed the lifecycle. The same class of findings still blocks qualification. |
+| Umami | No qualifying permission, signing and recovery bundle is recorded. | The recorded diagnostic bundle did not complete. Wallet findings still block qualification. |
+
+The release evaluator does not yet accept qualification reports from `temple:picker` for `store-signing` or from `temple:shadownet:transfer` for `shadownet-transfer`. A Store-derived unpacked copy cannot qualify the Store row.
+
+The [Kukai Tezbox variant](kukai.md#local-tezbox-source-variant) has a different build manifest and does not qualify the pinned production build. Kukai has no bounded Shadownet transfer runner. Umami has no qualifying Tezbox or Shadownet transfer runner. Record these rows as blocked or unsupported with a reason. The [ambient baseline](ambient-baseline.md) lists reviewed findings by artifact hash. Findings outside that list still block qualification.
 
 ## Declare, run, and evaluate
 
-1. From a clean checkout on each platform, run `npm run consumer:check -- --lane stable` and `npm run consumer:check -- --lane candidate` to collect preflight identities. Those runs are preflight data, not acceptance evidence. Read `harnessCommit`, `sourceSha256`, `os`, and `node` from `result.json`, and read `npm`, `manifestSha256`, and `lockSha256` from `installed-graph.json`. Compute `installedSha256` with `node scripts/release-matrix.ts graph-hash <installed-graph.json>`. Record the exact `--version` output of Playwright Chromium plus the intended Chrome Store browser and Temple version and extension ID. Declare every platform you intend to claim. Verification on a second contributor or physical host is a separate gate tracked in [#19](https://github.com/dvkam/tezos-wallet-e2e-harness/issues/19).
+1. Run `npm run consumer:check -- --lane stable` and `npm run consumer:check -- --lane candidate` from a clean checkout on each platform. These checks identify the inputs. They do not count as acceptance evidence. Read `harnessCommit`, `sourceSha256`, `os` and `node` from `result.json`. Read `npm`, `manifestSha256` and `lockSha256` from `installed-graph.json`. Compute `installedSha256` with `node scripts/release-matrix.ts graph-hash <installed-graph.json>`. Compute `adapterSourceSha256` with `node scripts/release-matrix.ts adapter-source-hashes <source-files.json>` using the same checkout. Each adapter snapshot includes its own Playwright config.
 
-2. Prepare a private plan JSON file using this structure, replacing angle-bracket placeholders with real values:
+2. Record the exact output of Playwright Chromium's `--version` and the intended Chrome Store browser, Temple version and extension ID. Set `kukaiFilesSha256` to the `filesSha256` from `npm run --silent kukai:verify`. Use the same verified production build on both locks. A rebuild can change that digest. The Umami pin comes from `fixtures/umami.json` and only qualifies on Linux x64. Declare every platform you intend to claim. The [second physical host check](https://github.com/dvkam/tezos-wallet-e2e-harness/issues/19) is separate.
+
+3. Prepare a private plan JSON. Replace the values in angle brackets:
 
    ```json
    {
      "harnessCommit": "<commit>",
      "sourceSha256": "<snapshot SHA-256>",
+     "adapterSourceSha256": {"kukai": "<Kukai snapshot SHA-256>", "umami": "<Umami snapshot SHA-256>"},
      "pinnedWallet": {"name": "Temple", "version": "<baseline version>", "sha256": "<baseline archive SHA-256>"},
      "storeWallet": {"name": "Temple", "version": "<intended Store version>", "extensionId": "<official extension ID>"},
      "targets": [{
@@ -32,6 +55,7 @@ The three-attempt lifecycle bundle counts as one row, and no attempt may be skip
        "npm": "<exact npm version>",
        "chromium": "<Chromium --version output>",
        "storeBrowser": "<exact Chrome channel/version>",
+       "kukaiFilesSha256": "<Kukai production build inventory SHA-256>",
        "graphs": {
          "stable": {"manifestSha256": "<hash>", "lockSha256": "<hash>", "installedSha256": "<hash>"},
          "candidate": {"manifestSha256": "<hash>", "lockSha256": "<hash>", "installedSha256": "<hash>"}
@@ -41,24 +65,38 @@ The three-attempt lifecycle bundle counts as one row, and no attempt may be skip
    }
    ```
 
-   Run `node scripts/release-matrix.ts declare plan.json > declared.json` and leave `declared.json` unchanged. Keep these files under the ignored `reports/` directory or outside the checkout because a dirty source tree is not an attested run. The command checks the declaration against the current checkout lockfiles and pinned archive.
+   Run `node scripts/release-matrix.ts declare plan.json > declared.json`. The command checks the consumer locks and Temple pin against the checkout. Keep the declaration unchanged. Write these files inside the ignored `reports/` directory or outside the checkout. The evaluator rejects reports from a dirty checkout.
 
-3. Run the Temple npm commands on each graph. Write an evidence manifest as a JSON array mapping each declared row ID to one result. For a native runner report, pass the report directory relative to the manifest or as an absolute path. The evaluator reads the saved result, installed graph, source snapshot, and lockfile evidence from that directory and selects the matching artifact. For non-runner outcomes, record a reason and any evidence or reconciliation references:
+4. Run the applicable Temple commands and run `npm run kukai:lifecycle` and `npm run umami:diagnostics` on each lock. In the evidence manifest, give each row at most one result. Report directories can use absolute paths or paths relative to the manifest:
 
    ```json
    [
      {"row": "linux-x64/stable/lifecycle", "status": "reported", "directory": "temple-lifecycle-EXAMPLE", "evidence": ["temple-lifecycle-EXAMPLE/result.json"], "inspection": "private"},
+     {"row": "linux-x64/stable/kukai/lifecycle", "status": "reported", "directory": "kukai-lifecycle-EXAMPLE", "evidence": ["kukai-lifecycle-EXAMPLE/result.json"], "inspection": "private"},
+     {"row": "linux-x64/candidate/umami/transfer", "status": "blocked", "reason": "No qualifying Umami Tezbox transfer runner"},
      {"row": "linux-x64/stable/store-signing", "status": "unsupported", "reason": "Genuine Store provisioning is not available on this platform"},
      {"row": "linux-x64/stable/shadownet-transfer", "status": "blocked", "reason": "Dedicated funded credentials and reconciliation runner are not ready"}
    ]
    ```
 
-   `failed`, `blocked`, `unsupported`, and `unrun` entries require a `reason` and accept optional `evidence` and `reconciliation` lists. An omitted row counts as `unrun` with a reason rather than being ignored. An unpacked copy derived from Chrome Web Store files cannot replace the genuine Store row. In `scripts/release-verdict.ts`, `store-signing` and `shadownet-transfer` rows remain non-green until the matrix evaluator accepts qualification reports from `temple:picker` and `temple:shadownet:transfer`.
+   For `failed`, `blocked`, `unsupported` and `unrun` entries, include a reason and any `evidence` or `reconciliation` links. A missing entry is `unrun`.
 
-4. Run `node scripts/release-matrix.ts evaluate declared.json evidence.json > verdict.json`. Exit `0` means every required row passed. Exit `1` means the matrix is `not-green`. Exit `2` means the command, declaration, or manifest is invalid. For evaluated reports, protocol, operation, wallet health, dApp health, and RPC status stay separate. An applied operation never turns degraded health green. The evaluator reuses workflow-specific verdicts, and its bounded unit check enumerates all five outcomes and three priorities across matrices of zero through three rows. That unit check does not prove the capture runners, Store provenance, or live transfer behavior.
+5. Run `node scripts/release-matrix.ts evaluate declared.json evidence.json > verdict.json`. Exit `0` means all required rows passed. Exit `1` means the matrix is `not-green`. Exit `2` means the command, declaration or manifest was invalid. The verdict reports protocol, operation, wallet health, dApp health and RPC separately. An applied operation does not override a health failure.
+
+## What the evaluator checks
+
+The evaluator reads the saved result, installed graph, source snapshot, and lockfile evidence from the report directory. It matches those inputs against the declaration and selects the raw workflow files. It does not accept a summary in place of a raw artifact. A missing file or a mismatch cannot yield a passing row.
+
+- Temple uses the pinned archive identity recorded by the runner and recomputes the verdict from the raw workflow files.
+- Kukai requires all three raw `measurement.json` and `artifact.json` pairs. The evaluator hashes each saved manifest and its file inventory. All three attempts must match the production build identity declared for the platform and the verification recorded before and after the run.
+- Umami requires all three raw `measurement.json` files. Each one must contain verification of the pinned archive and extracted files. Its archive, tree and executable identities must match the runner's verification before and after the run.
+
+The evaluator recomputes each workflow verdict. The unit test covers all five outcomes and three priorities on matrices of up to three rows. The test does not establish Store provenance or live transfer behavior.
+
+These checks verify the saved evidence against the declaration. They do not rebuild Kukai, re-extract either wallet archive or prove that a report from an untrusted source came from a real run.
 
 ## Retain and inspect evidence
 
-- Use a private release-owned report workspace. Set a disk budget before capture, such as 2 GiB for working copies, check free space before each run, and stop capturing if pending reconciliation prevents staying within budget. The evaluator bounds its inputs and retains nothing itself. Write at most one current verdict per declaration.
-- Archive the declared inputs, final verdict, and referenced evidence in private storage, and verify the archive before deleting local copies. Remove only explicitly named completed runs that you own. Never glob-delete `reports/`, modify other runs, or remove pending submission or receipt evidence before reconciliation and archiving finish. Never retry an uncertain live submission, and block account reuse until reconciliation completes.
-- Keep raw traces, screenshots, logs, and reports private until you inspect them for secrets. `scripts/scan-wallet-evidence.py` checks a private run against expected secret strings passed as a JSON array on standard input, never in command arguments. A clean scan helps catch leaks without proving absence. Mark an evidence reference `reviewed` only after manual inspection, and share only inspected or sanitized files. The `reviewed` field does not sanitize output or authorize uploads.
+- Use a private report directory for the release. Set a size budget before capture, such as 2 GiB for working copies, and check usage before each run. If pending reconciliation leaves no room, do not start another capture. The evaluator limits input size and retains no files. Keep one current verdict per declaration.
+- Archive the declaration, verdict and referenced evidence in private storage. Verify the archive before removing any local copy. Remove only named, completed runs you own. Never delete `reports/` with a wildcard or modify other runs. Keep pending submission and receipt evidence until reconciliation and archival. Never retry an uncertain live submission or reuse its account before reconciliation.
+- Inspect traces, screenshots, logs and reports for secrets before sharing. `scripts/scan-wallet-evidence.py` accepts a JSON array of expected secret strings on standard input. Never put them in command arguments. A scan does not prove that evidence contains no secrets. Mark evidence `reviewed` only after inspection and share only the inspected and sanitized material. The `reviewed` field does not sanitize files or authorize uploads.

@@ -1,25 +1,32 @@
 import { createHash } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { z } from 'zod'
+import umami from '../fixtures/umami.json' with { type: 'json' }
 import { sandboxChain } from '../src/sandbox-chain.ts'
+import { kukaiMeasurement, kukaiVerdict } from './kukai-verdict.ts'
 import { lifecycleVerdict } from './lifecycle-verdict.ts'
 import { requestsVerdict } from './requests-verdict.ts'
 import { sandboxVerdict } from './sandbox-verdict.ts'
 import { shadownetVerdict } from './shadownet-verdict.ts'
+import { umamiArtifactSchema, umamiMeasurementSchema, umamiVerdict } from './umami-verdict.ts'
 
 const line = z.string().trim().min(1).max(500)
 const digest = z.string().regex(/^[a-f0-9]{64}$/)
 const lane = z.enum(['stable', 'candidate'])
+export const adapterWallet = z.enum(['kukai', 'umami'])
+const kukaiSourceCommit = kukaiMeasurement.shape.artifact.shape.sourceCommit
 const target = z.object({
   id: z.string().regex(/^[a-z0-9-]{1,60}$/),
   os: z.object({ type: line, release: line, architecture: line }),
   node: line, npm: line, chromium: line, storeBrowser: line,
   graphs: z.record(lane, z.object({ manifestSha256: digest, lockSha256: digest, installedSha256: digest })),
+  kukaiFilesSha256: digest,
   requests: z.enum(['optional', 'diagnostic']).optional()
 }).strict()
 export const releasePlan = z.object({
   harnessCommit: z.string().regex(/^[a-f0-9]{40}$/),
   sourceSha256: digest,
+  adapterSourceSha256: z.record(adapterWallet, digest),
   pinnedWallet: z.object({ name: z.literal('Temple'), version: line, sha256: digest }),
   storeWallet: z.object({ name: z.literal('Temple'), version: line, extensionId: z.string().regex(/^[a-p]{32}$/) }),
   targets: z.array(target).min(1).max(8).refine(values => new Set(values.map(value => value.id)).size === values.length,
@@ -31,26 +38,41 @@ const workflows = [
   ['lifecycle', 3], ['store-signing', 1], ['network', 1], ['transfer', 1],
   ['shadownet-network', 1], ['shadownet-transfer', 1]
 ] as const
-type Mode = (typeof workflows)[number][0] | 'requests'
+type TempleMode = (typeof workflows)[number][0] | 'requests'
 type Priority = 'required' | 'optional' | 'diagnostic'
 
 export function releaseRows(plan: ReleasePlan) {
   return plan.targets.flatMap(target => lane.options.flatMap(lane => {
-    const modes: ReadonlyArray<readonly [Mode, number]> = target.requests ? [...workflows, ['requests', 1]] : workflows
-    return modes.map(([mode, attempts]) => {
+    const common = { harnessCommit: plan.harnessCommit, os: target.os, node: target.node, npm: target.npm, graph: target.graphs[lane] }
+    const modes: ReadonlyArray<readonly [TempleMode, number]> = target.requests ? [...workflows, ['requests', 1]] : workflows
+    const temple = modes.map(([mode, attempts]) => {
       const store = mode === 'store-signing'
       const priority: Priority = mode === 'requests' ? target.requests! : 'required'
       return {
-        id: [target.id, lane, mode].join('/'), lane, mode, attempts, priority,
+        id: [target.id, lane, mode].join('/'), lane, wallet: 'temple' as const, mode, attempts, priority,
         inputs: {
-          harnessCommit: plan.harnessCommit, sourceSha256: plan.sourceSha256,
-          os: target.os, node: target.node, npm: target.npm, graph: target.graphs[lane],
+          ...common, sourceSha256: plan.sourceSha256,
           browser: store ? target.storeBrowser : target.chromium,
           wallet: store ? plan.storeWallet : plan.pinnedWallet,
           distribution: store ? 'chrome-web-store' : 'pinned-unpacked'
         }
       }
     })
+    const adapters = adapterWallet.options.flatMap(wallet => {
+      const kukai = wallet === 'kukai'
+      const inputs = {
+        ...common, sourceSha256: plan.adapterSourceSha256[wallet], browser: target.chromium,
+        wallet: kukai
+          ? { name: 'Kukai', sourceCommit: kukaiSourceCommit.value, filesSha256: target.kukaiFilesSha256 }
+          : { name: umami.name, version: umami.version, sourceCommit: umami.sourceCommit, archiveSha256: umami.sha256 },
+        distribution: kukai ? 'production-source-build' : 'pinned-linux-amd64-deb'
+      }
+      return (['lifecycle', 'transfer', 'shadownet-transfer'] as const).map(mode => ({
+        id: [target.id, lane, wallet, mode].join('/'), lane, wallet, mode,
+        attempts: mode === 'lifecycle' ? 3 : 1, priority: 'required' as const, inputs
+      }))
+    })
+    return [...temple, ...adapters]
   }))
 }
 type Row = ReturnType<typeof releaseRows>[number]
@@ -65,20 +87,40 @@ export const releaseEvidence = z.array(z.discriminatedUnion('status', [
     row: line, status: z.enum(['failed', 'blocked', 'unsupported', 'unrun']), reason: line,
     evidence: links.optional(), reconciliation: links.optional()
   }).strict()
-])).max(112)
+])).max(208)
 export type ReleaseEvidence = z.infer<typeof releaseEvidence>[number]
-type Loaded = { result: unknown, graph: unknown, artifact?: unknown }
+type Loaded = { result: unknown, graph: unknown, artifact?: unknown, kukaiManifests?: { sha256: string, contents: unknown }[] }
 
 const healthSide = z.object({ status: z.enum(['clean', 'failed', 'degraded']), findings: z.array(z.unknown()) })
-const runnerResult = z.object({
-  status: line, lane, scope: line, stage: line, harnessCommit: line, sourceSha256: line,
+const runnerInputs = z.object({
+  status: line, lane, stage: line, harnessCommit: line, sourceSha256: line,
   dirtySource: z.literal(false), os: target.shape.os, node: line, appOrigin: z.string().regex(/^http:\/\/127\.0\.0\.1:\d+$/),
-  wallet: releasePlan.shape.pinnedWallet,
   stats: z.object({ expected: z.number(), unexpected: z.number(), skipped: z.number(), flaky: z.number() }),
-  lifecycle: z.unknown().optional(),
+  lifecycle: z.unknown().optional()
+})
+const runnerResult = runnerInputs.extend({
+  scope: line, wallet: releasePlan.shape.pinnedWallet,
   lifecycleAttempts: z.unknown().optional(), requests: z.unknown().optional(),
   sandbox: z.unknown().optional(), shadownet: z.unknown().optional(),
   sandboxRun: z.uuid().optional()
+})
+const adapterResult = runnerInputs.extend({
+  wallet: adapterWallet, stage: z.literal('lifecycle'), distribution: z.undefined().optional(),
+  walletOrigin: z.string().regex(/^http:\/\/127\.0\.0\.1:\d+$/).optional(),
+  qualifiesPinned: z.undefined().optional(), sandboxRun: z.undefined().optional(),
+  attempts: z.array(z.unknown()).length(3), artifact: z.unknown(), artifactAfter: z.unknown()
+})
+const kukaiVerification = kukaiMeasurement.shape.artifact.extend({
+  files: z.number().int().positive(), provenance: z.literal('clean-install-and-upstream-build')
+})
+const kukaiReleaseAttempt = z.object({
+  wallet: z.literal('kukai'), picker: z.literal('p2p'), distribution: z.undefined().optional(),
+  artifact: kukaiVerification, browserVersion: line
+})
+const kukaiManifest = z.object({
+  kind: z.literal('production-source-build'), sourceCommit: kukaiSourceCommit,
+  provenance: kukaiVerification.shape.provenance, buildNode: z.literal('v22.23.4'),
+  files: z.array(z.object({ path: line, sha256: digest, bytes: z.number().int().nonnegative() }).strict()).min(1)
 })
 const graphResult = z.object({
   lane, manifestSha256: digest, lockSha256: digest, node: line, npm: line, architecture: line,
@@ -124,7 +166,7 @@ function normalizeLifecycleVerdict(value: unknown) {
   return 'attempts' in record ? { ...record, attempts: sortLifecycleAttempts(record.attempts) } : record
 }
 
-function workflowEvidence(row: Row, result: z.infer<typeof runnerResult>, artifact: unknown) {
+function workflowEvidence(row: Extract<Row, { wallet: 'temple' }>, result: z.infer<typeof runnerResult>, artifact: unknown) {
   const mode = row.mode
   if (mode === 'lifecycle') {
     const verdict = lifecycleVerdict(artifact, result.stats, result.wallet.sha256)
@@ -179,6 +221,44 @@ function workflowEvidence(row: Row, result: z.infer<typeof runnerResult>, artifa
   }
 }
 
+function adapterEvidence(row: Exclude<Row, { wallet: 'temple' }>, result: z.infer<typeof adapterResult>, loaded: Loaded) {
+  const raw = z.array(z.unknown()).length(3).parse(loaded.artifact)
+  const kukai = row.wallet === 'kukai'
+  const verdict = kukai ? kukaiVerdict(raw, result.stats) : umamiVerdict(raw, result.stats)
+  const consistent = isDeepStrictEqual(sortLifecycleAttempts(raw), sortLifecycleAttempts(result.attempts)) &&
+    isDeepStrictEqual(normalizeLifecycleVerdict(verdict), normalizeLifecycleVerdict(result.lifecycle))
+  const stableArtifact = isDeepStrictEqual(result.artifact, result.artifactAfter)
+  let provenance: boolean
+  if (kukai) {
+    const before = kukaiVerification.safeParse(result.artifact)
+    const manifests = loaded.kukaiManifests
+    provenance = !!result.walletOrigin && stableArtifact && before.success && before.data.filesSha256 === row.inputs.wallet.filesSha256 &&
+      manifests?.length === raw.length && raw.every((value, index) => {
+        const attempt = kukaiReleaseAttempt.safeParse(value)
+        const saved = manifests[index]!
+        const manifest = kukaiManifest.safeParse(saved.contents)
+        return attempt.success && manifest.success && isDeepStrictEqual(attempt.data.artifact, before.data) &&
+          row.inputs.browser.endsWith(' ' + attempt.data.browserVersion) &&
+          saved.sha256 === before.data.manifestSha256 && manifest.data.files.length === before.data.files &&
+          createHash('sha256').update(JSON.stringify(manifest.data.files)).digest('hex') === before.data.filesSha256
+      })
+  } else {
+    const before = umamiArtifactSchema.safeParse(result.artifact)
+    provenance = !result.walletOrigin && stableArtifact && before.success && row.inputs.os.type === 'Linux' && row.inputs.os.architecture === 'x64' &&
+      raw.every(value => {
+        const attempt = umamiMeasurementSchema.safeParse(value)
+        return attempt.success && isDeepStrictEqual(attempt.data.artifact, before.data) &&
+          !!attempt.data.consumerBrowserVersion && row.inputs.browser.endsWith(' ' + attempt.data.consumerBrowserVersion)
+      })
+  }
+  const health = raw.map(value => z.object({ health: z.object({ wallet: healthSide, dapp: healthSide }).nullish() }).parse(value).health)
+    .filter(value => value != null)
+  return {
+    protocol: verdict.workflow, operation: 'not-applicable', rpc: 'not-applicable', status: verdict.status, consistent, provenance,
+    wallet: sideHealth(health.map(value => value.wallet)), dapp: sideHealth(health.map(value => value.dapp)), findings: verdict.findings
+  }
+}
+
 const unsupportedReason = {
   'store-signing': 'Store/default-picker qualification needs a genuine Store-installation runner (#13)',
   'shadownet-transfer': 'Live transfer qualification needs the bounded transfer and reconciliation runner (#10)'
@@ -197,7 +277,7 @@ type RowResult = Row & {
   directory?: string
   artifact?: string
   inspection?: 'private' | 'reviewed'
-  dimensions?: ReturnType<typeof workflowEvidence>
+  dimensions?: ReturnType<typeof workflowEvidence> | ReturnType<typeof adapterEvidence>
   sandboxRun?: string
   hash?: string
 }
@@ -220,20 +300,31 @@ export function releaseVerdict(plan: ReleasePlan, evidence: ReleaseEvidence[], l
         reconciliation: entry?.reconciliation ?? [] }
     }
     const recorded = { ...detail, directory: entry.directory, artifact: entry.artifact, inspection: entry.inspection, reasons }
+    if (row.wallet !== 'temple' && row.mode !== 'lifecycle') {
+      const reason = row.wallet === 'kukai'
+        ? row.mode === 'transfer'
+          ? 'The Kukai Tezbox source variant does not qualify the pinned production build (#21)'
+          : 'No bounded Shadownet runner for pinned Kukai (#21)'
+        : 'No qualified transfer runner for the pinned Umami release (#22)'
+      return { ...recorded, status: 'blocked', reasons: [reason] }
+    }
     if (row.mode === 'store-signing' || row.mode === 'shadownet-transfer') {
       return { ...recorded, status: 'blocked', reasons: [unsupportedReason[row.mode]] }
     }
     try {
       const loaded = load(entry)
-      const result = runnerResult.parse(loaded.result)
+      const adapter = row.wallet === 'temple' ? undefined : adapterResult.parse(loaded.result)
+      const temple = row.wallet === 'temple' ? runnerResult.parse(loaded.result) : undefined
+      const result = adapter ?? temple!
       const graph = graphResult.parse(loaded.graph)
       const expected = row.inputs
       const matchesRow = row.lane === result.lane && row.lane === graph.lane &&
-        result.scope === 'Temple ' + row.mode && result.stage === row.mode &&
+        (adapter ? adapter.wallet === row.wallet : temple?.scope === 'Temple ' + row.mode &&
+          isDeepStrictEqual(temple.wallet, expected.wallet)) && result.stage === row.mode &&
         result.harnessCommit === expected.harnessCommit && result.sourceSha256 === expected.sourceSha256 &&
         JSON.stringify(result.os) === JSON.stringify(expected.os) && result.node === expected.node && graph.node === expected.node &&
         graph.npm === expected.npm && graph.architecture === expected.os.architecture && graph.browser.actual === expected.browser &&
-        JSON.stringify(result.wallet) === JSON.stringify(expected.wallet) && graph.lockSha256 === expected.graph.lockSha256 &&
+        graph.lockSha256 === expected.graph.lockSha256 &&
         graph.manifestSha256 === expected.graph.manifestSha256 && installedGraphSha256(graph.packages) === expected.graph.installedSha256
       if (matchesRow) directories.set(entry.directory, (directories.get(entry.directory) ?? 0) + 1)
       else reasons.push('Runner inputs do not match the declared local row')
@@ -241,18 +332,20 @@ export function releaseVerdict(plan: ReleasePlan, evidence: ReleaseEvidence[], l
       if (count !== row.attempts || unexpected !== 0 || skipped !== 0 || flaky !== 0) {
         reasons.push('Expected all attempts to pass with zero skips or retries')
       }
-      if (row.mode === 'network' || row.mode === 'transfer') {
-        if (!result.sandboxRun) reasons.push('Missing fresh Tezbox run identity')
-        else if (matchesRow) runs.set(result.sandboxRun, (runs.get(result.sandboxRun) ?? 0) + 1)
+      const sandboxRun = temple?.sandboxRun
+      if (temple && (row.mode === 'network' || row.mode === 'transfer')) {
+        if (!sandboxRun) reasons.push('Missing fresh Tezbox run identity')
+        else if (matchesRow) runs.set(sandboxRun, (runs.get(sandboxRun) ?? 0) + 1)
       }
-      const dimensions = workflowEvidence(row, result, loaded.artifact)
+      const dimensions = row.wallet === 'temple' ? workflowEvidence(row, temple!, loaded.artifact) : adapterEvidence(row, adapter!, loaded)
+      if ('provenance' in dimensions && !dimensions.provenance) reasons.push('Raw artifact provenance does not match the declared wallet')
       if (!dimensions.consistent) reasons.push('Runner verdict disagrees with its artifact')
       if (dimensions.status !== 'workflow-passed' || result.status !== dimensions.status) reasons.push('Runner did not report a clean workflow pass')
       if (dimensions.findings && !dimensions.findings.baselineMatched) reasons.push('No ambient baseline matches the wallet artifact')
       if (dimensions.rpc === 'degraded') reasons.push('RPC evidence is missing or degraded')
       if (['conflicting', 'unresolved', 'not-proven'].includes(dimensions.operation)) reasons.push('Operation evidence is ' + dimensions.operation)
       const hash = row.mode === 'transfer' ? sandboxArtifact.parse(loaded.artifact).confirmedTransfer?.hash : undefined
-      return { ...recorded, status: reasons.length ? 'failed' : 'passed', dimensions, sandboxRun: result.sandboxRun, hash }
+      return { ...recorded, status: reasons.length ? 'failed' : 'passed', dimensions, sandboxRun, hash }
     } catch (error) {
       reasons.push(error instanceof z.ZodError ? 'Missing or malformed runner evidence' : String(error))
       return { ...recorded, status: 'failed' }
