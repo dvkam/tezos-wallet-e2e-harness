@@ -1,17 +1,21 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
 import { lifecycleSteps, lifecycleVerdict } from '../scripts/lifecycle-verdict.ts'
-import { loadReport } from '../scripts/release-matrix.ts'
+import { adapterSourceHashes, loadReport } from '../scripts/release-matrix.ts'
 import { installedGraphSha256, releaseRows, releaseStatus, releaseVerdict } from '../scripts/release-verdict.ts'
 import type { ReleaseEvidence, ReleasePlan } from '../scripts/release-verdict.ts'
 import { requestsVerdict } from '../scripts/requests-verdict.ts'
 import { sandboxVerdict } from '../scripts/sandbox-verdict.ts'
 import { sandboxChain } from '../src/sandbox-chain.ts'
 import baseline from '../baseline.json' with { type: 'json' }
+import { cleanKukaiAttempts, completeStats } from '../formal/kukai-fixture.ts'
+import { kukaiVerdict } from '../scripts/kukai-verdict.ts'
+import { umamiVerdict } from '../scripts/umami-verdict.ts'
+import { completeAttempts } from './umami-fixture.ts'
 
 const hash = 'a'.repeat(64)
 const packages = [{ path: 'node_modules/demo', name: 'demo', version: '1.0.0', resolved: 'registry demo', integrity: 'sha512-demo' }]
@@ -20,10 +24,11 @@ const candidate = { ...stable, lockSha256: 'c'.repeat(64) }
 const os = { type: 'Linux', release: '6.8', architecture: 'x64' }
 const target: ReleasePlan['targets'][number] = {
   id: 'linux', os, node: 'v24.22.1', npm: '11.0.0', chromium: 'Chromium 100', storeBrowser: 'Chrome 100',
-  graphs: { stable, candidate }, requests: 'diagnostic'
+  graphs: { stable, candidate }, requests: 'diagnostic', kukaiFilesSha256: hash
 }
 const plan: ReleasePlan = {
   harnessCommit: 'a'.repeat(40), sourceSha256: hash,
+  adapterSourceSha256: { kukai: hash, umami: hash },
   pinnedWallet: { name: 'Temple', version: '2.0.34', sha256: baseline.wallet.sha256 },
   storeWallet: { name: 'Temple', version: '2.0.34', extensionId: 'a'.repeat(32) },
   targets: [target]
@@ -57,18 +62,24 @@ function runner(mode: string, lane: 'stable' | 'candidate' = 'stable') {
 test('declares the complete matrix for each platform and retains missing and blocked rows', () => {
   const twin = { ...plan, targets: [...plan.targets, { ...target, id: 'ubuntu-arm', requests: 'optional' as const }] }
   const declared = releaseRows(twin)
-  assert.equal(declared.length, 28)
-  assert.equal(declared.filter(row => row.priority === 'required').length, 24)
-  assert.equal(declared.filter(row => row.mode === 'lifecycle' && row.attempts === 3).length, 4)
+  assert.equal(declared.length, 52)
+  assert.equal(declared.filter(row => row.priority === 'required').length, 48)
+  assert.equal(declared.filter(row => row.mode === 'lifecycle' && row.attempts === 3).length, 12)
   assert.equal(declared.filter(row => row.priority === 'optional').length, 2)
+  for (const lane of ['stable', 'candidate']) for (const wallet of ['kukai', 'umami']) {
+    assert.deepEqual(declared.filter(row => row.id.startsWith(`linux/${lane}/${wallet}/`)).map(row => row.mode),
+      ['lifecycle', 'transfer', 'shadownet-transfer'])
+  }
   const report = releaseVerdict(twin, [
     { row: 'linux/stable/shadownet-transfer', status: 'blocked', reason: 'Unresolved submission', reconciliation: ['public operation hash'] },
-    entry('store-signing')
+    entry('store-signing'),
+    entry('kukai/transfer')
   ], noLoad)
   assert.equal(report.status, 'not-green')
   const store = report.rows.find(row => row.id === 'linux/stable/store-signing')!
   assert.equal(store.status, 'blocked')
   assert.equal(store.inputs.distribution, 'chrome-web-store')
+  assert.match(report.rows.find(row => row.id === 'linux/stable/kukai/transfer')!.reasons[0]!, /variant does not qualify/)
   assert.ok(report.rows.some(row => row.status === 'unrun' && row.reasons[0] === 'No report supplied'))
   assert.deepEqual(report.rows.find(row => row.id === 'linux/stable/shadownet-transfer')?.reconciliation, ['public operation hash'])
   assert.throws(() => releaseVerdict(plan, [entry('lifecycle'), entry('lifecycle')], noLoad), /Duplicate|duplicate/)
@@ -204,9 +215,9 @@ test('bounded release policy: every priority/status combination through three ro
   verify([], 3)
 })
 
-function writeReportDir(mode: 'lifecycle' | 'requests', resultOverrides: object, rawArtifacts: Record<string, unknown>) {
+function writeReportDir(mode: 'lifecycle' | 'requests', resultOverrides: object, rawArtifacts: Record<string, unknown>, browser = target.chromium) {
   const dir = mkdtempSync(path.join(tmpdir(), 'release-matrix-test-'))
-  const sourceFiles = JSON.stringify({ files: [] })
+  const sourceFiles = '{}\n'
   const pkgJson = JSON.stringify({ name: 'demo' })
   const lockJson = JSON.stringify({ lockfileVersion: 3 })
   const sha = (content: string) => createHash('sha256').update(content).digest('hex')
@@ -215,7 +226,7 @@ function writeReportDir(mode: 'lifecycle' | 'requests', resultOverrides: object,
   writeFileSync(path.join(dir, 'package-lock.json'), lockJson)
   const { result, graph } = runner(mode)
   const fullResult = { ...result, sourceSha256: sha(sourceFiles), ...resultOverrides }
-  const fullGraph = { ...graph, manifestSha256: sha(pkgJson), lockSha256: sha(lockJson) }
+  const fullGraph = { ...graph, manifestSha256: sha(pkgJson), lockSha256: sha(lockJson), browser: { actual: browser } }
   writeFileSync(path.join(dir, 'result.json'), JSON.stringify(fullResult))
   writeFileSync(path.join(dir, 'installed-graph.json'), JSON.stringify(fullGraph))
   for (const [relPath, content] of Object.entries(rawArtifacts)) {
@@ -226,16 +237,98 @@ function writeReportDir(mode: 'lifecycle' | 'requests', resultOverrides: object,
   const targetPlan: ReleasePlan = {
     ...plan,
     sourceSha256: sha(sourceFiles),
+    adapterSourceSha256: { kukai: sha(sourceFiles), umami: sha(sourceFiles) },
     targets: [{
       ...target,
+      chromium: browser,
       graphs: {
         ...target.graphs,
         stable: { manifestSha256: sha(pkgJson), lockSha256: sha(lockJson), installedSha256: stable.installedSha256 }
       }
     }]
   }
-  return { dir, targetPlan }
+  return { dir, targetPlan, fullResult }
 }
+
+test('adapter source hashes match the snapshot format and include the selected Playwright config', () => {
+  const { dir } = writeReportDir('lifecycle', {}, {})
+  try {
+    const hashes = adapterSourceHashes(path.join(dir, 'source-files.json'))
+    assert.notEqual(hashes.kukai, hashes.umami)
+    for (const wallet of ['kukai', 'umami']) {
+      const config = `playwright.${wallet}.config.ts`
+      const bytes = readFileSync(new URL('../' + config, import.meta.url))
+      const snapshot = JSON.stringify({ [config]: createHash('sha256').update(bytes).digest('hex') }, null, 2) + '\n'
+      assert.equal(hashes[wallet], createHash('sha256').update(snapshot).digest('hex'))
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('Umami requires raw attempts with matching pinned artifact verification before and after the run', () => {
+  const attempts = completeAttempts()
+  const artifact = attempts[0]!.artifact
+  const lifecycle = umamiVerdict(attempts, completeStats)
+  const files = Object.fromEntries(attempts.map(attempt => [`artifacts/umami-attempt-${attempt.attempt}/measurement.json`, attempt]))
+  const { dir, targetPlan, fullResult } = writeReportDir('lifecycle',
+    { wallet: 'umami', attempts, lifecycle, artifact, artifactAfter: artifact }, files, 'Chromium 148.0.7778.0')
+  const submission = { ...entry('umami/lifecycle'), directory: dir }
+  const evaluate = () => releaseVerdict(targetPlan, [submission], e => loadReport(e.directory)).rows.find(row => row.id === submission.row)!
+  try {
+    assert.equal(evaluate().status, 'passed')
+    writeFileSync(path.join(dir, 'result.json'), JSON.stringify({ ...fullResult, artifactAfter: { ...artifact, executableSha256: hash } }))
+    assert.deepEqual(evaluate().reasons, ['Raw artifact provenance does not match the declared wallet'])
+
+    attempts[1]!.artifact = { ...artifact, extractedTreeSha256: hash }
+    writeFileSync(path.join(dir, 'artifacts/umami-attempt-1/measurement.json'), JSON.stringify(attempts[1]))
+    writeFileSync(path.join(dir, 'result.json'), JSON.stringify({ ...fullResult, attempts, lifecycle: umamiVerdict(attempts, completeStats) }))
+    assert.deepEqual(evaluate().reasons, ['Raw artifact provenance does not match the declared wallet'])
+
+    rmSync(path.join(dir, 'artifacts/umami-attempt-1/measurement.json'))
+    assert.equal(evaluate().status, 'failed')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('Kukai checks each raw build manifest and rejects hosted or mismatched evidence', () => {
+  const files = [{ path: 'dist/main.js', sha256: hash, bytes: 123 }]
+  const sha = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
+  const original = cleanKukaiAttempts()
+  const manifest = { kind: 'production-source-build', sourceCommit: original[0].artifact.sourceCommit,
+    provenance: 'clean-install-and-upstream-build', buildNode: 'v22.23.4', files }
+  const artifact = { ...original[0].artifact, files: files.length, provenance: manifest.provenance,
+    manifestSha256: sha(manifest), filesSha256: sha(files) }
+  const attempts = original.map(value => ({ ...value, wallet: 'kukai', picker: 'p2p', artifact }))
+  const raw = Object.fromEntries(attempts.flatMap(attempt => [
+    [`artifacts/kukai-attempt-${attempt.attempt}/measurement.json`, attempt],
+    [`artifacts/kukai-attempt-${attempt.attempt}/artifact.json`, manifest]
+  ]))
+  const lifecycle = kukaiVerdict(attempts, completeStats)
+  const { dir, targetPlan, fullResult } = writeReportDir('lifecycle', {
+    status: lifecycle.status, wallet: 'kukai', walletOrigin: 'http://127.0.0.1:4321', attempts, lifecycle, artifact, artifactAfter: artifact
+  }, raw, 'Chromium ' + original[0].browserVersion)
+  targetPlan.targets[0]!.kukaiFilesSha256 = artifact.filesSha256
+  const submission = { ...entry('kukai/lifecycle'), directory: dir }
+  const evaluate = () => releaseVerdict(targetPlan, [submission], e => loadReport(e.directory)).rows.find(row => row.id === submission.row)!
+  try {
+    assert.equal(evaluate().status, 'failed')
+    assert.ok(evaluate().reasons.includes('No ambient baseline matches the wallet artifact'))
+    assert.ok(!evaluate().reasons.includes('Raw artifact provenance does not match the declared wallet'))
+    const manifestPath = path.join(dir, 'artifacts/kukai-attempt-1/artifact.json')
+    writeFileSync(manifestPath, JSON.stringify({ ...manifest, files: [{ ...files[0], bytes: 124 }] }))
+    assert.ok(evaluate().reasons.includes('Raw artifact provenance does not match the declared wallet'))
+    writeFileSync(manifestPath, JSON.stringify(manifest))
+    writeFileSync(path.join(dir, 'result.json'), JSON.stringify({ ...fullResult, distribution: 'hosted' }))
+    assert.deepEqual(evaluate().reasons, ['Missing or malformed runner evidence'])
+    writeFileSync(path.join(dir, 'result.json'), JSON.stringify(fullResult))
+    rmSync(manifestPath)
+    assert.equal(evaluate().status, 'failed')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
 
 test('loadReport reopens raw lifecycle measurement.json files and rejects tampering or missing attempts', () => {
   const attempts = [0, 1, 2].map(attempt => ({
