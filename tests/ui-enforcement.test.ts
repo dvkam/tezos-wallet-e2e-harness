@@ -4,12 +4,14 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import ts from 'typescript'
 import { mainnetActions } from '../src/mainnet-ui.ts'
+import { kukaiTezboxActions } from '../src/kukai-tezbox-ui.ts'
 import { requestsActions } from '../src/requests-ui.ts'
 import { sandboxActions } from '../src/sandbox-ui.ts'
 import { shadownetActions } from '../src/shadownet-ui.ts'
 
 const actionsByPage: Readonly<Record<string, readonly string[]>> = {
   'index.html': mainnetActions,
+  'kukai-tezbox.html': kukaiTezboxActions,
   'requests.html': requestsActions,
   'sandbox.html': sandboxActions,
   'shadownet.html': shadownetActions
@@ -153,8 +155,7 @@ test('the Umami lifecycle drives the dApp API, not dApp DOM controls', () => {
   visit(source)
 })
 
-test('Kukai drives the harness page only through window.dappApi', () => {
-  const filename = 'e2e/kukai.spec.ts'
+function assertApiDriver(filename: string) {
   const source = ts.createSourceFile(filename, readFileSync(filename, 'utf8'), ts.ScriptTarget.Latest, true)
   const browserMethods = new Set(['goto', 'reload', 'screenshot', 'waitForFunction', 'evaluate'])
   const apiMembers = new Set(['page', 'getState', 'invoke'])
@@ -192,4 +193,8 @@ test('Kukai drives the harness page only through window.dappApi', () => {
   }
   visit(source)
   assert.ok(invoked.has('invoke') && invoked.has('getState'), 'expect to drive and observe the dApp through its API')
-})
+}
+
+for (const filename of ['e2e/kukai.spec.ts', 'e2e/kukai-tezbox.spec.ts']) {
+  test(filename + ' drives the harness page only through window.dappApi', () => assertApiDriver(filename))
+}

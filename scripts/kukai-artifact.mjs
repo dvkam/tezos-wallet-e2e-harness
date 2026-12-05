@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { readFile, readdir, lstat } from 'node:fs/promises'
+import { readFile, readdir, lstat, realpath } from 'node:fs/promises'
 import { writeFileSync, renameSync, appendFileSync } from 'node:fs'
 import { spawnSync, spawn } from 'node:child_process'
 import { homedir, tmpdir } from 'node:os'
@@ -8,9 +8,14 @@ import { existsSync } from 'node:fs'
 import { ensureDiskSpace } from './disk-space.mjs'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
+import { kukaiTezboxKind, kukaiTezboxOverlay, kukaiTezboxRpc } from '../lib/kukai-tezbox.mjs'
 
 const root=path.dirname(path.dirname(fileURLToPath(import.meta.url)))
-const artifactRoot=path.resolve(process.env.KUKAI_ARTIFACT_ROOT ?? path.join(process.env.WALLET_ARTIFACT_ROOT ?? path.join(root,'.artifacts'),'kukai'))
+const tezbox=process.argv.includes('--tezbox')
+const pinnedRoot=path.resolve(process.env.KUKAI_ARTIFACT_ROOT ?? path.join(process.env.WALLET_ARTIFACT_ROOT ?? path.join(root,'.artifacts'),'kukai'))
+const artifactRoot=tezbox?path.resolve(process.env.KUKAI_TEZBOX_ARTIFACT_ROOT ?? path.join(process.env.WALLET_ARTIFACT_ROOT ?? path.join(root,'.artifacts'),'kukai-tezbox')):pinnedRoot
+const kind=tezbox?kukaiTezboxKind:'production-source-build'
+const provenance=tezbox?'pinned-source-and-build-time-tezbox-overlay':'clean-install-and-upstream-build'
 const source=path.join(artifactRoot,'source')
 const manifestPath=path.join(artifactRoot,'artifact.json')
 const commit='1b79adc438dd4b54f1526c489fcd154e1302f802'
@@ -20,8 +25,23 @@ function git(args){
   if(result.status!==0)throw new Error(result.stderr||'Kukai Git command failed')
   return result.stdout
 }
-function checkSource(){
-  if(git(['rev-parse','HEAD']).trim()!==commit||git(['status','--porcelain','--untracked-files=normal']).trim())throw new Error('Kukai source differs from the pinned clean production commit')
+async function checkSource(configure=false){
+  if(git(['rev-parse','HEAD']).trim()!==commit)throw new Error('Kukai source differs from the pinned commit')
+  const changed=git(['status','--porcelain','--untracked-files=normal']).trimEnd().split('\n').filter(Boolean).sort()
+  const expected=Object.keys(kukaiTezboxOverlay).map(name=>' M '+name).sort()
+  if(!tezbox ? changed.length : changed.length && JSON.stringify(changed)!==JSON.stringify(expected)){
+    throw new Error('Kukai source has changes outside the selected distribution')
+  }
+  if(tezbox){
+    for(const [name,transform] of Object.entries(kukaiTezboxOverlay)){
+      const original=git(['show','HEAD:'+name])
+      const modified=transform(original)
+      const filename=path.join(source,name)
+      const actual=await readFile(filename,'utf8')
+      if(configure&&actual===original)writeFileSync(filename,modified)
+      else if(actual!==modified)throw new Error('Unexpected Kukai Tezbox overlay bytes: '+name)
+    }
+  }
 }
 /** @returns {Promise<{path: string, sha256: string, bytes: number}[]>} */
 export async function inventory(folder,sourceRoot){
@@ -45,21 +65,27 @@ async function trackedInventory(){
 }
 export async function verifyKukaiArtifact(){
   const manifest=JSON.parse(await readFile(manifestPath,'utf8'))
-  checkSource()
-  if(manifest.sourceCommit!==commit||manifest.provenance!=='clean-install-and-upstream-build'||manifest.buildNode!=='v22.23.4')throw new Error('Kukai artifact lacks a completed clean preparation; run --prepare')
+  await checkSource()
+  if(manifest.kind!==kind||manifest.sourceCommit!==commit||manifest.provenance!==provenance||manifest.buildNode!=='v22.23.4'||
+    (tezbox&&manifest.variantRpc!==kukaiTezboxRpc))throw new Error('Kukai artifact lacks a completed preparation for the selected distribution; run --prepare')
   if(JSON.stringify(await trackedInventory())!==JSON.stringify(manifest.sourceFiles))throw new Error('Kukai build inputs changed since preparation')
-  if(JSON.stringify(await inventory(path.join(source,'dist'),source))!==JSON.stringify(manifest.files))throw new Error('Kukai built artifact differs from the prepared baseline; run npm run kukai:acquire to re-prepare')
+  if(JSON.stringify(await inventory(path.join(source,'dist'),source))!==JSON.stringify(manifest.files)||
+    (tezbox&&manifest.treeSha256!==sha(JSON.stringify(manifest.files))))throw new Error('Kukai built artifact differs from the prepared baseline; run --prepare again')
   return manifest
 }
 async function prepare(){
   await mkdir(artifactRoot,{recursive:true})
+  if(tezbox){
+    if(await realpath(artifactRoot)===await realpath(pinnedRoot).catch(()=>pinnedRoot))throw new Error('Tezbox variant must use a separate artifact root')
+    if(existsSync(manifestPath)&&JSON.parse(await readFile(manifestPath,'utf8')).kind!==kind)throw new Error('Tezbox variant cannot replace a different artifact')
+  }
   await ensureDiskSpace([artifactRoot,tmpdir()])
   if(!existsSync(source)){
     const clone=spawnSync('git',['clone','--filter=blob:none','https://github.com/kukai-wallet/kukai.git',source],{stdio:'inherit'})
     if(clone.status!==0)throw new Error('Kukai source acquisition failed')
     git(['checkout','--detach',commit])
   }
-  checkSource()
+  await checkSource(true)
   const before=await trackedInventory()
   const node=process.env.KUKAI_BUILD_NODE??path.join(homedir(),'.nvm/versions/node/v22.23.4/bin/node')
   const version=spawnSync(node,['--version'],{encoding:'utf8'})
@@ -91,10 +117,12 @@ async function prepare(){
     await command('npm-ci',[npm,'ci','--ignore-scripts','--no-audit','--no-fund'])
     await command('upstream-build-hook',['patch.js'])
     await command('production-build',[npm,'run','build-prod'])
-    checkSource()
+    await checkSource()
     const after=await trackedInventory()
     if(JSON.stringify(before)!==JSON.stringify(after))throw new Error('Kukai build inputs changed during preparation')
-    const manifest={kind:'production-source-build',source:'https://github.com/kukai-wallet/kukai',sourceCommit:commit,version:'2.1.0',provenance:'clean-install-and-upstream-build',buildNode:version.stdout.trim(),buildCommands:['npm ci --ignore-scripts --no-audit --no-fund','node patch.js','npm run build-prod'],preparedAt:new Date().toISOString(),log:path.relative(root,log),sourceFiles:after,files:await inventory(path.join(source,'dist'),source)}
+    const files=await inventory(path.join(source,'dist'),source)
+    const manifest={kind,source:'https://github.com/kukai-wallet/kukai',sourceCommit:commit,version:'2.1.0',provenance,buildNode:version.stdout.trim(),buildCommands:['npm ci --ignore-scripts --no-audit --no-fund','node patch.js','npm run build-prod'],preparedAt:new Date().toISOString(),log:path.relative(root,log),sourceFiles:after,files,
+      ...(tezbox?{variantRpc:kukaiTezboxRpc,treeSha256:sha(JSON.stringify(files))}:{})}
     if(interrupted)throw new Error('Kukai preparation interrupted before artifact publication')
     writeFileSync(manifestPath+'.tmp',JSON.stringify(manifest,null,2)+'\n')
     renameSync(manifestPath+'.tmp',manifestPath)
@@ -108,6 +136,7 @@ if(path.resolve(process.argv[1]??'')===fileURLToPath(import.meta.url)){
     else{const manifest=await verifyKukaiArtifact()
       const lock=JSON.parse(await readFile(path.join(source,'package-lock.json'),'utf8'))
       const embeddedPackages=Object.fromEntries(Object.entries(lock.packages).filter(([name])=>/^node_modules\/(@airgap\/beacon[^/]*|@taquito\/[^/]+)$/.test(name)).map(([name,value])=>[name,value.version]))
-      console.log(JSON.stringify({sourceCommit:manifest.sourceCommit,sourceLockSha256:sha(await readFile(path.join(source,'package-lock.json'))),buildNode:manifest.buildNode,files:manifest.files.length,verified:true,manifestSha256:sha(await readFile(manifestPath)),filesSha256:sha(JSON.stringify(manifest.files)),provenance:manifest.provenance,embeddedPackages}))}
+      console.log(JSON.stringify({sourceCommit:manifest.sourceCommit,sourceLockSha256:sha(await readFile(path.join(source,'package-lock.json'))),buildNode:manifest.buildNode,files:manifest.files.length,verified:true,manifestSha256:sha(await readFile(manifestPath)),filesSha256:sha(JSON.stringify(manifest.files)),provenance:manifest.provenance,embeddedPackages,
+        ...(tezbox?{kind,variantRpc:manifest.variantRpc,treeSha256:manifest.treeSha256}:{})}))}
   }catch(error){console.error(error.message);process.exitCode=process.exitCode||1}
 }

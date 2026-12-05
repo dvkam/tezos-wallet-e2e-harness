@@ -21,6 +21,7 @@
     "kukai:verify": "node scripts/kukai-artifact.mjs",
     "kukai:lifecycle": "node scripts/run-adapter.ts kukai",
     "kukai:hosted": "node scripts/run-adapter.ts kukai-hosted",
+    "kukai:tezbox": "node scripts/run-adapter.ts kukai-tezbox",
     "verify:adapters": "node formal/verify-adapters.ts",
     "verify:adapter-runner": "node scripts/verify-adapter-runner.mjs",
     "umami:acquire": "python3 scripts/umami_artifact.py --acquire",

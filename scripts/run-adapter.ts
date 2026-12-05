@@ -1,5 +1,6 @@
 import { execFile, fork, spawn, type ChildProcess } from 'node:child_process'
 import { writeFileSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
 import { mkdir, mkdtemp, readFile, readdir, rm } from 'node:fs/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
@@ -11,23 +12,34 @@ import path from 'node:path'
 import { parseRunArgs, prepareWorkspace } from './consumer-workspace.ts'
 import type { RunReport, RunStatus } from './run-report.ts'
 import { kukaiHostedOrigin } from '../lib/kukai-hosted-origin.mjs'
+import { kukaiTezboxKind } from '../lib/kukai-tezbox.mjs'
 
 const sourceRoot = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
 process.chdir(sourceRoot)
 const adapter = process.argv[2]
-if (adapter !== 'kukai' && adapter !== 'kukai-hosted' && adapter !== 'umami') throw new Error('Expected kukai, kukai-hosted, or umami')
+if (adapter !== 'kukai' && adapter !== 'kukai-hosted' && adapter !== 'kukai-tezbox' && adapter !== 'umami') {
+  throw new Error('Expected kukai, kukai-hosted, kukai-tezbox, or umami')
+}
 const hosted = adapter === 'kukai-hosted'
-const wallet = hosted ? 'kukai' : adapter
+const tezbox = adapter === 'kukai-tezbox'
+const wallet = hosted || tezbox ? 'kukai' : adapter
+const sandboxRun = tezbox ? randomUUID() : undefined
 const { lane } = parseRunArgs(['lifecycle', ...process.argv.slice(3)])
 await mkdir('reports', { recursive: true })
-const directory = await mkdtemp(path.resolve('reports', adapter + '-lifecycle-'))
+const directory = await mkdtemp(path.resolve('reports', adapter + (tezbox ? '-transfer-' : '-lifecycle-')))
 const profiles = path.join(directory, 'profiles')
 const artifactRoot = path.resolve(process.env.WALLET_ARTIFACT_ROOT ?? '.artifacts')
+const variantRoot = path.resolve(process.env.KUKAI_TEZBOX_ARTIFACT_ROOT ?? path.join(artifactRoot, 'kukai-tezbox'))
 const report: RunReport = { status: 'running' as RunStatus, wallet, lane, node: process.version,
   os: { type: os.type(), release: os.release(), architecture: os.arch() } }
 if (hosted) {
   report.distribution = 'hosted'
   report.walletOrigin = kukaiHostedOrigin
+}
+if (tezbox) {
+  report.distribution = kukaiTezboxKind
+  report.qualifiesPinned = false
+  report.sandboxRun = sandboxRun
 }
 console.log('Report directory: ' + directory)
 let workspace: string | undefined
@@ -52,7 +64,8 @@ process.on('SIGTERM', interrupt)
 const env = () => ({ ...process.env, WALLET_REPORT_DIR: directory, WALLET_PROFILE_ROOT: profiles,
   ...(temporaryDirectory ? { TMPDIR: temporaryDirectory } : {}),
   WALLET_ARTIFACT_ROOT: artifactRoot, WALLET_APP_ORIGIN: report.appOrigin ?? '',
-  KUKAI_WALLET_ORIGIN: report.walletOrigin ?? '', KUKAI_DISTRIBUTION: hosted ? 'hosted' : 'pinned' })
+  KUKAI_WALLET_ORIGIN: report.walletOrigin ?? '', KUKAI_DISTRIBUTION: hosted ? 'hosted' : tezbox ? kukaiTezboxKind : 'pinned',
+  ...(tezbox ? { KUKAI_TEZBOX_ARTIFACT_ROOT: variantRoot, KUKAI_TEZBOX_RUN_ID: sandboxRun } : {}) })
 async function run(stage: string, command: string, args: string[]) {
   if (interrupted) throw new Error('Run interrupted')
   report.stage = stage
@@ -90,7 +103,8 @@ async function startServer(script: string, cwd: string) {
 async function verifyArtifact(): Promise<unknown> {
   if (interrupted) throw new Error('Run interrupted')
   const { stdout } = await promisify(execFile)(process.execPath,
-    [path.join(sourceRoot, 'scripts', wallet + '-artifact.mjs')], { env: env(), maxBuffer: 4 * 1024 * 1024, timeout: 30_000 })
+    [path.join(sourceRoot, 'scripts', wallet + '-artifact.mjs'), ...(tezbox ? ['--tezbox'] : [])],
+    { env: env(), maxBuffer: 4 * 1024 * 1024, timeout: 30_000 })
   return JSON.parse(stdout)
 }
 async function measurements() {
@@ -110,6 +124,7 @@ try {
   report.harnessCommit = (await git('rev-parse', 'HEAD')).stdout.trim()
   report.dirtySource = Boolean((await git('status', '--porcelain')).stdout.trim())
   if (!hosted) report.artifact = await verifyArtifact()
+  if (tezbox) await writeFileSync(path.join(directory, 'variant-artifact.json'), await readFile(path.join(variantRoot, 'artifact.json')))
   const prepared = await prepareWorkspace({ sourceRoot, lane, reportDirectory: directory,
     extraRootFiles: ['playwright.' + wallet + '.config.ts'] })
   workspace = prepared.workspace
@@ -122,13 +137,16 @@ try {
   report.appOrigin = await startServer('scripts/temple-preview.mjs', workspace)
   if (wallet === 'kukai' && !hosted) report.walletOrigin = await startServer('scripts/kukai-serve.mjs', sourceRoot)
   try {
-    await run('lifecycle', 'node_modules/.bin/playwright', ['test', '--config=playwright.' + wallet + '.config.ts'])
+    await run(tezbox ? 'transfer' : 'lifecycle', 'node_modules/.bin/playwright', ['test', '--config=playwright.' + wallet + '.config.ts'])
   } catch (error) { report.workflowError = String(error) }
   report.attempts = await measurements()
   const { stats }: { stats: unknown } = JSON.parse(await readFile(path.join(directory, 'playwright.json'), 'utf8'))
   report.stats = stats
   const verdictURL = pathToFileURL(path.join(workspace, 'scripts', adapter + '-verdict.ts')).href
-  if (hosted) {
+  if (sandboxRun) {
+    const module: typeof import('./kukai-tezbox-verdict.ts') = await import(verdictURL)
+    report.transfer = module.kukaiTezboxVerdict(report.attempts, stats, sandboxRun)
+  } else if (hosted) {
     const module: typeof import('./kukai-hosted-verdict.ts') = await import(verdictURL)
     report.lifecycle = module.kukaiHostedVerdict(report.attempts, stats)
   } else if (wallet === 'kukai') {
@@ -142,7 +160,7 @@ try {
     report.artifactAfter = await verifyArtifact()
     if (JSON.stringify(report.artifact) !== JSON.stringify(report.artifactAfter)) throw new Error('Wallet artifact changed during run')
   }
-  report.status = report.workflowError ? 'failed' : report.lifecycle.status
+  report.status = report.workflowError ? 'failed' : (report.transfer ?? report.lifecycle)?.status ?? 'failed'
 } catch (error) {
   report.status = 'failed'
   report.error = String(error)
@@ -162,6 +180,14 @@ try {
     try {
       await promisify(execFile)(process.execPath, [path.join(workspace, 'scripts/umami-cleanup.ts'), directory, profiles])
     } catch (error) { report.walletCleanupError = String(error); report.status = 'failed' }
+  }
+  if (tezbox && report.stage === 'transfer') {
+    try {
+      const docker = (...args: string[]) => promisify(execFile)('docker', args, { timeout: 10_000 })
+      const { stdout } = await docker('ps', '-aq', '--filter', 'label=tezos-wallet-e2e.run=' + sandboxRun)
+      const ids = stdout.trim().split('\n').filter(Boolean)
+      if (ids.length) await docker('rm', '-f', ...ids)
+    } catch (error) { report.sandboxCleanupError = String(error); report.status = 'failed' }
   }
   if (workspace) {
     try {

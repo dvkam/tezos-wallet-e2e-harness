@@ -12,25 +12,62 @@ const genesisPath = '/chains/main/blocks/0/hash'
 const injectionPath = '/injection/operation'
 
 type RpcCall = {
-  client: 'temple' | 'dapp' | 'unknown'
+  client: 'temple' | 'kukai' | 'dapp' | 'unknown'
   method: string
   path: string
   status: number
 }
 
-export function createTezboxProxy(upstreamPort: number) {
+export function createTezboxProxy(upstreamPort: number, wallet: 'temple' | 'kukai' = 'temple') {
   const calls: RpcCall[] = []
-  let injectionAllowed = false
+  let injection: 'closed' | 'armed' | 'spent' = 'closed'
+  let walletOrigin: string | undefined
   const proxy = createServer((incoming, outgoing) => {
     const url = incoming.url ?? ''
-    const prefix = /^\/(temple|dapp)(?=\/|\?|$)/.exec(url)?.[0] ?? ''
-    const client = prefix === '/temple' ? 'temple' : prefix === '/dapp' ? 'dapp' : 'unknown'
+    const prefix = /^\/(temple|kukai|dapp)(?=\/|\?|$)/.exec(url)?.[0] ?? ''
+    const client = prefix === '/' + wallet ? wallet : prefix === '/dapp' ? 'dapp' : 'unknown'
     const rpcPath = url.slice(prefix.length)
     const path = rpcPath.split('?')[0] || '/'
     const method = incoming.method ?? 'GET'
     function refuse(status: number, message?: string) {
       calls.push({ client, method, path, status })
       outgoing.writeHead(status).end(message)
+    }
+    if (client === 'kukai' && method === 'GET' && path.startsWith('/indexer/')) {
+      outgoing.setHeader('Access-Control-Allow-Origin', '*')
+      const account = /^\/indexer\/accounts\/(tz1[1-9A-HJ-NP-Za-km-z]{33})(\/(?:contracts|operations))?$/.exec(path)
+      const writeJson = (status: number, body: unknown) => {
+        calls.push({ client, method, path, status })
+        outgoing.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(body))
+      }
+      if (account?.[2] || path === '/indexer/tokens/balances' || path === '/indexer/tokens/transfers') {
+        writeJson(200, [])
+        return
+      }
+      if (!account) { refuse(404); return }
+      const request = httpRequest({
+        hostname: '127.0.0.1', port: upstreamPort,
+        path: '/chains/main/blocks/head/context/contracts/' + account[1]
+      }, response => {
+        let body = ''
+        response.setEncoding('utf8')
+        response.on('data', chunk => { body += chunk })
+        response.on('end', () => {
+          if (response.statusCode === 404) { writeJson(200, null); return }
+          try {
+            if (response.statusCode !== 200) throw new Error('Tezbox account RPC failed')
+            const { balance, counter, revealed } = z.object({
+              balance: z.string().regex(/^\d+$/), counter: z.string().optional(), revealed: z.boolean()
+            }).parse(JSON.parse(body))
+            const used = BigInt(balance) > 0n || revealed
+            writeJson(200, used ? { type: 'user', balance, counter } : null)
+          } catch { writeJson(502, null) }
+        })
+      })
+      request.setTimeout(10_000, () => request.destroy())
+      request.on('error', () => writeJson(502, null))
+      request.end()
+      return
     }
     if (client === 'unknown' || !/^\/(?:chains\/[^?]*|injection\/operation)(?:\?.*)?$/.test(rpcPath)) {
       refuse(404)
@@ -44,11 +81,12 @@ export function createTezboxProxy(upstreamPort: number) {
       return
     }
     if (path === injectionPath) {
-      if (method !== 'POST' || client !== 'temple' || !injectionAllowed) {
-        refuse(403, 'The sandbox allows one approved Temple injection')
+      if (method !== 'POST' || client !== wallet || injection !== 'armed' ||
+          (walletOrigin !== undefined && incoming.headers.origin !== walletOrigin)) {
+        refuse(403, 'The sandbox allows one approved wallet injection')
         return
       }
-      injectionAllowed = false
+      injection = 'spent'
     } else if (!/^\/chains\/[A-Za-z0-9_~/-]+$/.test(path) || !(
       method === 'GET' || (method === 'POST' && /\/helpers\/(scripts\/(run_operation|simulate_operation)|preapply\/operations|forge\/operations)$/.test(path))
     )) {
@@ -80,20 +118,25 @@ export function createTezboxProxy(upstreamPort: number) {
   })
   return {
     proxy, calls,
-    allowWalletInjection() { injectionAllowed = true }
+    allowWalletInjection(origin?: string) {
+      if (injection !== 'closed') throw new Error('The wallet injection gate cannot be rearmed')
+      if (wallet === 'kukai' && !origin) throw new Error('Kukai injection requires the wallet origin')
+      walletOrigin = origin
+      injection = 'armed'
+    }
   }
 }
 
-export async function startTezbox() {
+export async function startTezbox(options: { wallet?: 'kukai'; port?: number; runId?: string } = {}) {
   await docker('info', '--format', '{{.ServerVersion}}').catch(error => {
     throw new Error('Start Docker before running the Temple sandbox tests', { cause: error })
   })
-  const runId = process.env.TEMPLE_SANDBOX_RUN_ID
+  const runId = options.runId ?? process.env.TEMPLE_SANDBOX_RUN_ID
   if (!runId || !/^[0-9a-f-]{36}$/.test(runId)) throw new Error('Run the sandbox through its npm command')
   await docker('image', 'inspect', image).catch(error => {
     throw new Error('Pull the pinned Tezbox image first. See the README.', { cause: error })
   })
-  const name = 'temple-e2e-' + runId
+  const name = (options.wallet ?? 'temple') + '-e2e-' + runId
   const label = 'tezos-wallet-e2e.run=' + runId
   let proxy: ReturnType<typeof createTezboxProxy>['proxy'] | undefined
   let container: string | undefined
@@ -150,11 +193,11 @@ export async function startTezbox() {
       const verified = await docker('exec', container, 'octez-client', '--endpoint', 'http://127.0.0.1:8732', 'rpc', 'get', path)
       if (JSON.parse(verified.stdout) !== expected) throw new Error('Container and published RPC disagree at ' + path)
     }
-    const { proxy: server, calls, allowWalletInjection } = createTezboxProxy(upstreamPort)
+    const { proxy: server, calls, allowWalletInjection } = createTezboxProxy(upstreamPort, options.wallet)
     proxy = server
     await new Promise<void>((resolve, reject) => {
       server.once('error', reject)
-      server.listen(0, '127.0.0.1', resolve)
+      server.listen(options.port ?? 0, '127.0.0.1', resolve)
     })
     const address = server.address()
     if (!address || typeof address === 'string') throw new Error('Tezbox proxy has no TCP address')
