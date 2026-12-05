@@ -4,7 +4,7 @@
   "sourceSha256": {
     "scripts/kukai-verdict.ts": "c2c5a3757be16634ea220bf8722bfad85f435c4024e81503e477f7693a045fbd",
     "scripts/run-adapter.ts": "49548cedd066d5951952a4f606ab553ac4ce6c7ef70fa3d9ed13dc5121eaba13",
-    "e2e/kukai.spec.ts": "9b0d0d8f29ee2d26fe4bc7f8e5ef4d36be19f5b673c8415293ab6b4b3fd78c79",
+    "e2e/kukai.spec.ts": "43e8d347df7223a1afe3329f9e4e5e8e828f61609e2a7d50c604de310dbca4a3",
     "formal/AdapterPublication.tla": "7cca5faa42a4a5f5e926c5e45db9833aec9403f2d7b04e4263f4beb59a0ead41",
     "scripts/adapter-publication.ts": "6e5ba42e0cd336ea6b95ef44ed51b76ded4678022262544f9e7d196810da24f8",
     "scripts/adapter-cleanup.ts": "252e9ba16769f1b730bb83bf1dea1b133c4e46e1f2d8ff6ace601335b98b1f73"

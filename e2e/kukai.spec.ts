@@ -7,6 +7,7 @@ import { z } from 'zod'
 import { observeSandboxHealth } from './sandbox-health'
 import { deriveAddress, verifySignature } from '../lib/oracle.ts'
 import { afterCleanup } from '../lib/after-cleanup.ts'
+import type { MainnetApi } from '../src/mainnet-ui.ts'
 
 const fixture=z.object({mnemonic:z.string(),address:z.string(),publicKey:z.string(),payload:z.string()}).parse(JSON.parse(await readFile('fixtures/account.json','utf8')))
 const account={address:fixture.address,publicKey:fixture.publicKey,network:'mainnet'}
@@ -76,25 +77,31 @@ test('Kukai real P2P permission, signing and disconnect',async({},info)=>{
     tracing=true
     const app=await context.newPage()
     await app.goto(appOrigin+'/?picker=p2p&wallet=kukai')
-    await expect(app.locator('#result')).toHaveAttribute('data-ready','true')
+    const ready=()=>app.waitForFunction(()=>window.dappApi?.page==='mainnet')
+    const state=()=>app.evaluate(()=>window.dappApi?.getState())
+    const invoke=(action:MainnetApi['actions'][number])=>app.evaluate(action=>{
+      if(window.dappApi?.page!=='mainnet')throw new Error('Kukai dApp API not available')
+      void window.dappApi.invoke(action)
+    },action)
+    await ready()
     let sequence=0
     async function completed(operation:string,status:'passed'|'rejected'){
       const expected=++sequence
       await expect.poll(async()=>{
-        const result=outcome.parse(JSON.parse(await app.locator('#result').innerText()))
+        const result=outcome.parse((await state())?.result)
         return {operation:result.operation,sequence:result.sequence,status:result.status}
       },{timeout:35_000}).toEqual({operation,sequence:expected,status})
-      const result=outcome.parse(JSON.parse(await app.locator('#result').innerText()))
+      const result=outcome.parse((await state())?.result)
       if(status==='rejected'){expect(result.error?.code).toBe('ABORTED_ERROR');expect(result.value).toBeUndefined()}
       return result
     }
     async function permission(approve:boolean){
-      const previous=await app.locator('#pairing-p2p').innerText()
-      await app.locator('#permission').click()
+      const previous=(await state())?.p2pPairing?.descriptor
+      await invoke('permission')
       phase='P2P pairing'
-      await expect(app.locator('#pairing-p2p')).toHaveAttribute('data-ready','true',{timeout:45_000})
-      await expect.poll(()=>app.locator('#pairing-p2p').innerText(),{timeout:45_000}).not.toBe(previous)
-      const pairing=await app.locator('#pairing-p2p').innerText()
+      await expect.poll(async()=>(await state())?.p2pPairing?.ready,{timeout:45_000}).toBe(true)
+      await expect.poll(async()=>(await state())?.p2pPairing?.descriptor,{timeout:45_000}).not.toBe(previous)
+      const pairing=(await state())?.p2pPairing?.descriptor ?? ''
       expect(pairing.length).toBeGreaterThan(50)
       await wallet.goto(walletOrigin+'/?type=tzip10&data='+encodeURIComponent(pairing))
       const modal=wallet.locator('app-permission-request .kukai-modal')
@@ -109,7 +116,7 @@ test('Kukai real P2P permission, signing and disconnect',async({},info)=>{
     }
     await test.step('Reject permission and preserve absent account',async()=>{
       await permission(false)
-      await app.locator('#account').click()
+      await invoke('account')
       expect((await completed('account','passed')).value).toBeNull()
     })
     steps.push('permission rejected; account remains absent')
@@ -121,13 +128,13 @@ test('Kukai real P2P permission, signing and disconnect',async({},info)=>{
     })
     steps.push('permission recovery; exact independent identity')
     phase='authorized reload'
-    await app.reload();await expect(app.locator('#result')).toHaveAttribute('data-ready','true');sequence=0
-    await app.locator('#account').click()
+    await app.reload();await ready();sequence=0
+    await invoke('account')
     expect((await completed('account','passed')).value).toEqual(account)
     steps.push('authorized account survives reload')
     async function sign(approve:boolean){
       phase='signing confirmation'
-      await app.locator('#sign').click()
+      await invoke('sign')
       const modal=wallet.locator('app-sign-expr .kukai-modal')
       await expect(modal).toBeVisible({timeout:60_000})
       await expect(modal.locator('textarea')).toHaveValue(Buffer.from(fixture.payload.slice(12),'hex').toString('utf8'))
@@ -153,12 +160,12 @@ test('Kukai real P2P permission, signing and disconnect',async({},info)=>{
     measurement.signed=signed
     steps.push('signature verified; changed-payload negative control rejected')
     await sign(false)
-    await app.locator('#account').click();expect((await completed('account','passed')).value).toEqual(account)
+    await invoke('account');expect((await completed('account','passed')).value).toEqual(account)
     steps.push('signing rejected; account preserved')
     phase='disconnect'
-    await app.locator('#disconnect').click();expect((await completed('disconnect','passed')).value).toBeNull()
-    await app.reload();await expect(app.locator('#result')).toHaveAttribute('data-ready','true');sequence=0
-    await app.locator('#account').click();expect((await completed('account','passed')).value).toBeNull()
+    await invoke('disconnect');expect((await completed('disconnect','passed')).value).toBeNull()
+    await app.reload();await ready();sequence=0
+    await invoke('account');expect((await completed('account','passed')).value).toBeNull()
     steps.push('disconnect clears account across reload')
     await app.screenshot({path:info.outputPath('consumer.png')})
     execFileSync(process.execPath,['scripts/kukai-artifact.mjs'],{encoding:'utf8'})
