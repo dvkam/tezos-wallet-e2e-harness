@@ -3,6 +3,7 @@ import { rm, writeFile } from 'node:fs/promises'
 import { z } from 'zod'
 import { captureFailure, fixture, launchTemple, onboard, templeProfile, traceStep } from './temple-browser'
 import { startTezbox } from './tezbox'
+import { verifyRecipientDelta } from './tezbox-transfer'
 import { sandboxChain, sandboxRpc } from '../src/sandbox-chain'
 
 import { observeSandboxHealth, requestOrigin } from './sandbox-health'
@@ -107,9 +108,6 @@ test(mode === 'network' ? 'Temple approves the custom Tezbox network' : 'Temple 
           { timeout: 25_000 }).toBe('5000000')
       })
       await traceStep(browser, 'Approve one Taquito transfer and verify the applied receipt', async () => {
-        const balancePath = '/chains/main/blocks/head/context/contracts/' + sandboxChain.recipient + '/balance'
-        const balance = async () => BigInt(z.string().regex(/^\d+$/).parse(await tezbox.rpc(balancePath)))
-        const before = await balance()
         const headLevel = async () => z.object({ level: z.number().int() })
           .parse(await tezbox.rpc('/chains/main/blocks/head/header')).level
         let nextLevel = (await headLevel()) + 1
@@ -167,12 +165,11 @@ test(mode === 'network' ? 'Temple approves the custom Tezbox network' : 'Temple 
           amount: String(sandboxChain.amountMutez),
           metadata: { operation_result: { status: 'applied' } }
         })
-        const after = await balance()
-        expect(after - before).toBe(BigInt(sandboxChain.amountMutez))
+        const balances = await verifyRecipientDelta(tezbox.rpc, nextLevel)
         expect(tezbox.calls.filter(call => call.path === '/injection/operation')).toEqual([
           { client: 'temple', method: 'POST', path: '/injection/operation', status: 200 }
         ])
-        confirmedTransfer = { hash, level: nextLevel, receipt, recipientBefore: String(before), recipientAfter: String(after) }
+        confirmedTransfer = { hash, level: nextLevel, receipt, ...balances }
       })
     }
     workflowPassed = true

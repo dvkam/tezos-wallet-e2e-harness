@@ -15,7 +15,7 @@ Each signature is checked against the requested bytes. A returned operation hash
 
 ## Statuses
 
-`workflow-passed` needs all three requests with their expected outcome, clean dApp and wallet health, and both signatures over the requested bytes. A signature over other bytes gives `workflow-passed-with-contract-findings`. Health findings take precedence, as in the lifecycle. Every status except `workflow-passed` exits nonzero.
+`workflow-passed` needs all three requests with their expected outcome, clean dApp and wallet health, no unattributed findings, and both signatures over the requested bytes. A signature over other bytes gives `workflow-passed-with-contract-findings`. Health findings take precedence, as in the lifecycle. Every status except `workflow-passed` exits nonzero.
 
 ## Results on 2026-11-30
 

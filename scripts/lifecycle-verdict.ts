@@ -19,7 +19,7 @@ const measurement = z.object({
   workflow: z.literal('passed'),
   steps: z.array(z.string()).refine(value => JSON.stringify(value) === JSON.stringify(lifecycleSteps), 'Incomplete lifecycle steps'),
   signingTypeContract: z.object({ expected: z.literal('micheline'), observed: z.string().nullable() }),
-  health: z.object({ scope: z.literal('post-onboarding'), dapp: healthSide, wallet: healthSide })
+  health: z.object({ scope: z.literal('post-onboarding'), dapp: healthSide, wallet: healthSide, unattributed: z.array(z.unknown()) })
 })
 const statistics = z.object({ expected: z.literal(3), unexpected: z.literal(0), skipped: z.literal(0), flaky: z.literal(0) })
 
@@ -34,9 +34,11 @@ export function lifecycleVerdict(values: unknown, stats: unknown) {
   }
   const dappErrors = attempts.some(value => value.health.dapp.status !== 'clean')
   const walletErrors = attempts.some(value => value.health.wallet.status !== 'clean')
+  const unattributedErrors = attempts.some(value => value.health.unattributed.length > 0)
   const contractErrors = attempts.some(value => value.signingTypeContract.observed !== value.signingTypeContract.expected)
   const status = dappErrors ? 'workflow-passed-with-dapp-errors'
     : walletErrors ? 'workflow-passed-with-wallet-findings'
+    : unattributedErrors ? 'workflow-passed-with-unattributed-findings'
     : contractErrors ? 'workflow-passed-with-contract-findings'
     : 'workflow-passed'
   return { workflow: 'passed', status, attempts }

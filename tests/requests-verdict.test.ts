@@ -6,7 +6,7 @@ const clean = { status: 'clean', findings: [], canceledRequests: [] }
 // Shape observed from Temple 2.0.34 on both lanes on 2026-11-30, with health made clean.
 const observed = {
   workflow: 'passed',
-  health: { scope: 'post-onboarding', dapp: clean, wallet: clean },
+  health: { scope: 'post-onboarding', dapp: clean, wallet: clean, unattributed: [] },
   observations: [
     { request: 'sign-raw', status: 'passed', signingType: null, signatureVerified: false, templeRewrapVerified: true },
     { request: 'sign-operation', status: 'passed', signingType: null, signatureVerified: true },
@@ -19,6 +19,10 @@ test('a RAW signature over rewrapped bytes is a contract finding, not a pass', (
   assert.equal(requestsVerdict(observed).observations[0]?.templeRewrapVerified, true)
   const exact = { ...observed, observations: [{ ...observed.observations[0], signatureVerified: true }, ...observed.observations.slice(1)] }
   assert.equal(requestsVerdict(exact).status, 'workflow-passed')
+  const unattributed = [{ kind: 'page-error', detail: 'unknown origin' }]
+  const withFinding = requestsVerdict({ ...exact, health: { ...exact.health, unattributed } })
+  assert.equal(withFinding.status, 'workflow-passed-with-unattributed-findings')
+  assert.deepEqual(withFinding.health?.unattributed, unattributed)
 })
 
 test('a broadcast operation fails the run even when the workflow claims to pass', () => {

@@ -19,6 +19,7 @@ function lifecycleCounterexamples(check: typeof lifecycleVerdict) {
   for (const duplicate of [false, true])
   for (const dappHealthy of [true, false])
   for (const healthy of [true, false])
+  for (const attributed of [true, false])
   for (const contract of [true, false])
   for (const statistics of [true, false])
   for (const complete of [true, false]) {
@@ -28,11 +29,12 @@ function lifecycleCounterexamples(check: typeof lifecycleVerdict) {
       signingTypeContract: { expected: 'micheline', observed: contract ? 'micheline' : null },
       health: {
         scope: 'post-onboarding',
+        unattributed: attributed || index !== count - 1 ? [] : [{ kind: 'console-error', detail: 'third origin' }],
         dapp: dappHealthy ? clean : { ...clean, status: 'failed', findings: ['pageerror'] },
         wallet: healthy ? clean : { ...clean, status: 'degraded', findings: ['HTTP error'] }
       }
     }))
-    const expected = count === 3 && !duplicate && dappHealthy && healthy && contract && statistics && complete
+    const expected = count === 3 && !duplicate && dappHealthy && healthy && attributed && contract && statistics && complete
     let passed = false
     try { passed = check(values, statistics ? stats : { ...stats, skipped: 1 }).status === 'workflow-passed' } catch {}
     if (passed !== expected) counterexamples++
@@ -73,6 +75,7 @@ function graphCounterexamples(check: typeof validateGraph) {
 assert.equal(lifecycleCounterexamples(lifecycleVerdict), 0)
 assert.equal(graphCounterexamples(validateGraph), 0)
 const controls = [
+  { file: 0, before: 'const unattributedErrors = attempts.some(value => value.health.unattributed.length > 0)', after: 'const unattributedErrors = false', kind: 'lifecycle', name: 'ignored unattributed health' },
   { file: 0, before: "const dappErrors = attempts.some(value => value.health.dapp.status !== 'clean')", after: 'const dappErrors = false', kind: 'lifecycle', name: 'ignored dapp health' },
   { file: 0, before: "const contractErrors = attempts.some(value => value.signingTypeContract.observed !== value.signingTypeContract.expected)", after: 'const contractErrors = false', kind: 'lifecycle', name: 'ignored signing contract' },
   { file: 0, before: "const walletErrors = attempts.some(value => value.health.wallet.status !== 'clean')", after: 'const walletErrors = false', kind: 'lifecycle', name: 'ignored wallet health' },
