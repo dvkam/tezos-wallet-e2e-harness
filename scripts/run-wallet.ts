@@ -11,9 +11,8 @@ import { kukaiHostedOrigin } from '../lib/kukai-hosted-origin.mjs'
 import { kukaiTezboxKind } from '../lib/kukai-tezbox.mjs'
 import { cleanupOwnedBrowsers } from './adapter-cleanup.ts'
 import { publishAdapterResult } from './adapter-publication.ts'
-import { parseRunArgs, prepareWorkspace, sha256, type ConsumerLane } from './consumer-workspace.ts'
+import { parseRepeatCount, parseRunArgs, prepareWorkspace, sha256, type ConsumerLane } from './consumer-workspace.ts'
 import type { RunReport, RunStatus } from './run-report.ts'
-import { parseRepeatCount } from './verdict-core.ts'
 
 const sourceRoot = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
 const adapterTargets = ['kukai', 'kukai-hosted', 'kukai-tezbox', 'umami'] as const

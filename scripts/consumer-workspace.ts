@@ -21,6 +21,14 @@ export function parseRunArgs(args: readonly string[]) {
   if (!Object.hasOwn(laneVersions, lane)) throw new Error('Unknown consumer lane: ' + lane)
   return { mode, lane: lane as ConsumerLane }
 }
+export function parseRepeatCount(raw: string | undefined, fallback = 3): number {
+  if (raw === undefined || raw.trim() === '') return fallback
+  const value = Number(raw)
+  if (!Number.isInteger(value) || value < 1) {
+    throw new Error(`Invalid repeat count: ${raw} (expected a positive integer)`)
+  }
+  return value
+}
 export const sha256 = (data: string | Uint8Array) => createHash('sha256').update(data).digest('hex')
 
 // These directories contain the runnable harness. Never snapshot .env files, profiles or reports.

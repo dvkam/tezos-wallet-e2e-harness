@@ -1,6 +1,6 @@
 import { defineConfig } from '@playwright/test'
 import path from 'node:path'
-import { parseRepeatCount } from './scripts/verdict-core.ts'
+import { parseRepeatCount } from './scripts/consumer-workspace.ts'
 
 const report = process.env.WALLET_REPORT_DIR
 const hosted = process.env.KUKAI_DISTRIBUTION === 'hosted'

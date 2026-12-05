@@ -1,6 +1,6 @@
 import { defineConfig } from '@playwright/test'
 import path from 'node:path'
-import { parseRepeatCount } from './scripts/verdict-core.ts'
+import { parseRepeatCount } from './scripts/consumer-workspace.ts'
 
 const reportDirectory = process.env.TEMPLE_REPORT_DIR ?? 'reports/exploratory'
 const repeats = parseRepeatCount(process.env.WALLET_REPEATS ?? process.env.TEMPLE_REPEATS, 3)
