@@ -3,6 +3,7 @@ import { TezosToolkit } from '@taquito/taquito'
 import { createTempleWallet, createP2PWallet } from './temple-wallet'
 import { NetworkType, SigningType } from '@ecadlabs/beacon-types'
 import { createMainnetApi } from './mainnet-ui'
+import { createDefaultPickerApi } from './beacon-picker-ui'
 import { bindUi } from './ui-binding'
 
 const config = parseConsumerConfig(new URLSearchParams(location.search))
@@ -43,6 +44,8 @@ const api = createMainnetApi({
   }),
   disconnect: () => wallet.disconnect(),
   activeAccount
-}, pairing, p2pPairing, umami ? receive => { receiveAcknowledgement = receive } : undefined)
+}, pairing, p2pPairing,
+  umami ? receive => { receiveAcknowledgement = receive } : undefined,
+  config.picker === 'default' ? createDefaultPickerApi(document) : undefined)
 bindUi(api, document)
 window.dappApi = api

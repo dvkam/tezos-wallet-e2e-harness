@@ -79,6 +79,30 @@ function propertyName(node: ts.Node) {
   }
 }
 
+test('default picker automation uses only the typed dApp API on dApp pages', () => {
+  for (const filename of ['e2e/default-picker-flow.ts', 'e2e/temple-picker.spec.ts']) {
+    const source = ts.createSourceFile(filename, readFileSync(filename, 'utf8'), ts.ScriptTarget.Latest, true)
+    function visit(node: ts.Node) {
+      const location = filename + ':' + (source.getLineAndCharacterOfPosition(node.getStart()).line + 1)
+      const name = propertyName(node)
+      if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
+        if (node.expression.getText(source) === 'app') {
+          assert.ok(['goto', 'evaluate', 'waitForFunction'].includes(name ?? ''), location + ': direct dApp page interaction')
+        }
+      }
+      if (filename.endsWith('default-picker-flow.ts')) {
+        assert.doesNotMatch(name ?? '', /^(?:locator|getBy\w+|click|fill|press|keyboard|mouse|tap|type|dispatchEvent|querySelector(?:All)?|getElementById)$/, location)
+        if (name === 'evaluate' || name === 'waitForFunction') {
+          const call = node.parent
+          assert.ok(ts.isCallExpression(call) && call.arguments[0]?.getText(source).includes('window.dappApi'), location)
+        }
+      }
+      ts.forEachChild(node, visit)
+    }
+    visit(source)
+  }
+})
+
 test('the DOM binder is the only source of event listeners and only invokes the API', () => {
   const listeners: string[] = []
   for (const path of readdirSync('src', { recursive: true, withFileTypes: true })) {
