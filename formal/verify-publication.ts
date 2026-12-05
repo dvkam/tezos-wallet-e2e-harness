@@ -17,6 +17,7 @@ function lifecycleCounterexamples(check: typeof lifecycleVerdict) {
   let counterexamples = 0
   for (const count of [0, 1, 2, 3, 4])
   for (const duplicate of [false, true])
+  for (const dappHealthy of [true, false])
   for (const healthy of [true, false])
   for (const contract of [true, false])
   for (const statistics of [true, false])
@@ -26,11 +27,12 @@ function lifecycleCounterexamples(check: typeof lifecycleVerdict) {
       steps: complete ? [...lifecycleSteps] : [],
       signingTypeContract: { expected: 'micheline', observed: contract ? 'micheline' : null },
       health: {
-        scope: 'post-onboarding', dapp: clean,
+        scope: 'post-onboarding',
+        dapp: dappHealthy ? clean : { ...clean, status: 'failed', findings: ['pageerror'] },
         wallet: healthy ? clean : { ...clean, status: 'degraded', findings: ['HTTP error'] }
       }
     }))
-    const expected = count === 3 && !duplicate && healthy && contract && statistics && complete
+    const expected = count === 3 && !duplicate && dappHealthy && healthy && contract && statistics && complete
     let passed = false
     try { passed = check(values, statistics ? stats : { ...stats, skipped: 1 }).status === 'workflow-passed' } catch {}
     if (passed !== expected) counterexamples++
@@ -40,18 +42,26 @@ function lifecycleCounterexamples(check: typeof lifecycleVerdict) {
 }
 function graphCounterexamples(check: typeof validateGraph) {
   let counterexamples = 0
+  const provenanceCases = [
+    { valid: true, fields: { resolved: 'https://registry.npmjs.org/@ecadlabs/beacon-dapp/-/beacon-dapp-4.8.5-ecad.tgz', integrity: 'sha512-control' } },
+    { valid: false, fields: {} },
+    { valid: false, fields: { resolved: 'https://registry.npmjs.org/@ecadlabs/beacon-dapp/-/beacon-dapp-4.8.5-ecad.tgz', integrity: 'sha1-weak' } },
+    { valid: false, fields: { resolved: 'https://registry.npmjs.org/sdk.tgz?x=1', integrity: 'sha512-control' } },
+    { valid: false, fields: { resolved: 'https://registry.npmjs.org/sdk.zip', integrity: 'sha512-control' } },
+    { valid: false, fields: { resolved: 'https://user@registry.npmjs.org/sdk.tgz', integrity: 'sha512-control' } }
+  ]
   for (const version of ['4.8.5-ecad', '4.8.4-ecad'])
-  for (const provenance of [true, false])
+  for (const provenance of provenanceCases)
   for (const extra of [true, false])
   for (const missing of [true, false]) {
     const location = 'node_modules/@ecadlabs/beacon-dapp'
     const lock = { packages: { '': {}, [location]: {
       version: '4.8.5-ecad',
-      ...(provenance ? { resolved: 'https://registry.npmjs.org/sdk.tgz', integrity: 'sha512-control' } : {})
+      ...provenance.fields
     } } }
     const inventory = missing ? [] : [{ path: location, name: '@ecadlabs/beacon-dapp', version }]
     if (extra) inventory.push({ path: 'node_modules/extra', name: 'extra', version: '1.0.0' })
-    const expected = version === '4.8.5-ecad' && provenance && !extra && !missing
+    const expected = version === '4.8.5-ecad' && provenance.valid && !extra && !missing
     // With no package present, version and provenance don't alter the missing-package rejection.
     let accepted = false
     try { check(lock, inventory); accepted = true } catch {}
@@ -63,12 +73,15 @@ function graphCounterexamples(check: typeof validateGraph) {
 assert.equal(lifecycleCounterexamples(lifecycleVerdict), 0)
 assert.equal(graphCounterexamples(validateGraph), 0)
 const controls = [
+  { file: 0, before: "const dappErrors = attempts.some(value => value.health.dapp.status !== 'clean')", after: 'const dappErrors = false', kind: 'lifecycle', name: 'ignored dapp health' },
   { file: 0, before: "const contractErrors = attempts.some(value => value.signingTypeContract.observed !== value.signingTypeContract.expected)", after: 'const contractErrors = false', kind: 'lifecycle', name: 'ignored signing contract' },
   { file: 0, before: "const walletErrors = attempts.some(value => value.health.wallet.status !== 'clean')", after: 'const walletErrors = false', kind: 'lifecycle', name: 'ignored wallet health' },
   { file: 0, before: 'if (!statistics.safeParse(stats).success)', after: 'if (false)', kind: 'lifecycle', name: 'ignored test statistics' },
   { file: 0, before: 'if (new Set(attempts.map(value => value.attempt)).size !== 3)', after: 'if (false)', kind: 'lifecycle', name: 'duplicate attempts accepted' },
   { file: 1, before: 'if (pkg.version !== expected.version)', after: 'if (false)', kind: 'graph', name: 'installed version mismatch accepted' },
-  { file: 1, before: "if (!expected.integrity || !expected.resolved?.startsWith('https://registry.npmjs.org/'))", after: 'if (false)', kind: 'graph', name: 'missing registry provenance accepted' }
+  { file: 1, before: "if (!expected.integrity || !expected.resolved?.startsWith('https://registry.npmjs.org/'))", after: 'if (false)', kind: 'graph', name: 'missing registry provenance accepted' },
+  { file: 1, before: "if (expected.integrity && !expected.integrity.startsWith('sha512-'))", after: 'if (false)', kind: 'graph', name: 'weak integrity accepted' },
+  { file: 1, before: 'if (expected.resolved && !isRegistryTarballUrl(expected.resolved))', after: 'if (false)', kind: 'graph', name: 'malformed tarball URL accepted' }
 ]
 for (const control of controls) {
   const original = before[control.file]
