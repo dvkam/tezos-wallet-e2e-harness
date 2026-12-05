@@ -79,7 +79,8 @@ export function umamiVerdict(values: unknown, stats: unknown) {
   }
   const workflow = reasons.length ? 'failed' : 'passed'
   const contractFindings = attempts.flatMap(attempt => [
-    attempt.signingTypeContract?.observed, ...attempt.signedRequests.map(request => request.signingType)
+    ...(attempt.signingTypeContract || attempt.workflow === 'passed' ? [attempt.signingTypeContract?.observed] : []),
+    ...attempt.signedRequests.map(request => request.signingType)
   ].filter(observed => observed !== 'micheline').map(observed => ({
     attempt: attempt.attempt, source: 'contract' as const, finding: { expected: 'micheline', observed: observed ?? null }
   })))

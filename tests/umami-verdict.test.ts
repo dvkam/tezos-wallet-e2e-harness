@@ -12,6 +12,13 @@ test('three incomplete Umami attempts remain diagnostic failures with their stag
   assert.equal(result.status, 'diagnostic-failed')
   assert.equal(result.attempts.length, 3)
   assert.equal(result.attempts[1]?.stage, 'recovery-after-signing-rejection')
+  assert.deepEqual(result.findings.protocol, [])
+  const observed = attempts.map(attempt => attempt.attempt === 1 ? {
+    ...attempt, signingTypeContract: { expected: 'micheline', observed: null }
+  } : attempt)
+  assert.deepEqual(umamiVerdict(observed, { expected: 0, unexpected: 3, skipped: 0, flaky: 0 }).findings.protocol, [{
+    attempt: 1, source: 'contract', finding: { expected: 'micheline', observed: null }
+  }])
 })
 import {completeAttempts,passedStats} from './umami-fixture.ts'
 test('completed evidence passes only with independent signatures and exact identity',()=>{
