@@ -37,13 +37,13 @@ export const readRpc: RpcRead = async (rpc, path) => {
 }
 export async function proveShadownet(value: unknown, get: RpcRead = readRpc, now = Date.now()) {
   const config = parseShadownetRpcs(value)
-  const providers = [config.primaryRpc, config.observerRpc]
+  const readBoth = <T>(read: (rpc: string) => Promise<T>) => Promise.all([read(config.primaryRpc), read(config.observerRpc)])
   const checked: RpcRead = async (rpc, path) => {
     try { return await get(rpc, path) }
     catch { throw new NetworkProofError('rpc-unavailable') }
   }
   try {
-    const heads = await Promise.all(providers.map(async rpc => {
+    const heads = await readBoth(async rpc => {
       const [id, genesis, header] = await Promise.all([
         checked(rpc, '/chains/main/chain_id'),
         checked(rpc, '/chains/main/blocks/0/hash'),
@@ -54,15 +54,15 @@ export async function proveShadownet(value: unknown, get: RpcRead = readRpc, now
       const age = now - Date.parse(parsed.timestamp)
       if (age > 600_000 || age < -60_000) throw new NetworkProofError('stale-head')
       return { rpc, ...parsed }
-    }))
+    })
     const level = Math.min(...heads.map(head => head.level)) - 2
     if (level < 1) throw new NetworkProofError('rpc-invalid-response')
-    const hashes = await Promise.all(providers.map(async rpc =>
-      hashSchema.parse(await checked(rpc, '/chains/main/blocks/' + level + '/hash'))))
+    const hashes = await readBoth(async rpc =>
+      hashSchema.parse(await checked(rpc, '/chains/main/blocks/' + level + '/hash')))
     if (hashes[0] !== hashes[1]) throw new NetworkProofError('provider-disagreement')
     const hash = hashes[0]
-    const headers = await Promise.all(providers.map(async rpc =>
-      headerSchema.parse(await checked(rpc, '/chains/main/blocks/' + hash + '/header'))))
+    const headers = await readBoth(async rpc =>
+      headerSchema.parse(await checked(rpc, '/chains/main/blocks/' + hash + '/header')))
     if (headers.some(header => header.level !== level || header.timestamp !== headers[0].timestamp)) {
       throw new NetworkProofError('provider-disagreement')
     }

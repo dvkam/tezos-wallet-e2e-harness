@@ -19,7 +19,7 @@ test('rejects a changed requested payload', () => {
 })
 test('rejects a changed signature with a valid checksum', () => {
   const bytes = bs58check.decode(signature)
-  bytes[bytes.length - 1] ^= 1
+  bytes[bytes.length - 1] = bytes[bytes.length - 1]! ^ 1
   assert.equal(verifySignature(payload, publicKey, bs58check.encode(bytes)), false)
 })
 test('rejects malformed encodings', () => {

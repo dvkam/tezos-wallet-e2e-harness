@@ -4,7 +4,7 @@ import path from 'node:path'
 import { createRequire } from 'node:module'
 import { z } from 'zod'
 import { validateGraph, validateBrowserVersion } from './consumer-graph.ts'
-import { laneVersions, sha256 } from './consumer-workspace.mjs'
+import { laneVersions, sha256 } from './consumer-workspace.ts'
 
 const [lane, destination, browser] = process.argv.slice(2)
 if (!lane || !Object.hasOwn(laneVersions, lane) || !destination) throw new Error('Expected lane and report destination')

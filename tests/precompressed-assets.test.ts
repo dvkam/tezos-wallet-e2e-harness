@@ -57,6 +57,7 @@ test('Vite emits sidecars and both previews negotiate compressed assets and reva
         const coldChunks = new Set(chunks.filter(chunk => chunk.isEntry).map(chunk => chunk.fileName))
         for (const name of coldChunks) {
           const chunk = bundle[name]
+          assert(chunk, 'Expected bundle chunk for ' + name)
           if (chunk.type === 'chunk') for (const imported of chunk.imports) coldChunks.add(imported)
         }
         for (const chunk of signClientChunks) assert(!coldChunks.has(chunk.fileName), 'No page should statically load SignClient')
@@ -78,7 +79,9 @@ test('Vite emits sidecars and both previews negotiate compressed assets and reva
   for (const image of images) {
     const bytes = await readFile(path.join(outDir, 'assets', image))
     assert(image.includes(createHash('sha256').update(bytes).digest('hex')))
-    imageFiles.set(image, { bytes, type: imageTypes[path.extname(image)] })
+    const type = imageTypes[path.extname(image)]
+    assert(type, 'Expected MIME type for ' + image)
+    imageFiles.set(image, { bytes, type })
   }
   assert(assets.includes('noise.txt'))
   assert(!assets.includes('noise.txt.br'))

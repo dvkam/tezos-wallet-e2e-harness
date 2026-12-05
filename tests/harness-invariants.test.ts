@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
-import { laneVersions } from '../scripts/consumer-workspace.mjs'
+import { laneVersions } from '../scripts/consumer-workspace.ts'
 
 const root = process.cwd()
 const readJson = (relative: string) => JSON.parse(readFileSync(path.join(root, relative), 'utf8'))

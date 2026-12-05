@@ -42,6 +42,7 @@ export async function launchUmami(outputDirectory: string) {
     if (!child.pid) throw new Error('Umami did not start an owned process')
     const state = await processIdentity(child.pid)
     if (!state) { if (allowExited) return; throw new Error('Umami process exited before ownership was recorded') }
+    if (!state.startTicks) throw new Error('Umami process start time is missing')
     ledger.processes.push({ pid: child.pid, startTicks: state.startTicks })
     await saveLedger()
   }
