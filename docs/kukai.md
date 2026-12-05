@@ -110,6 +110,8 @@ also checks chain ID and genesis before showing a permission or transfer
 approval, and stops the upstream wallet's HTTP retry logic for injection.
 There is no runtime RPC rewrite. The harness gateway binds only to loopback,
 opens for one wallet injection immediately before approval, and cannot rearm.
+The Kukai injection must carry the wallet server's browser `Origin`; using
+the wallet's RPC path from the dApp cannot consume the slot.
 The variant's limited local indexer adapter supplies RPC-backed account
 balances and empty contract, token, and activity lists; activity and tokens
 are not under test. The transfer oracle does not use the adapter.
@@ -165,7 +167,55 @@ The result (`reports/kukai-tezbox-transfer-1Vl5wa`) was `1 failed`
 `transferStatus: not-proven`. dApp health was clean; the wallet and RPC
 reported the same categories of SignalR and relay DNS findings as stable.
 No findings were unattributed and the evidence secret scan passed. The
-missing responses do not establish why the wallet proof did not arrive.
+original run did not save a browser trace, so it does not establish why
+the wallet proof did not arrive. The retained gateway log confirms there
+were no wallet chain ID or genesis requests for that transfer; this was
+not just a missed browser response assertion.
+
+The harness was waiting for the dApp's rejection but not for Kukai to
+finish clearing the rejected operation. Kukai sends the rejection before
+clearing `externalRequest`, and drops a new Beacon request if that state
+is still set. Closing the dialog alone does not establish that the state
+is clear. The runner now waits for Kukai to remove `app-operations`,
+which is mounted only while `externalRequest` is set, before sending the
+next request. The runner saves a private trace from after onboarding through
+the network proof, stopping before the password is entered.
+
+The candidate diagnostic run with that synchronization
+(`reports/kukai-tezbox-transfer-EQWhah`; `1 failed`, exit 1) still timed out
+after 60 seconds with no injection. The old operation component was gone
+before the next request. Both dApp proofs returned HTTP 200, but the dApp
+displayed `rate limit reached` and no Matrix send or wallet proof RPC
+followed. The locked Beacon candidate enforces two requests per five seconds
+before transport dispatch. The harness asked for permission, a rejected
+transfer, and an approved transfer inside that window. The runner now uses
+the existing Beacon request pacer, counting from request completion, before
+sending the third request. No SDK or wallet build was changed, and no retry,
+resubmission, or proof timeout extension was added.
+
+After pacing, candidate (`reports/kukai-tezbox-transfer-WWOGE1`) printed
+`1 passed (1.0m)`. All 12 network proofs passed. Rejection returned
+`ABORTED_ERROR`, with no injection or balance change. One wallet POST
+returned HTTP 200, and operation
+`oodRJvuiJ3EgU6z8pvtiTyfgVVCWz39AxjjkUjws1VhH6Rz5xz5` applied at level 12
+from `tz1TribV9kEqB4s6gyhduFhhx3bWf11riJqh` to
+`tz1aSkwEot3L2kmUvcoxzjMomb9mvBNuzFK6`. The recipient balance rose from
+50,000,000,000 to 50,000,100,000 mutez. The exit was 1
+(`workflow-passed-with-health-findings`, `transferStatus: applied`).
+dApp health was clean; the wallet relay DNS and local SignalR findings
+remained, with none unattributed. The evidence secret scan passed.
+
+The stable rerun (`reports/kukai-tezbox-transfer-YYHXIt`) also printed
+`1 passed (1.0m)` and exited 1 with
+`workflow-passed-with-health-findings` and `transferStatus: applied`.
+All 12 network proofs passed. Rejection injected nothing and left the
+balance unchanged. One wallet POST returned HTTP 200, and operation
+`opLFZvKYQBqUFn7HttuANmLYsxmnezmNmRgNaFmK54nLvdgbmEE` applied at level 12
+from `tz1fKMnBGqBHAMopk8J2CspdZJnja3wy9idL` to the same recipient, whose
+balance rose from 50,000,000,000 to 50,000,100,000 mutez. dApp health was
+clean; the same wallet and RPC finding categories remained, with none
+unattributed. The evidence secret scan passed. Both paced runs used zero
+retries and verified the same variant manifest before and after.
 
 Shadownet is blocked by lifecycle health and the absence of a dedicated funded
 test signer. The public fixture must not be funded or used for live transfers.
