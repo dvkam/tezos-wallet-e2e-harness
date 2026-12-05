@@ -1,0 +1,113 @@
+import { chromium, expect, type Browser, type BrowserContext, type Locator, type Page } from '@playwright/test'
+import { attachPageHealth } from '../sandbox-health.ts'
+import { createAttemptLog } from '../umami/attempt-log.ts'
+import { launchUmami, onboardUmami } from '../umami/driver.ts'
+import { umamiSteps } from '../../scripts/umami-verdict.ts'
+import type { WalletAction, WalletActionOptions, WalletAdapter, WalletAdapterSession } from '../wallet-adapter.ts'
+
+export type UmamiLaunchOptions = {
+  logPrefix: string
+  mnemonic: string
+  password: string
+  address: string
+  scope?: string
+}
+
+export type UmamiActionOptions = WalletActionOptions & {
+  awaitDialog?: (dialog: Locator) => Promise<void>
+  onDialogVisible?: (dialog: Locator) => Promise<void>
+}
+
+export interface UmamiAdapterSession extends WalletAdapterSession {
+  readonly walletHandle: Awaited<ReturnType<typeof launchUmami>>
+  readonly browser: Browser
+  readonly consumerContext: BrowserContext
+  readonly appPage: Page
+  readonly log: ReturnType<typeof createAttemptLog>
+  approve(action: WalletAction, options?: UmamiActionOptions): Promise<void>
+  reject(action: WalletAction, options?: UmamiActionOptions): Promise<void>
+}
+
+export const umamiAdapter: WalletAdapter<UmamiLaunchOptions, UmamiAdapterSession> = {
+  name: 'umami',
+  steps: umamiSteps,
+  async launch({ logPrefix, mnemonic, password, address, scope = 'after-CDP-attachment-including-onboarding' }) {
+    const log = createAttemptLog()
+    const externalEndpoints = new Set<string>()
+    const walletHandle = await launchUmami(logPrefix)
+    log.enter('consumer-startup')
+    const browser = await chromium.launch({ headless: false })
+    const consumerContext = await browser.newContext()
+    const appPage = await consumerContext.newPage()
+    const redact = (text: string) => walletHandle.redact(text)
+    attachPageHealth(appPage, detail => log.record('consumer', detail), {
+      redact,
+      onExternalEndpoint: endpoint => externalEndpoints.add(endpoint)
+    })
+    attachPageHealth(walletHandle.page, detail => log.record('wallet', detail), {
+      redact,
+      onExternalEndpoint: endpoint => externalEndpoints.add(endpoint)
+    })
+    walletHandle.protect(mnemonic, password)
+
+    async function handle(action: WalletAction, approve: boolean, options?: UmamiActionOptions) {
+      const dialog = walletHandle.page.getByRole('dialog')
+      await options?.awaitDialog?.(dialog)
+      await options?.onDialogVisible?.(dialog)
+      if (action === 'permission') {
+        await expect(dialog).toContainText(options?.expectedText ?? 'Umami lifecycle test')
+        if (approve) {
+          await dialog.getByRole('textbox', { name: 'address', exact: true }).fill(address)
+          await expect(dialog.getByTestId('selected-address-tile-' + address)).toBeVisible()
+          await dialog.getByRole('button', { name: 'Allow', exact: true }).click()
+        } else {
+          await dialog.getByRole('button', { name: 'Close', exact: true }).click()
+        }
+        return
+      }
+      if (approve) {
+        await options?.onBeforeUnlock?.()
+        try {
+          await dialog.getByTestId('password').fill(password)
+          await dialog.getByRole('button', { name: 'Sign', exact: true }).click()
+          await expect(dialog).toBeHidden()
+        } catch {
+          throw new Error('Umami signing unlock failed; capture was disabled')
+        }
+        await options?.onAfterUnlock?.()
+      } else {
+        await dialog.getByRole('button', { name: 'Close', exact: true }).click()
+      }
+    }
+
+    return {
+      wallet: 'umami',
+      walletHandle,
+      browser,
+      consumerContext,
+      appPage,
+      log,
+      artifact: walletHandle.artifact,
+      walletRuntimeVersion: walletHandle.version,
+      browserVersion: browser.version(),
+      async onboard() {
+        log.enter('onboarding')
+        await onboardUmami(walletHandle.page, mnemonic, password)
+      },
+      async pair(descriptor: string) {
+        await walletHandle.pair(descriptor)
+      },
+      approve: (action, options) => handle(action, true, options),
+      reject: (action, options) => handle(action, false, options),
+      health: () => ({ scope, dapp: log.health('consumer'), wallet: log.health('wallet') }),
+      externalEndpoints: () => [...externalEndpoints].sort(),
+      redact,
+      async close() {
+        const errors: unknown[] = []
+        try { await browser.close() } catch (error) { errors.push(error) }
+        try { await walletHandle.close() } catch (error) { errors.push(error) }
+        if (errors.length) throw errors[0]
+      }
+    }
+  }
+}

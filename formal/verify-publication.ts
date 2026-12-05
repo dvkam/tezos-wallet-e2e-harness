@@ -1,22 +1,56 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
-import { stripTypeScriptTypes } from 'node:module'
-import { lifecycleVerdict, lifecycleSteps } from '../scripts/lifecycle-verdict.ts'
+import { createRequire, stripTypeScriptTypes } from 'node:module'
+import { pathToFileURL } from 'node:url'
+import { lifecycleVerdict, lifecycleSteps, templeVerdictSpec } from '../scripts/lifecycle-verdict.ts'
 import { validateGraph } from '../scripts/consumer-graph.ts'
+import type { evaluateWalletVerdict } from '../scripts/verdict-core.ts'
 import baseline from '../baseline.json' with { type: 'json' }
+import fixture from '../fixtures/account.json' with { type: 'json' }
 
-const paths = ['scripts/lifecycle-verdict.ts', 'scripts/consumer-graph.ts']
+const paths = ['scripts/verdict-core.ts', 'scripts/lifecycle-verdict.ts', 'scripts/consumer-graph.ts']
 const before = await Promise.all(paths.map(name => readFile(name, 'utf8')))
 const hash = (text: string) => createHash('sha256').update(text).digest('hex')
+const require = createRequire(import.meta.url)
 const stats = { expected: 3, unexpected: 0, skipped: 0, flaky: 0 }
 const clean = { status: 'clean', findings: [], canceledRequests: [] }
+const validSignature = 'edsigu4QgRjMBRfXuoMVfXDpM8uoQcBaNnjRzeAwpbNCAsKjBKkMrFu6WLud8dATuCmffABZJdT8VvnNbUFWtR2bVuty9mSPN7k'
 let checked = 0
 
 // Exhaust the declared finite domain against the real production validator.
-function lifecycleCounterexamples(check: typeof lifecycleVerdict) {
+function buildAttempts(opts: {
+  count: number
+  duplicate: boolean
+  dappHealthy: boolean
+  healthy: boolean
+  attributed: boolean
+  contract: boolean
+  complete: boolean
+  signatureValid: boolean
+}) {
+  return Array.from({ length: opts.count }, (_, index) => ({
+    attempt: opts.duplicate ? 0 : index, workflow: 'passed',
+    steps: opts.complete ? [...lifecycleSteps] : [],
+    account: { address: fixture.address, publicKey: fixture.publicKey, network: 'mainnet' },
+    signed: {
+      requestedPayload: fixture.payload,
+      response: { signature: opts.signatureValid ? validSignature : 'invalid', signingType: opts.contract ? 'micheline' : null }
+    },
+    signingTypeContract: { expected: 'micheline', observed: opts.contract ? 'micheline' : null },
+    health: {
+      scope: 'post-onboarding',
+      unattributed: opts.attributed || index !== opts.count - 1 ? [] : [{ kind: 'console-error', detail: 'third origin' }],
+      dapp: opts.dappHealthy ? clean : { ...clean, status: 'failed', findings: ['pageerror'] },
+      wallet: opts.healthy ? clean : { ...clean, status: 'degraded', findings: ['HTTP error'] }
+    }
+  }))
+}
+
+function lifecycleCounterexamples(check: typeof lifecycleVerdict, full = true) {
   let counterexamples = 0
-  for (const count of [0, 1, 2, 3, 4])
+  const counts = full ? [0, 1, 2, 3, 4] : [2, 3]
+  for (const count of counts)
   for (const duplicate of [false, true])
   for (const dappHealthy of [true, false])
   for (const healthy of [true, false])
@@ -24,24 +58,19 @@ function lifecycleCounterexamples(check: typeof lifecycleVerdict) {
   for (const contract of [true, false])
   for (const statistics of [true, false])
   for (const complete of [true, false]) {
-    const values = Array.from({ length: count }, (_, index) => ({
-      attempt: duplicate ? 0 : index, workflow: 'passed',
-      steps: complete ? [...lifecycleSteps] : [],
-      signingTypeContract: { expected: 'micheline', observed: contract ? 'micheline' : null },
-      health: {
-        scope: 'post-onboarding',
-        unattributed: attributed || index !== count - 1 ? [] : [{ kind: 'console-error', detail: 'third origin' }],
-        dapp: dappHealthy ? clean : { ...clean, status: 'failed', findings: ['pageerror'] },
-        wallet: healthy ? clean : { ...clean, status: 'degraded', findings: ['HTTP error'] }
+    const sigValues = (count === 3 && !duplicate && dappHealthy && healthy && attributed && contract && statistics && complete)
+      ? [true, false]
+      : [true]
+    for (const signatureValid of sigValues) {
+      const values = buildAttempts({ count, duplicate, dappHealthy, healthy, attributed, contract, complete, signatureValid })
+      for (const artifact of [baseline.wallet.sha256, 'a'.repeat(64)]) {
+        const expected = count === 3 && !duplicate && dappHealthy && healthy && attributed && contract &&
+          statistics && complete && signatureValid && artifact === baseline.wallet.sha256
+        let passed = false
+        try { passed = check(values, statistics ? stats : { ...stats, skipped: 1 }, artifact).status === 'workflow-passed' } catch {}
+        if (passed !== expected) counterexamples++
+        checked++
       }
-    }))
-    for (const artifact of [baseline.wallet.sha256, 'a'.repeat(64)]) {
-      const expected = count === 3 && !duplicate && dappHealthy && healthy && attributed && contract &&
-        statistics && complete && artifact === baseline.wallet.sha256
-      let passed = false
-      try { passed = check(values, statistics ? stats : { ...stats, skipped: 1 }, artifact).status === 'workflow-passed' } catch {}
-      if (passed !== expected) counterexamples++
-      checked++
     }
   }
   return counterexamples
@@ -79,26 +108,44 @@ function graphCounterexamples(check: typeof validateGraph) {
 assert.equal(lifecycleCounterexamples(lifecycleVerdict), 0)
 assert.equal(graphCounterexamples(validateGraph), 0)
 const controls = [
-  { file: 0, before: 'const unattributedErrors = attempts.some(value => value.health.unattributed.length > 0)', after: 'const unattributedErrors = false', kind: 'lifecycle', name: 'ignored unattributed health' },
-  { file: 0, before: 'const dappErrors = findings.dapp.length > 0', after: 'const dappErrors = false', kind: 'lifecycle', name: 'ignored dapp health' },
-  { file: 0, before: 'const contractErrors = contractFindings.length > 0', after: 'const contractErrors = false', kind: 'lifecycle', name: 'ignored signing contract' },
-  { file: 0, before: 'const walletErrors = hasBlockingWalletFindings(findings)', after: 'const walletErrors = false', kind: 'lifecycle', name: 'ignored wallet health' },
-  { file: 0, before: ': !findings.baselineMatched ?', after: ': false ?', kind: 'lifecycle', name: 'ignored wallet artifact baseline' },
-  { file: 0, before: 'if (!statistics.safeParse(stats).success)', after: 'if (false)', kind: 'lifecycle', name: 'ignored test statistics' },
-  { file: 0, before: 'if (new Set(attempts.map(value => value.attempt)).size !== 3)', after: 'if (false)', kind: 'lifecycle', name: 'duplicate attempts accepted' },
-  { file: 1, before: 'if (pkg.version !== expected.version)', after: 'if (false)', kind: 'graph', name: 'installed version mismatch accepted' },
-  { file: 1, before: "if (!expected.integrity || !expected.resolved?.startsWith('https://registry.npmjs.org/'))", after: 'if (false)', kind: 'graph', name: 'missing registry provenance accepted' },
-  { file: 1, before: "if (expected.integrity && !expected.integrity.startsWith('sha512-'))", after: 'if (false)', kind: 'graph', name: 'weak integrity accepted' },
-  { file: 1, before: 'if (expected.resolved && !isRegistryTarballUrl(expected.resolved))', after: 'if (false)', kind: 'graph', name: 'malformed tarball URL accepted' }
-]
+  { file: 0, before: 'const unattributedErrors = attempts.some(item => (item.health?.unattributed?.length ?? 0) > 0)', after: 'const unattributedErrors = false', kind: 'core', name: 'ignored unattributed health' },
+  { file: 0, before: 'const dappErrors = findings.dapp.length > 0', after: 'const dappErrors = false', kind: 'core', name: 'ignored dapp health' },
+  { file: 0, before: 'const contractErrors = contractFindings.length > 0', after: 'const contractErrors = false', kind: 'core', name: 'ignored signing contract' },
+  { file: 0, before: 'const walletErrors = hasBlockingWalletFindings(findings)', after: 'const walletErrors = false', kind: 'core', name: 'ignored wallet health' },
+  { file: 0, before: ': !findings.baselineMatched ?', after: ': false ?', kind: 'core', name: 'ignored wallet artifact baseline' },
+  { file: 0, before: 'if (!statisticsSchema.safeParse(stats).success)', after: 'if (false)', kind: 'core', name: 'ignored test statistics' },
+  { file: 0, before: 'if (attemptIds.size !== expectedAttempts || attempts.some(item => item.attempt < 0 || item.attempt >= expectedAttempts))', after: 'if (false)', kind: 'core', name: 'duplicate attempts accepted' },
+  { file: 0, before: 'if (!verifySignature(expectedPayload, account.publicKey, record.signature))', after: 'if (false)', kind: 'core', name: 'invalid signature accepted' },
+  { file: 2, before: 'if (pkg.version !== expected.version)', after: 'if (false)', kind: 'graph', name: 'installed version mismatch accepted' },
+  { file: 2, before: "if (!expected.integrity || !expected.resolved?.startsWith('https://registry.npmjs.org/'))", after: 'if (false)', kind: 'graph', name: 'missing registry provenance accepted' },
+  { file: 2, before: "if (expected.integrity && !expected.integrity.startsWith('sha512-'))", after: 'if (false)', kind: 'graph', name: 'weak integrity accepted' },
+  { file: 2, before: 'if (expected.resolved && !isRegistryTarballUrl(expected.resolved))', after: 'if (false)', kind: 'graph', name: 'malformed tarball URL accepted' }
+] as const
 for (const control of controls) {
   const original = before[control.file]
   assert.ok(original && original.includes(control.before), 'Mutation no longer matches current source: ' + control.name)
-  const javascript = stripTypeScriptTypes(original.replace(control.before, control.after)
-    .replace("'zod'", JSON.stringify(import.meta.resolve('zod')))
-    .replace("'./ambient-findings.ts'", JSON.stringify(new URL('../scripts/ambient-findings.ts', import.meta.url).href)))
+  const mutated = original.replace(control.before, control.after)
+    .replace("from 'zod'", 'from ' + JSON.stringify(pathToFileURL(require.resolve('zod')).href))
+    .replace("import fixture from '../fixtures/account.json' with { type: 'json' }", 'const fixture = ' + JSON.stringify(fixture))
+    .replace("from '../lib/oracle.ts'", 'from ' + JSON.stringify(new URL('../lib/oracle.ts', import.meta.url).href))
+    .replace("from './ambient-findings.ts'", 'from ' + JSON.stringify(new URL('../scripts/ambient-findings.ts', import.meta.url).href))
+  const javascript = stripTypeScriptTypes(mutated)
   const changed = await import('data:text/javascript;base64,' + Buffer.from(javascript).toString('base64'))
-  const failures = control.kind === 'graph' ? graphCounterexamples(changed.validateGraph) : lifecycleCounterexamples(changed.lifecycleVerdict)
+  let failures: number
+  if (control.kind === 'graph') {
+    failures = graphCounterexamples(changed.validateGraph)
+  } else {
+    const mutatedEvaluate: typeof evaluateWalletVerdict = changed.evaluateWalletVerdict
+    const mutatedLifecycle: typeof lifecycleVerdict = (values, runStats, artifactSha256, expectedAttempts) => {
+      const result = mutatedEvaluate(templeVerdictSpec, values, runStats, {
+        artifactSha256,
+        ...(expectedAttempts !== undefined ? { expectedAttempts } : {})
+      })
+      if (result.status === 'diagnostic-failed') throw new Error(result.reasons.join('; '))
+      return result
+    }
+    failures = lifecycleCounterexamples(mutatedLifecycle, false)
+  }
   assert.ok(failures > 0, 'Verification missed broken variant: ' + control.name)
   console.log(control.name + ': detected ' + failures + ' counterexamples')
 }

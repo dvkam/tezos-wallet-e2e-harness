@@ -12,6 +12,13 @@ import { requestsVerdict } from '../scripts/requests-verdict.ts'
 import { sandboxVerdict } from '../scripts/sandbox-verdict.ts'
 import { sandboxChain } from '../src/sandbox-chain.ts'
 import baseline from '../baseline.json' with { type: 'json' }
+import fixture from '../fixtures/account.json' with { type: 'json' }
+
+const validAccount = { address: fixture.address, publicKey: fixture.publicKey, network: 'mainnet' }
+const validSigned = {
+  requestedPayload: fixture.payload,
+  response: { signature: 'edsigu4QgRjMBRfXuoMVfXDpM8uoQcBaNnjRzeAwpbNCAsKjBKkMrFu6WLud8dATuCmffABZJdT8VvnNbUFWtR2bVuty9mSPN7k', signingType: 'micheline' }
+}
 
 const hash = 'a'.repeat(64)
 const packages = [{ path: 'node_modules/demo', name: 'demo', version: '1.0.0', resolved: 'registry demo', integrity: 'sha512-demo' }]
@@ -78,7 +85,7 @@ test('declares the complete matrix for each platform and retains missing and blo
 test('reuses lifecycle proof and rejects hosted, cross-graph or skipped attempts', () => {
   const { result, graph } = runner('lifecycle')
   const lifecycleAttempts = [0, 1, 2].map(attempt => ({
-    attempt, workflow: 'passed', steps: lifecycleSteps, health, signingTypeContract: { expected: 'micheline', observed: 'micheline' }
+    attempt, workflow: 'passed', steps: lifecycleSteps, account: validAccount, signed: validSigned, health, signingTypeContract: { expected: 'micheline', observed: 'micheline' }
   }))
   const lifecycle = lifecycleVerdict(lifecycleAttempts, result.stats, result.wallet.sha256)
   function row(overrides: object = {}, attestation = graph, artifact: unknown = lifecycleAttempts) {
@@ -106,7 +113,7 @@ test('a diagnostic row cannot invalidate a required report by referencing its di
   const requests = { ...entry('requests'), directory: lifecycle.directory }
   const { result, graph } = runner('lifecycle')
   const lifecycleAttempts = [0, 1, 2].map(attempt => ({
-    attempt, workflow: 'passed', steps: lifecycleSteps, health, signingTypeContract: { expected: 'micheline', observed: 'micheline' }
+    attempt, workflow: 'passed', steps: lifecycleSteps, account: validAccount, signed: validSigned, health, signingTypeContract: { expected: 'micheline', observed: 'micheline' }
   }))
   const load = () => ({ result: { ...result, lifecycleAttempts, lifecycle: lifecycleVerdict(lifecycleAttempts, result.stats, result.wallet.sha256) }, graph, artifact: lifecycleAttempts })
   const report = releaseVerdict(plan, [lifecycle, requests], load)
@@ -127,7 +134,7 @@ test('release lifecycle retains accepted ambient findings and rejects new findin
   const endpoint = 'https://share.templewallet.com/v1/referrals-count'
   const evaluate = (detail: string) => {
     const lifecycleAttempts = [0, 1, 2].map(attempt => ({
-      attempt, workflow: 'passed', steps: lifecycleSteps,
+      attempt, workflow: 'passed', steps: lifecycleSteps, account: validAccount, signed: validSigned,
       health: attempt === 0 ? { ...health, wallet: {
         ...clean, status: 'degraded', findings: [{ kind: 'http-error', detail, endpoint, method: 'GET' }]
       } } : health,
@@ -239,7 +246,7 @@ function writeReportDir(mode: 'lifecycle' | 'requests', resultOverrides: object,
 
 test('loadReport reopens raw lifecycle measurement.json files and rejects tampering or missing attempts', () => {
   const attempts = [0, 1, 2].map(attempt => ({
-    attempt, workflow: 'passed', steps: lifecycleSteps, health, signingTypeContract: { expected: 'micheline', observed: 'micheline' }
+    attempt, workflow: 'passed', steps: lifecycleSteps, account: validAccount, signed: validSigned, health, signingTypeContract: { expected: 'micheline', observed: 'micheline' }
   }))
   const lifecycle = lifecycleVerdict(attempts, runner('lifecycle').result.stats, plan.pinnedWallet.sha256)
   const rawArtifacts = {

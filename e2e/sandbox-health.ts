@@ -1,10 +1,84 @@
-import type { BrowserContext, Request } from '@playwright/test'
+import type { BrowserContext, Page, Request } from '@playwright/test'
 
-type Finding = {
+export type HealthFinding = {
   kind: 'console-error' | 'page-error' | 'http-error' | 'request-failed' | 'request-canceled'
   detail: string
   endpoint?: string
   method?: string
+}
+type Finding = HealthFinding
+
+export type HealthSideSummary<TFinding = unknown> = {
+  status: 'clean' | 'failed' | 'degraded'
+  findings: TFinding[]
+  canceledRequests: TFinding[]
+}
+
+export type HealthSnapshot<TFinding = unknown> = {
+  scope: string
+  dapp: HealthSideSummary<TFinding>
+  wallet: HealthSideSummary<TFinding>
+  unattributed?: unknown[]
+  rpc?: HealthSideSummary<TFinding>
+}
+
+export function observeExternalEndpoints(target: BrowserContext | Page) {
+  const endpoints = new Set<string>()
+  target.on('request', request => {
+    const url = URL.parse(request.url())
+    if (url?.protocol === 'https:') endpoints.add(url.origin + url.pathname)
+  })
+  return () => [...endpoints].sort()
+}
+
+export function attachPageHealth(
+  page: Page,
+  record: (detail:
+    | { kind: 'pageerror' | 'console'; message: string; url?: string }
+    | { kind: 'http'; url: string; status: number; method?: string }
+    | { kind: 'network'; url: string; error: string | null; method?: string }
+  ) => void,
+  options: { redact?: (text: string) => string; onExternalEndpoint?: (endpoint: string) => void } = {}
+) {
+  const redact = options.redact ?? ((text: string) => text)
+  page.on('pageerror', error => {
+    record({ kind: 'pageerror', message: redact(error.message) })
+  })
+  page.on('console', message => {
+    if (message.type() !== 'error') return
+    const url = URL.parse(message.location().url)
+    record({
+      kind: 'console',
+      message: redact(message.text()),
+      ...(url ? { url: redact(url.origin + url.pathname) } : {})
+    })
+  })
+  page.on('response', response => {
+    if (response.status() < 400) return
+    const url = new URL(response.url())
+    record({
+      kind: 'http',
+      url: url.origin + url.pathname,
+      status: response.status(),
+      method: response.request().method()
+    })
+  })
+  page.on('requestfailed', request => {
+    const url = new URL(request.url())
+    record({
+      kind: 'network',
+      url: url.origin + url.pathname,
+      error: request.failure()?.errorText ?? null,
+      method: request.method()
+    })
+  })
+  if (options.onExternalEndpoint) {
+    const onEndpoint = options.onExternalEndpoint
+    page.on('request', request => {
+      const url = URL.parse(request.url())
+      if (url?.protocol === 'https:') onEndpoint(url.origin + url.pathname)
+    })
+  }
 }
 
 export function requestOrigin(request: Request): string | undefined {
@@ -88,7 +162,7 @@ export function observeSandboxHealth(context: BrowserContext, appOrigin: string,
     })
   })
 
-  function summarize(events: Finding[], failure: 'failed' | 'degraded') {
+  function summarize(events: Finding[], failure: 'failed' | 'degraded'): HealthSideSummary<Finding> {
     const findings = events.filter(event => event.kind !== 'request-canceled')
     const canceledRequests = events.filter(event => event.kind === 'request-canceled')
     return { status: findings.length ? failure : 'clean', findings, canceledRequests }

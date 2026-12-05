@@ -5,5 +5,5 @@ import type { RunReport } from './run-report.ts'
 export function publishAdapterResult(report: Pick<RunReport, 'status'>, interrupted: boolean, destination: string) {
   if (interrupted) report.status = 'interrupted'
   writeFileSync(destination, JSON.stringify(report, null, 2) + '\n')
-  return report.status === 'workflow-passed' ? 0 : 1
+  return report.status === 'workflow-passed' || report.status === 'harness-checks-passed' ? 0 : 1
 }
