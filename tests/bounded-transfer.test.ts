@@ -5,7 +5,11 @@ import path from 'node:path'
 import { test } from 'node:test'
 import ts from 'typescript'
 import { localForger } from '@taquito/local-forging'
+import blake from 'blakejs'
+import bs58check from 'bs58check'
+import nacl from 'tweetnacl'
 import { requireLiveTransfer, verifyAppliedTransfer, verifyTransferLimits } from '../lib/bounded-transfer.ts'
+import { deriveAddress } from '../lib/oracle.ts'
 import { openTransferJournal } from '../e2e/shadownet-journal.ts'
 import { createOneShotInjection } from '../e2e/shadownet-injection.ts'
 import { boundedTransferVerdict } from '../scripts/bounded-transfer-verdict.ts'
@@ -47,24 +51,35 @@ test('shared oracle rejects a bad reveal, unrelated operation, and excessive fee
 test('a timed-out submission retains its precomputed hash and cannot be retried', async () => {
   const directory = await mkdtemp(path.join(tmpdir(), 'transfer-journal-test-'))
   try {
-    const journal = await openTransferJournal(directory, plan.source)
-    const reservation = await journal.reserve(plan, publicKey, 42)
-    const gate = createOneShotInjection({ plan, publicKey, costPerByte: 250n, recordHash: reservation.recordHash })
+    const keys = nacl.sign.keyPair.fromSeed(new Uint8Array(32))
+    const signingKey = bs58check.encode(Uint8Array.from([13, 15, 37, 217, ...keys.publicKey]))
+    const source = deriveAddress(signingKey)
+    const planForSigner = { ...plan, source }
+    const journal = await openTransferJournal(directory, source)
+    const reservation = await journal.reserve(planForSigner, signingKey, 42)
+    const gate = createOneShotInjection({ plan: planForSigner, publicKey: signingKey, costPerByte: 250n, recordHash: reservation.recordHash })
     const unsigned = await localForger.forge({
-      branch, contents: [transaction as Parameters<typeof localForger.forge>[0]['contents'][number]]
+      branch, contents: [{ ...transaction, source }]
     })
-    const body = async () => JSON.stringify(unsigned + '00'.repeat(64))
+    const digest = blake.blake2b(Buffer.from('03' + unsigned, 'hex'), undefined, 32)
+    const signature = Buffer.from(nacl.sign.detached(digest, keys.secretKey)).toString('hex')
+    const body = async () => JSON.stringify(unsigned + signature)
     let submissions = 0
     const submit = async () => { submissions++; throw new Error('simulated RPC timeout') }
     await assert.rejects(gate.forward(body, submit), /Injection is not armed/)
     gate.arm()
-    await assert.rejects(gate.forward(body, submit), /simulated RPC timeout/)
+    await assert.rejects(gate.forward(async () => JSON.stringify(unsigned + '00'.repeat(64)), submit), /Invalid signed transfer/)
+    assert.equal((await journal.read()).hash, undefined)
+    const attempts = await Promise.allSettled([gate.forward(body, submit), gate.forward(body, submit)])
+    assert.deepEqual(attempts.map(attempt => attempt.status === 'rejected' && attempt.reason.message).sort(), [
+      'Injection is not armed or was already attempted', 'simulated RPC timeout'
+    ])
     await assert.rejects(gate.forward(body, submit), /already attempted/)
     assert.equal(submissions, 1)
     const entry = await journal.read()
     assert.equal(entry.status, 'pending')
     assert.match(entry.hash ?? '', /^o[1-9A-HJ-NP-Za-km-z]{50}$/)
-    await assert.rejects(journal.reserve(plan, publicKey, 43), /already has a Shadownet transfer journal/)
+    await assert.rejects(journal.reserve(planForSigner, signingKey, 43), /already has a Shadownet transfer journal/)
   } finally { await rm(directory, { recursive: true, force: true }) }
 })
 
