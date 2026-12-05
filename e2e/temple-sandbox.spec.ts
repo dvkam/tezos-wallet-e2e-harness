@@ -186,7 +186,7 @@ test(mode === 'network' ? 'Temple approves the custom Tezbox network' : 'Temple 
         workflow: workflowPassed ? 'passed' : 'failed',
         transfer: mode === 'network' ? 'not-run' : confirmedTransfer ? 'passed' : 'failed',
         health: health?.() ?? null,
-        browserVersion, chain, observed, rpc: sandbox?.calls, confirmedTransfer
+        sandboxRun: process.env.TEMPLE_SANDBOX_RUN_ID, browserVersion, chain, observed, rpc: sandbox?.calls, confirmedTransfer
       }, null, 2))
       if (context && tracing) await context.tracing.stop({ path: info.outputPath('trace.zip') })
       if (sandbox) {

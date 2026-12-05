@@ -22,6 +22,8 @@ xvfb-run -a npm run temple:requests -- --lane candidate
 npm run shadownet:preflight && xvfb-run -a npm run temple:shadownet:network -- --lane candidate
 ```
 
+For release qualification, [declare and evaluate the Temple release matrix](docs/release-matrix.md) rather than treating successful harness checks as a release pass.
+
 ## Non-negotiable safety rules
 
 - Never fund the public test account in `fixtures/account.json` on any public chain, and never use personal wallet profiles or keys.
