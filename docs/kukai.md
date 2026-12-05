@@ -42,17 +42,19 @@ had the same nine wallet findings. Keep this coverage diagnostic.
   the four remaining regions during fresh startup. Independent host lookups
   also failed for those four names; an Octez control resolved and the browser
   traces showed successful Octez logins and syncs.
-- **Unresolved: Beacon v3 disconnect envelope.** In all six traces,
+- **Attributed, fix unresolved: Beacon v3 disconnect envelope.** In all six traces,
   `TypeError: Cannot read properties of undefined (reading 'type')` occurred
   391–511 ms after the API disconnect action. The built wallet's stack is
   `main.7b183eb9632f11ed.js:1:1262632` (through `handleResponse` at
   `:1:1263261`), which is the embedded wallet SDK 4.8.0
   `WalletClient.connect` branch reading `typedMessage.message.type` for v3.
   Both dApp graphs' `Client.sendDisconnectToPeer` serialize `peer.version`
-  with a top-level `type` and no nested `message`, the leading explanation.
-  Traces do not contain the decrypted message at dispatch, so its sender and
-  shape were not confirmed directly. The error is not evidence that local
-  account clearing or the exact signature failed.
+  with a top-level `type` and no nested `message`. A separate instrumented
+  stable-lane run with the same wallet bytes paused in that handler and inspected
+  only three fields of the decrypted message:
+  `{"version":"3","type":"disconnect","hasMessage":false}`. The handler then
+  reported the same TypeError. The candidate trace was not instrumented. The
+  error is not evidence that local account clearing or the exact signature failed.
 
 The owners should first reproduce the retired-region probe in a matrix
 configuration test and the version-3 disconnect in a cross-SDK message contract
