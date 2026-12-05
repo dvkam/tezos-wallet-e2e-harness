@@ -90,7 +90,7 @@ export function installedGraphSha256(value: unknown): string {
   return createHash('sha256').update(JSON.stringify(packages.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0))).digest('hex')
 }
 
-const rpcCall = z.object({ status: z.number().int(), path: line, client: z.enum(['dapp', 'temple']), method: line })
+const rpcCall = z.object({ status: z.number().int(), path: line, client: z.enum(['dapp', 'temple', 'unknown']), method: line })
 const operationHash = z.string().regex(/^o[1-9A-HJ-NP-Za-km-z]{50}$/)
 const applied = z.object({
   hash: operationHash, receipt: z.object({ hash: operationHash, contents: z.array(z.object({
@@ -149,7 +149,7 @@ function workflowEvidence(row: Row, result: z.infer<typeof runnerResult>, artifa
     : confirmedTransfer ? receiptMatches && injections.length === 1 && injections[0].status === 200 &&
         injections[0].client === 'temple' && injections[0].method === 'POST' ? 'applied' : 'conflicting'
       : injections.length ? 'unresolved' : 'not-proven'
-  const rpcClean = chain && rpc.every(call => call.status >= 200 && call.status < 300) &&
+  const rpcClean = chain && rpc.every(call => call.client !== 'unknown' && call.status >= 200 && call.status < 300) &&
     ['temple', 'dapp'].every(client => rpc.some(call => call.client === client && call.method === 'GET' && call.path === '/chains/main/chain_id'))
   return {
     protocol: verdict.workflow, operation, rpc: rpcClean ? 'clean' : 'degraded',

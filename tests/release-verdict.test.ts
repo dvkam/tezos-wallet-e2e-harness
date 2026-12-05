@@ -20,7 +20,7 @@ const plan: ReleasePlan = {
 }
 const noLoad = () => assert.fail('Unexpected runner load')
 const clean = { status: 'clean', findings: [], canceledRequests: [] }
-const health = { scope: 'post-onboarding', dapp: clean, wallet: clean }
+const health = { scope: 'post-onboarding', dapp: clean, wallet: clean, unattributed: [] }
 const sandboxRun = 'aa61f857-b10b-4b87-8795-80450c6c4f8f'
 const operation = 'o' + 'a'.repeat(50)
 const injection = { client: 'temple', path: '/injection/operation', method: 'POST', status: 200 }
@@ -117,6 +117,10 @@ test('separates applied, conflicting and unresolved operations from health and R
   const degradedRpc = evaluate({ ...transfer, rpc: [...transfer.rpc, { ...rpc[0], status: 502 }] })
   assert.equal(degradedRpc.status, 'failed')
   assert.equal(degradedRpc.dimensions?.rpc, 'degraded')
+  const refusedRpc = evaluate({ ...transfer, rpc: [...transfer.rpc, { ...rpc[0], client: 'unknown', status: 404 }] })
+  assert.equal(refusedRpc.status, 'failed')
+  assert.equal(refusedRpc.dimensions?.rpc, 'degraded')
+  assert.equal(refusedRpc.dimensions?.operation, 'applied')
   const conflict = evaluate({ ...transfer, confirmedTransfer: { ...transfer.confirmedTransfer, hash: 'o' + 'b'.repeat(50) } })
   assert.equal(conflict.status, 'failed')
   assert.equal(conflict.dimensions?.operation, 'conflicting')
