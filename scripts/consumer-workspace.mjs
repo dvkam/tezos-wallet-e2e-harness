@@ -11,7 +11,8 @@ export const laneVersions = {
 }
 export function parseRunArgs(args) {
   const mode = args[0] ?? 'lifecycle'
-  if (!['lifecycle', 'network', 'transfer', 'check', 'shadownet-network', 'requests'].includes(mode)) throw new Error('Expected lifecycle, network, transfer, check, shadownet-network, or requests')
+  const modes = ['lifecycle', 'network', 'transfer', 'check', 'shadownet-network', 'requests', 'shadownet-control', 'shadownet-transfer']
+  if (!modes.includes(mode)) throw new Error('Expected a mode: ' + modes.join(', '))
   const rest = args.slice(1)
   if (rest.length && (rest.length !== 2 || rest[0] !== '--lane')) throw new Error('Use --lane stable|candidate|historical')
   const lane = rest[1] ?? 'stable'

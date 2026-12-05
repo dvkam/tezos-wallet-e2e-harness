@@ -4,6 +4,7 @@ import { z } from 'zod'
 import { captureFailure, fixture, launchTemple, onboard, templeProfile, traceStep } from './temple-browser'
 import { startTezbox } from './tezbox'
 import { verifyRecipientDelta } from './tezbox-transfer'
+import { verifyAppliedTransfer } from '../lib/bounded-transfer'
 import { sandboxChain, sandboxRpc } from '../src/sandbox-chain'
 
 import { observeSandboxHealth, requestOrigin } from './sandbox-health'
@@ -14,12 +15,6 @@ if (mode !== 'network' && mode !== 'transfer') throw new Error('Select the Templ
 const receiptSchema = z.object({
   hash: z.string(),
   contents: z.array(z.object({ kind: z.string() }).passthrough())
-})
-const transactionSchema = z.object({
-  source: z.string(),
-  destination: z.string(),
-  amount: z.string(),
-  metadata: z.object({ operation_result: z.object({ status: z.string() }) })
 })
 
 test(mode === 'network' ? 'Temple approves the custom Tezbox network' : 'Temple sends one Taquito transfer on Tezbox', async ({}, info) => {
@@ -149,22 +144,10 @@ test(mode === 'network' ? 'Temple approves the custom Tezbox network' : 'Temple 
           return undefined
         }, { timeout: 30_000 }).toBe(hash)
         if (!receipt) throw new Error('The sandbox did not include the operation')
-        const kinds = receipt.contents.map(content => content.kind)
-        expect(kinds).toEqual(kinds.length === 1 ? ['transaction'] : ['reveal', 'transaction'])
-        for (const reveal of receipt.contents.filter(content => content.kind === 'reveal')) {
-          expect(reveal).toMatchObject({
-            source: fixture.address, public_key: fixture.publicKey,
-            metadata: { operation_result: { status: 'applied' } }
-          })
-        }
-        const transactions = receipt.contents.filter(content => content.kind === 'transaction')
-        expect(transactions).toHaveLength(1)
-        expect(transactionSchema.parse(transactions[0])).toEqual({
-          source: fixture.address,
-          destination: sandboxChain.recipient,
-          amount: String(sandboxChain.amountMutez),
-          metadata: { operation_result: { status: 'applied' } }
-        })
+        verifyAppliedTransfer(receipt, hash, {
+          source: fixture.address, recipient: sandboxChain.recipient, amountMutez: sandboxChain.amountMutez,
+          maxFeeMutez: 0, maxBurnMutez: 0
+        }, fixture.publicKey)
         const balances = await verifyRecipientDelta(tezbox.rpc, nextLevel)
         expect(tezbox.calls.filter(call => call.path === '/injection/operation')).toEqual([
           { client: 'temple', method: 'POST', path: '/injection/operation', status: 200 }
