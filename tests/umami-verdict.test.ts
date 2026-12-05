@@ -25,6 +25,19 @@ test('reported success cannot replace missing or stale public signature evidence
   attempts[1]!.signedRequests[1]!.id='first'
   assert.equal(umamiVerdict(attempts,passedStats).status,'diagnostic-failed')
 })
+test('Umami requires matching fresh acknowledgements and responses for grants and rejections',()=>{
+  for (const change of [
+    (requests:ReturnType<typeof completeAttempts>[number]['beaconRequests'])=>{requests[0]!.responseId='stale'},
+    (requests:ReturnType<typeof completeAttempts>[number]['beaconRequests'])=>{requests[4]!.requestId=requests[4]!.responseId='first'},
+    (requests:ReturnType<typeof completeAttempts>[number]['beaconRequests'])=>{requests.pop()}
+  ]) {
+    const attempts=completeAttempts()
+    change(attempts[0]!.beaconRequests)
+    const result=umamiVerdict(attempts,passedStats)
+    assert.equal(result.status,'diagnostic-failed')
+    assert.ok(result.reasons.includes('Missing, mismatched, or stale Beacon request correlation'))
+  }
+})
 test('valid cryptography remains visible while metadata and wallet health keep acceptance non-green',()=>{
   const attempts=completeAttempts()
   attempts[0]!.signedRequests[0]!.signingType='missing'

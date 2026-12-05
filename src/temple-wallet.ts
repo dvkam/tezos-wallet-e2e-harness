@@ -35,12 +35,18 @@ export function createTempleWallet(
 }
 
 // The P2P descriptor is the public pairing link consumed by web and desktop wallets.
-export function createP2PWallet(name: string, network: Network): WalletConnection {
+export function createP2PWallet(
+  name: string, network: Network, onAcknowledgement?: (id: string) => void,
+  disableDefaultEvents = false
+): WalletConnection {
   const p2pPairing = createP2PPairing()
   const wallet = new BeaconWallet({
-    name, network, enableMetrics: false,
+    name, network, enableMetrics: false, disableDefaultEvents,
     eventHandlers: {
-      [BeaconEvent.PAIR_INIT]: { handler: data => p2pPairing.prepare(data.p2pPeerInfo) }
+      [BeaconEvent.PAIR_INIT]: { handler: data => p2pPairing.prepare(data.p2pPeerInfo) },
+      ...(onAcknowledgement ? {
+        [BeaconEvent.ACKNOWLEDGE_RECEIVED]: { handler: ({ message }) => onAcknowledgement(message.id) }
+      } : {})
     }
   })
   return { wallet, pairing: createTemplePairing(undefined), p2pPairing }
