@@ -172,11 +172,20 @@ function workflowEvidence(row: Extract<Row, { wallet: 'temple' }>, result: z.inf
     const verdict = lifecycleVerdict(artifact, result.stats, result.wallet.sha256)
     const consistent = isDeepStrictEqual(sortLifecycleAttempts(artifact), sortLifecycleAttempts(result.lifecycleAttempts)) &&
       isDeepStrictEqual(normalizeLifecycleVerdict(verdict), normalizeLifecycleVerdict(result.lifecycle))
+    const parsedAttempts = Array.isArray(verdict.attempts) ? verdict.attempts : []
+    const wallets = parsedAttempts.flatMap(attempt => {
+      const parsed = healthSide.safeParse((attempt as { health?: { wallet?: unknown } })?.health?.wallet)
+      return parsed.success ? [parsed.data] : []
+    })
+    const dapps = parsedAttempts.flatMap(attempt => {
+      const parsed = healthSide.safeParse((attempt as { health?: { dapp?: unknown } })?.health?.dapp)
+      return parsed.success ? [parsed.data] : []
+    })
     return {
-      protocol: verdict.findings.protocol.length ? 'failed' : 'passed',
+      protocol: verdict.workflow === 'failed' || verdict.findings.protocol.length ? 'failed' : 'passed',
       operation: 'not-applicable',
-      wallet: sideHealth(verdict.attempts.map(attempt => attempt.health.wallet)),
-      dapp: sideHealth(verdict.attempts.map(attempt => attempt.health.dapp)),
+      wallet: sideHealth(wallets),
+      dapp: sideHealth(dapps),
       rpc: 'not-applicable', status: verdict.status, consistent, findings: verdict.findings
     }
   }

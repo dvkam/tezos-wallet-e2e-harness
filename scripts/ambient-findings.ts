@@ -38,12 +38,14 @@ const capturedAttempt = z.object({
   }).nullish()
 })
 
-export function classifyCapturedFindings(name: 'temple' | 'kukai', values: unknown, templeDigest?: unknown) {
+export function classifyCapturedFindings(name: Wallet, values: unknown, templeDigest?: unknown) {
   const attempts = (Array.isArray(values) ? values : []).flatMap(value => {
     const parsed = capturedAttempt.safeParse(value)
     return parsed.success ? [{ ...parsed.data, health: parsed.data.health ?? null }] : []
   })
-  const artifacts = name === 'temple' ? [templeDigest] : attempts.map(value => recordOf(value.artifact).filesSha256)
+  const artifacts = name === 'temple' ? [templeDigest]
+    : name === 'kukai' ? attempts.map(value => recordOf(value.artifact).filesSha256)
+    : attempts.map(value => recordOf(value.artifact).archiveSha256)
   return classifyLifecycleFindings(name, artifacts, attempts)
 }
 

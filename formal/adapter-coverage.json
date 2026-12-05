@@ -2,14 +2,16 @@
   "cases": 134,
   "killedMutants": 6,
   "sourceSha256": {
-    "scripts/kukai-verdict.ts": "e0719cd4b6d3cd93cae75d8fd816f0ffc4d6e9bc4722193e2217fa6924723e47",
-    "scripts/run-adapter.ts": "dcec93e25fa8f7cd3f8c1b8d24364bd673cc74e1e56a797d43a66a1db70422ca",
-    "e2e/kukai.spec.ts": "a901a36dfb84b192a09726236734ab17d85c0e209e4333e9b1d23b655c0924bc",
+    "scripts/verdict-core.ts": "931d7a92720229b1d029e1b50eb21c580039404f4b0b6a000275af8d76b2d4a7",
+    "scripts/kukai-verdict.ts": "675370014a35d38b09706a3786107874a7892c79269855f5ad76cafbb144d092",
+    "scripts/run-wallet.ts": "8c38d0a26ed2cf5dff2357922eaaacd647f4d1feac777d7e575be4d507dd55c6",
+    "scripts/run-adapter.ts": "b8b09e23dccd16cd6c1ad866168f752cd5b8d182fe1406a334c70e0023b0149a",
+    "e2e/kukai.spec.ts": "67c067d6e57afecb3db26e92da8d699081ceedd3657ae2391b5768e19cd45576",
     "formal/AdapterPublication.tla": "7cca5faa42a4a5f5e926c5e45db9833aec9403f2d7b04e4263f4beb59a0ead41",
-    "scripts/adapter-publication.ts": "6e5ba42e0cd336ea6b95ef44ed51b76ded4678022262544f9e7d196810da24f8",
+    "scripts/adapter-publication.ts": "e75831cb3adb7c915cea0b15abbd1b958e9d9fd7fba5c16d5e03d0447006f7f1",
     "scripts/adapter-cleanup.ts": "252e9ba16769f1b730bb83bf1dea1b133c4e46e1f2d8ff6ace601335b98b1f73"
   },
-  "sourceRevision": "0d3e2a5b1b0932c8ea9d3b231daf27a1cc27f173",
+  "sourceRevision": "68d20bf0b47607b29690172b5e71306a8a32bf7a",
   "modelChecking": {
     "tool": "TLC2 2.19, revision 5a47802",
     "java": "Temurin21.0.13",

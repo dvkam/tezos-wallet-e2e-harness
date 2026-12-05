@@ -3,11 +3,15 @@ import { test } from 'node:test'
 import { lifecycleVerdict, lifecycleSteps, templeLifecycleReport } from '../scripts/lifecycle-verdict.ts'
 import { parseAmbientBaseline } from '../scripts/ambient-findings.ts'
 import baseline from '../baseline.json' with { type: 'json' }
+import fixture from '../fixtures/account.json' with { type: 'json' }
 
 const clean = { status: 'clean', findings: [], canceledRequests: [] }
+const validSignature = 'edsigu4QgRjMBRfXuoMVfXDpM8uoQcBaNnjRzeAwpbNCAsKjBKkMrFu6WLud8dATuCmffABZJdT8VvnNbUFWtR2bVuty9mSPN7k'
 export function attempt(index: number) {
   return {
     attempt: index, workflow: 'passed', steps: [...lifecycleSteps],
+    account: { address: fixture.address, publicKey: fixture.publicKey, network: 'mainnet' },
+    signed: { requestedPayload: fixture.payload, response: { signature: validSignature, signingType: 'micheline' } },
     signingTypeContract: { expected: 'micheline', observed: 'micheline' },
     health: { scope: 'post-onboarding', dapp: clean, wallet: clean, unattributed: [] }
   }
@@ -71,7 +75,7 @@ test('matches exact wallet findings without dropping raw evidence', () => {
   const result = check(values([http, duplicate]), stats)
   assert.equal(result.status, 'workflow-passed')
   assert.deepEqual(result.findings.ambientService.map(entry => [entry.finding, entry.baselined]), [[http, true], [duplicate, true]])
-  assert.deepEqual(result.attempts[0]?.health.wallet.findings, [http, duplicate])
+  assert.deepEqual(result.attempts[0]?.health?.wallet.findings, [http, duplicate])
   const newFinding = check(values([{ ...http, detail: '401' }]), stats)
   assert.equal(newFinding.status, 'workflow-passed-with-wallet-findings')
   assert.equal(newFinding.findings.ambientService[0]?.baselined, false)
@@ -84,4 +88,30 @@ test('matches exact wallet findings without dropping raw evidence', () => {
   assert.equal(changed.findings.ambientService[0]?.baselined, false)
   assert.notEqual(changed.status, 'workflow-passed')
   assert.equal(lifecycleVerdict(values([]), stats, 'a'.repeat(64)).status, 'workflow-passed-without-ambient-baseline')
+})
+
+test('verifies Temple signatures from recorded bytes and supports discriminated stepResults and custom repeat counts', () => {
+  const badSig = { ...attempt(0), signed: { requestedPayload: fixture.payload, response: { signature: 'edsigu0000', signingType: 'micheline' } } }
+  assert.throws(() => check([badSig, attempt(1), attempt(2)], stats), /signature verification failed/i)
+
+  const badPayload = { ...attempt(0), signed: { requestedPayload: fixture.payload + '00', response: { signature: validSignature, signingType: 'micheline' } } }
+  assert.throws(() => check([badPayload, attempt(1), attempt(2)], stats), /challenge bytes/i)
+
+  const withStepResults = [0, 1].map(index => {
+    const base = attempt(index)
+    return {
+      ...base,
+      stepResults: lifecycleSteps.map(step => ({ step, status: 'passed' as const }))
+    }
+  })
+  const twoAttemptStats = { expected: 2, unexpected: 0, skipped: 0, flaky: 0 }
+  assert.equal(lifecycleVerdict(withStepResults, twoAttemptStats, digest, 2).status, 'workflow-passed')
+
+  const failedStep = {
+    ...withStepResults[0],
+    stepResults: withStepResults[0]!.stepResults.map((entry, idx) =>
+      idx === 0 ? { step: entry.step, status: 'failed' as const, error: 'timeout' } : entry
+    )
+  }
+  assert.throws(() => lifecycleVerdict([failedStep, withStepResults[1]], twoAttemptStats, digest, 2), /steps/i)
 })

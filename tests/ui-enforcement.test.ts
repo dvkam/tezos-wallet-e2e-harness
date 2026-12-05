@@ -80,14 +80,14 @@ function propertyName(node: ts.Node) {
 }
 
 test('default picker automation uses only the typed dApp API on dApp pages', () => {
-  for (const filename of ['e2e/default-picker-flow.ts', 'e2e/temple-picker.spec.ts']) {
+  for (const filename of ['e2e/default-picker-flow.ts', 'e2e/temple-picker.spec.ts', 'e2e/temple.spec.ts']) {
     const source = ts.createSourceFile(filename, readFileSync(filename, 'utf8'), ts.ScriptTarget.Latest, true)
     function visit(node: ts.Node) {
       const location = filename + ':' + (source.getLineAndCharacterOfPosition(node.getStart()).line + 1)
       const name = propertyName(node)
       if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
         if (node.expression.getText(source) === 'app') {
-          assert.ok(['goto', 'evaluate', 'waitForFunction'].includes(name ?? ''), location + ': direct dApp page interaction')
+          assert.ok(['goto', 'evaluate', 'waitForFunction', 'reload', 'close', 'screenshot'].includes(name ?? ''), location + ': direct dApp page interaction')
         }
       }
       if (filename.endsWith('default-picker-flow.ts')) {

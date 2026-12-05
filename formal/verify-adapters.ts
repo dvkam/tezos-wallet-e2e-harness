@@ -6,14 +6,24 @@ import { tmpdir } from 'node:os'
 import { publishAdapterResult } from '../scripts/adapter-publication.ts'
 import { createHash } from 'node:crypto'
 import { createRequire, stripTypeScriptTypes } from 'node:module'
-import { kukaiVerdict } from '../scripts/kukai-verdict.ts'
+import { kukaiVerdict, kukaiVerdictSpec } from '../scripts/kukai-verdict.ts'
+import type { evaluateWalletVerdict } from '../scripts/verdict-core.ts'
 import { cleanKukaiAttempts, completeStats } from './kukai-fixture.ts'
+import fixture from '../fixtures/account.json' with { type: 'json' }
 
-const files = ['scripts/kukai-verdict.ts', 'scripts/run-adapter.ts', 'e2e/kukai.spec.ts',
-  'formal/AdapterPublication.tla', 'scripts/adapter-publication.ts', 'scripts/adapter-cleanup.ts']
+const files = [
+  'scripts/verdict-core.ts',
+  'scripts/kukai-verdict.ts',
+  'scripts/run-wallet.ts',
+  'scripts/run-adapter.ts',
+  'e2e/kukai.spec.ts',
+  'formal/AdapterPublication.tla',
+  'scripts/adapter-publication.ts',
+  'scripts/adapter-cleanup.ts'
+]
 const before = await Promise.all(files.map(file => readFile(file, 'utf8')))
-const [validator, runner, , , publisher] = before
-assert.ok(validator && runner && publisher, 'Missing adapter verification sources')
+const [verdictCore, , runner, , , , publisher] = before
+assert.ok(verdictCore && runner && publisher, 'Missing adapter verification sources')
 let cases = 0
 // Exhaust every subset of these seven independent evidence failures against the real validator.
 for (let mask = 0; mask < 128; mask++) {
@@ -32,32 +42,29 @@ for (let mask = 0; mask < 128; mask++) {
   cases++
 }
 const controls = [
-  ['attempts.some(value => value.health.unattributed.length > 0)', 'false', 'unattributed health',
-    () => { const v = cleanKukaiAttempts(); v[2].health.unattributed.push({kind:'console-error',detail:'control'}); return [v,completeStats] }],
-  ["if (!statistics.safeParse(stats).success)", 'if (false)', 'statistics',
+  ['const unattributedErrors = attempts.some(item => (item.health?.unattributed?.length ?? 0) > 0)', 'const unattributedErrors = false', 'unattributed health',
+    () => { const v = cleanKukaiAttempts(); v[2].health.unattributed.push({ kind: 'console-error', detail: 'control' }); return [v, completeStats] }],
+  ['if (!statisticsSchema.safeParse(stats).success)', 'if (false)', 'statistics',
     () => [cleanKukaiAttempts(), { ...completeStats, skipped: 1 }]],
-  ["if (new Set(attempts.map(value => value.attempt)).size !== 3)", 'if (false)', 'duplicate attempt',
+  ['if (attemptIds.size !== expectedAttempts || attempts.some(item => item.attempt < 0 || item.attempt >= expectedAttempts))', 'if (false)', 'duplicate attempt',
     () => { const v = cleanKukaiAttempts(); v[1].attempt = 0; return [v, completeStats] }],
-  ["!verifySignature(fixture.payload, attempt.account.publicKey, attempt.signed.response.signature)", 'false', 'signature',
+  ['if (!verifySignature(expectedPayload, account.publicKey, record.signature))', 'if (false)', 'signature',
     () => { const v = cleanKukaiAttempts(); v[0].signed.response.signature = 'invalid'; return [v, completeStats] }],
-  ['hasBlockingWalletFindings(findings)', 'false', 'wallet health',
-    () => { const v = cleanKukaiAttempts(); v[0].health.wallet.status = 'degraded'; v[0].health.wallet.findings.push({kind:'console-error',detail:'control'}); return [v,completeStats] }]
+  ['const walletErrors = hasBlockingWalletFindings(findings)', 'const walletErrors = false', 'wallet health',
+    () => { const v = cleanKukaiAttempts(); v[0].health.wallet.status = 'degraded'; v[0].health.wallet.findings.push({ kind: 'console-error', detail: 'control' }); return [v, completeStats] }]
 ] as const
+const require = createRequire(import.meta.url)
 for (const [needle, replacement, name, data] of controls) {
-  assert.ok(validator.includes(needle), 'Mutation source drift: ' + name)
-  // Resolve local imports while evaluating the actual validator with one guard removed.
-  const require = createRequire(import.meta.url)
-  const source: string = validator.replace(needle, replacement)
+  assert.ok(verdictCore.includes(needle), 'Mutation source drift: ' + name)
+  const source: string = verdictCore.replace(needle, replacement)
     .replace("from 'zod'", 'from ' + JSON.stringify(pathToFileURL(require.resolve('zod')).href))
-    .replace("import fixture from '../fixtures/account.json' with { type: 'json' }",
-      'const fixture = ' + JSON.stringify(cleanKukaiAttempts()[0].account).replace(/}$/, ',"payload":' + JSON.stringify(cleanKukaiAttempts()[0].signed.requestedPayload) + '}'))
-    .replace("from '../lib/oracle.ts'", "from " + JSON.stringify(new URL('../lib/oracle.ts', import.meta.url).href))
-    .replace("from './lifecycle-verdict.ts'", "from " + JSON.stringify(new URL('../scripts/lifecycle-verdict.ts', import.meta.url).href))
-    .replace("from './ambient-findings.ts'", "from " + JSON.stringify(new URL('../scripts/ambient-findings.ts', import.meta.url).href))
-  const module: { kukaiVerdict: typeof kukaiVerdict } =
+    .replace("import fixture from '../fixtures/account.json' with { type: 'json' }", 'const fixture = ' + JSON.stringify(fixture))
+    .replace("from '../lib/oracle.ts'", 'from ' + JSON.stringify(new URL('../lib/oracle.ts', import.meta.url).href))
+    .replace("from './ambient-findings.ts'", 'from ' + JSON.stringify(new URL('../scripts/ambient-findings.ts', import.meta.url).href))
+  const module: { evaluateWalletVerdict: typeof evaluateWalletVerdict } =
     await import('data:text/javascript;base64,' + Buffer.from(stripTypeScriptTypes(source)).toString('base64'))
   const [values, stats] = data()
-  assert.equal(module.kukaiVerdict(values, stats).status, 'workflow-passed', 'Mutation did not produce false acceptance: ' + name)
+  assert.equal(module.evaluateWalletVerdict(kukaiVerdictSpec, values, stats).status, 'workflow-passed', 'Mutation did not produce false acceptance: ' + name)
 }
 const directory = await mkdtemp(path.join(tmpdir(), 'adapter-publication-control-'))
 try {

@@ -1,5 +1,5 @@
-import { test, expect, chromium } from '@playwright/test'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { test, expect } from '@playwright/test'
+import { readFile, writeFile } from 'node:fs/promises'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import path from 'node:path'
@@ -7,13 +7,15 @@ import { z } from 'zod'
 import { InMemorySigner } from '@taquito/signer'
 import { generateMnemonic } from '@scure/bip39'
 import { wordlist } from '@scure/bip39/wordlists/english.js'
-import { observeSandboxHealth } from './sandbox-health'
+import { kukaiAdapter, type KukaiAdapterSession } from './adapters/kukai-adapter.ts'
 import { observeKukaiDeployment } from './kukai-hosted-evidence'
-import { onboard } from './kukai-onboard'
+import { createStepRecorder } from './wallet-adapter.ts'
 import { deriveAddress, verifySignature } from '../lib/oracle.ts'
 import { afterCleanup } from '../lib/after-cleanup.ts'
 import { kukaiHostedOrigin } from '../lib/kukai-hosted-origin.mjs'
 import type { MainnetApi } from '../src/mainnet-ui.ts'
+import type { StepResult } from '../scripts/verdict-core.ts'
+import type { HealthSnapshot } from './sandbox-health.ts'
 
 const fixture=z.object({mnemonic:z.string(),address:z.string(),publicKey:z.string(),payload:z.string()}).parse(JSON.parse(await readFile('fixtures/account.json','utf8')))
 const outcome=z.object({operation:z.string(),sequence:z.number(),status:z.enum(['pending','passed','rejected']),value:z.unknown().optional(),error:z.object({code:z.string().optional()}).optional()})
@@ -39,39 +41,34 @@ test('Kukai real P2P permission, signing and disconnect',async({},info)=>{
     await writeFile(info.outputPath('artifact.json'),await readFile(path.join(process.env.KUKAI_ARTIFACT_ROOT??path.join(process.env.WALLET_ARTIFACT_ROOT??'.artifacts','kukai'),'artifact.json')))
   }
   const account={address:identity.address,publicKey:identity.publicKey,network:'mainnet'}
-  const profile=await mkdtemp(path.join(profileRoot,'kukai-'))
-  const context=await chromium.launchPersistentContext(profile,{headless:false,channel:'chromium'}).catch(async(error:unknown)=>{
-    await rm(profile,{recursive:true,force:true})
-    throw error
-  })
-  context.setDefaultTimeout(25_000)
   const password='Kukai-Test-1!'+randomBytes(12).toString('hex')
-  const steps:string[]=[]
-  const deployment=hosted?observeKukaiDeployment(context,walletOrigin):undefined
-  let health: ReturnType<typeof observeSandboxHealth>|undefined
+  const recorder=createStepRecorder()
+  const session:KukaiAdapterSession=await kukaiAdapter.launch({
+    appOrigin,walletOrigin,profileRoot,password,identity,
+    expectedPayloadText:Buffer.from(fixture.payload.slice(12),'hex').toString('utf8')
+  })
+  const deployment=hosted?observeKukaiDeployment(session.context,walletOrigin):undefined
   type Measurement = {
     wallet:'kukai';picker:'p2p';attempt:number;workflow:'failed'|'passed';artifact:typeof artifact;distribution?:'hosted';
-    browserVersion:string|undefined;steps:string[];account?:unknown;
+    browserVersion:string|undefined;steps:string[];stepResults:StepResult[];account?:unknown;
     signed?:{requestedPayload:string;response:{signature:string;signingType?:unknown}};
     deployment?:Awaited<ReturnType<ReturnType<typeof observeKukaiDeployment>>>;
-    health?:ReturnType<ReturnType<typeof observeSandboxHealth>>;
+    health?:HealthSnapshot|null;
     phase?:string;secretScan?:{status:'passed'|'failed'}
   }
-  const measurement:Measurement={wallet:'kukai',picker:'p2p',attempt:info.repeatEachIndex,workflow:'failed',artifact,browserVersion:context.browser()?.version(),steps}
+  const measurement:Measurement={wallet:'kukai',picker:'p2p',attempt:info.repeatEachIndex,workflow:'failed',artifact,browserVersion:session.browserVersion,steps:[],stepResults:[]}
   if(hosted)measurement.distribution='hosted'
   let tracing=false
   let phase='onboarding'
   try{
-    const wallet=await context.newPage()
-    health=observeSandboxHealth(context,appOrigin,walletOrigin,'wallet-startup-and-post-onboarding')
-    await test.step('Import an independently derived HD account through Kukai UI',async()=>{
-      try{await onboard(wallet,password,walletOrigin,identity)}
-      catch(error){throw new Error('Kukai onboarding failed: '+String(error).replaceAll(password,'[redacted]').replaceAll(identity.mnemonic,'[seed omitted]'))}
+    await recorder.run(hosted?'onboarded disposable unfunded account':'onboarded public test account',async()=>{
+      await test.step('Import an independently derived HD account through Kukai UI',async()=>{
+        await session.onboard()
+      })
     })
-    steps.push(hosted?'onboarded disposable unfunded account':'onboarded public test account')
-    await context.tracing.start({screenshots:true,snapshots:true,sources:false})
+    await session.context.tracing.start({screenshots:true,snapshots:true,sources:false})
     tracing=true
-    const app=await context.newPage()
+    const app=await session.context.newPage()
     await app.goto(appOrigin+'/?picker=p2p&wallet=kukai')
     const ready=()=>app.waitForFunction(()=>window.dappApi?.page==='mainnet')
     const state=()=>app.evaluate(()=>window.dappApi?.getState())
@@ -99,89 +96,86 @@ test('Kukai real P2P permission, signing and disconnect',async({},info)=>{
       await expect.poll(async()=>(await state())?.p2pPairing?.descriptor,{timeout:45_000}).not.toBe(previous)
       const pairing=(await state())?.p2pPairing?.descriptor ?? ''
       expect(pairing.length).toBeGreaterThan(50)
-      await wallet.goto(walletOrigin+'/?type=tzip10&data='+encodeURIComponent(pairing))
-      const modal=wallet.locator('app-permission-request .kukai-modal')
+      await session.pair?.(pairing)
       phase='permission confirmation'
-      await expect(modal).toBeVisible({timeout:60_000})
-      await expect(modal).toContainText('Kukai lifecycle test')
-      await expect(modal).toContainText(identity.address.slice(0,5))
-      if(approve)await modal.getByRole('button',{name:'Connect',exact:true}).click()
-      else await modal.locator('.close').click()
-      await expect(modal).toBeHidden()
+      if(approve)await session.approve('permission')
+      else await session.reject('permission')
       return completed('permission',approve?'passed':'rejected')
     }
-    await test.step('Reject permission and preserve absent account',async()=>{
-      await permission(false)
+    await recorder.run('permission rejected; account remains absent',async()=>{
+      await test.step('Reject permission and preserve absent account',async()=>{
+        await permission(false)
+        await invoke('account')
+        expect((await completed('account','passed')).value).toBeNull()
+      })
+    })
+    await recorder.run('permission recovery; exact independent identity',async()=>{
+      await test.step('Approve permission and verify exact account',async()=>{
+        const permitted=(await permission(true)).value
+        expect(permitted).toEqual(account)
+        measurement.account=permitted
+        expect(deriveAddress(identity.publicKey)).toBe(identity.address)
+      })
+    })
+    await recorder.run('authorized account survives reload',async()=>{
+      phase='authorized reload'
+      await app.reload();await ready();sequence=0
       await invoke('account')
-      expect((await completed('account','passed')).value).toBeNull()
+      expect((await completed('account','passed')).value).toEqual(account)
     })
-    steps.push('permission rejected; account remains absent')
-    await test.step('Approve permission and verify exact account',async()=>{
-      const permitted=(await permission(true)).value
-      expect(permitted).toEqual(account)
-      measurement.account=permitted
-      expect(deriveAddress(identity.publicKey)).toBe(identity.address)
-    })
-    steps.push('permission recovery; exact independent identity')
-    phase='authorized reload'
-    await app.reload();await ready();sequence=0
-    await invoke('account')
-    expect((await completed('account','passed')).value).toEqual(account)
-    steps.push('authorized account survives reload')
     async function sign(approve:boolean){
       phase='signing confirmation'
       await invoke('sign')
-      const modal=wallet.locator('app-sign-expr .kukai-modal')
-      await expect(modal).toBeVisible({timeout:60_000})
-      await expect(modal.locator('textarea')).toHaveValue(Buffer.from(fixture.payload.slice(12),'hex').toString('utf8'))
-      if(approve){
-        // Trace snapshots must never contain password values or Playwright fill arguments.
-        await context.tracing.stop({path:info.outputPath('trace-before-unlock.zip')})
-        tracing=false
-        try{
-          await modal.getByPlaceholder('Password',{exact:true}).fill(password)
-          await modal.getByRole('button',{name:'Sign',exact:true}).click()
-          await expect(modal).toBeHidden()
-        }catch{throw new Error('Kukai signing unlock failed; secret-entry diagnostics intentionally omitted')}
-        await context.tracing.start({screenshots:true,snapshots:true,sources:false})
-        tracing=true
-      }else await modal.locator('.close').click()
-      await expect(modal).toBeHidden()
+      const unlockOptions={
+        onBeforeUnlock:async()=>{
+          // Trace snapshots must never contain password values or Playwright fill arguments.
+          await session.context.tracing.stop({path:info.outputPath('trace-before-unlock.zip')})
+          tracing=false
+        },
+        onAfterUnlock:async()=>{
+          await session.context.tracing.start({screenshots:true,snapshots:true,sources:false})
+          tracing=true
+        }
+      }
+      if(approve)await session.approve('sign',unlockOptions)
+      else await session.reject('sign')
       return completed('sign',approve?'passed':'rejected')
     }
-    const signed=z.object({requestedPayload:z.string(),response:z.object({signature:z.string(),signingType:z.unknown().optional()})}).parse((await sign(true)).value)
-    expect(signed.requestedPayload).toBe(fixture.payload)
-    expect(verifySignature(fixture.payload,identity.publicKey,signed.response.signature)).toBe(true)
-    expect(verifySignature(fixture.payload.slice(0,-2)+'00',identity.publicKey,signed.response.signature)).toBe(false)
-    measurement.signed=signed
-    steps.push('signature verified; changed-payload negative control rejected')
-    await sign(false)
-    await invoke('account');expect((await completed('account','passed')).value).toEqual(account)
-    steps.push('signing rejected; account preserved')
-    phase='disconnect'
-    await invoke('disconnect');expect((await completed('disconnect','passed')).value).toBeNull()
-    await app.reload();await ready();sequence=0
-    await invoke('account');expect((await completed('account','passed')).value).toBeNull()
-    steps.push('disconnect clears account across reload')
+    await recorder.run('signature verified; changed-payload negative control rejected',async()=>{
+      const signed=z.object({requestedPayload:z.string(),response:z.object({signature:z.string(),signingType:z.unknown().optional()})}).parse((await sign(true)).value)
+      expect(signed.requestedPayload).toBe(fixture.payload)
+      expect(verifySignature(fixture.payload,identity.publicKey,signed.response.signature)).toBe(true)
+      expect(verifySignature(fixture.payload.slice(0,-2)+'00',identity.publicKey,signed.response.signature)).toBe(false)
+      measurement.signed=signed
+    })
+    await recorder.run('signing rejected; account preserved',async()=>{
+      await sign(false)
+      await invoke('account');expect((await completed('account','passed')).value).toEqual(account)
+    })
+    await recorder.run('disconnect clears account across reload',async()=>{
+      phase='disconnect'
+      await invoke('disconnect');expect((await completed('disconnect','passed')).value).toBeNull()
+      await app.reload();await ready();sequence=0
+      await invoke('account');expect((await completed('account','passed')).value).toBeNull()
+    })
     await app.screenshot({path:info.outputPath('consumer.png')})
     if(!hosted)execFileSync(process.execPath,['scripts/kukai-artifact.mjs'],{encoding:'utf8'})
     measurement.workflow='passed'
   }catch(error){
     if(tracing){
-      for(const page of context.pages()){
+      for(const page of session.context.pages()){
         if(new URL(page.url()).origin===appOrigin)await page.screenshot({path:info.outputPath('failure-dapp.png')}).catch(()=>{})
       }
     }
     throw error
   }finally{
     await afterCleanup(async()=>{
-      try{if(tracing)await context.tracing.stop({path:info.outputPath('trace.zip')})}
-      finally{
-        try{await context.close()}
-        finally{await rm(profile,{recursive:true,force:true})}
-      }
+      try{if(tracing)await session.context.tracing.stop({path:info.outputPath('trace.zip')})}
+      finally{await session.close()}
     },async()=>{
-      measurement.health=health?.()
+      measurement.steps=recorder.steps()
+      measurement.stepResults=recorder.stepResults()
+      measurement.health=session.health()
       measurement.deployment=await deployment?.()
       measurement.phase=phase
       // Include the just-written measurement in the scan, not only trace resources.
@@ -189,11 +183,11 @@ test('Kukai real P2P permission, signing and disconnect',async({},info)=>{
       await writeFile(info.outputPath('measurement.json'),JSON.stringify(measurement,null,2))
       const scan=spawnSync('python3',['scripts/scan-wallet-evidence.py',info.outputDir],{
         input:JSON.stringify([password,identity.mnemonic]),encoding:'utf8'
-    })
-    measurement.secretScan={status:scan.status===0?'passed':'failed'}
-    await writeFile(info.outputPath('measurement.json'),JSON.stringify(measurement,null,2))
-    if(scan.status===0)await info.attach('measurement',{path:info.outputPath('measurement.json'),contentType:'application/json'})
-    if(scan.status!==0)throw new Error('Secret scan failed; evidence must remain private')
+      })
+      measurement.secretScan={status:scan.status===0?'passed':'failed'}
+      await writeFile(info.outputPath('measurement.json'),JSON.stringify(measurement,null,2))
+      if(scan.status===0)await info.attach('measurement',{path:info.outputPath('measurement.json'),contentType:'application/json'})
+      if(scan.status!==0)throw new Error('Secret scan failed; evidence must remain private')
     })
   }
 })
