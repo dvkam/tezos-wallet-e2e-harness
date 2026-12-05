@@ -1,10 +1,19 @@
 # Maintainer runbook
 
-Operational reference for setup, consumer lanes, workflows, exit codes, and known baseline findings. For release qualification, see [the Temple release matrix](release-matrix.md); for request-type coverage, see [Temple request types](request-types.md).
+This runbook covers host setup, consumer lanes, every npm workflow, exit codes, and earlier wallet observations. For release qualification, see [the Temple release matrix](release-matrix.md). For ambient wallet failure rules, see [the ambient baseline policy](ambient-baseline.md).
 
-## Setup
+## Host setup
 
-Requirements: Ubuntu 24.04 (Linux or WSL), Node `24.22.1` (`engines: >=24.22.1 <25`), npm, Git, Python 3, `xvfb` / `xauth`, and Playwright Chromium. Sandbox checks (`temple:network`, `temple:transfer`) also require a running Linux Docker engine (`docker info`) and the pinned Tezbox image.
+Install these tools on Ubuntu 24.04 on Linux or WSL:
+
+- Node `24.22.1` matching `engines: >=24.22.1 <25`, plus npm and Git
+- Python 3
+- `xvfb` and `xauth`
+- Playwright Chromium
+- Docker with a running Linux daemon checked with `docker info` for Tezbox runs
+- Node `22.23.4` for building Kukai from source
+
+Clone the repository and run the baseline checks:
 
 ```sh
 git clone https://github.com/dvkam/tezos-wallet-e2e-harness.git
@@ -18,10 +27,16 @@ npm run build
 Acquire and verify wallet artifacts before running real-wallet commands:
 
 ```sh
-npm run wallet:acquire && npm run wallet:verify   # Temple 2.0.34 unpacked Chrome archive
-npm run kukai:acquire && npm run kukai:verify     # Pinned Kukai artifact
-npm run umami:acquire && npm run umami:verify     # Pinned Umami AppImage
+npm run wallet:acquire && npm run wallet:verify
+npm run kukai:acquire && npm run kukai:verify
+npm run umami:acquire && npm run umami:verify
 ```
+
+Those commands prepare three pinned artifacts:
+
+- Temple `2.0.34` unpacked Chrome extension archive under `.artifacts/temple/`
+- Kukai source build from commit `1b79adc438dd4b54f1526c489fcd154e1302f802` under `.artifacts/kukai/`
+- Umami `2.3.8` Debian package `umami_2.3.8_amd64.deb` unpacked under `.artifacts/umami/unpacked/`
 
 For Tezbox sandbox runs, pull the pinned image once:
 
@@ -29,70 +44,81 @@ For Tezbox sandbox runs, pull the pinned image once:
 docker pull ghcr.io/tez-capital/tezbox:tezos-v25.2@sha256:02896feb500cd5383bb9985d6812db579aebf13bace2f78a5f97a8866efe3caf
 ```
 
-Keep at least 4 GiB free on both the temporary-workspace and `reports/` filesystems (and on the backing Windows drive under WSL; override with `WALLET_WSL_HOST_DRIVE`). Never fund the public test account in `fixtures/account.json` or use personal wallet profiles.
+Keep at least 4 GiB free on the temporary workspace filesystem and the `reports/` filesystem. On WSL, also keep 4 GiB free on the backing Windows drive and override the drive letter with `WALLET_WSL_HOST_DRIVE` if the distribution is not on `C`. Never fund the public test account in `fixtures/account.json` or use personal wallet profiles.
 
-## Consumer lanes and lane updates
+## Consumer lanes and updates
 
 | Lane | Beacon packages | Taquito and Beacon wallet | Purpose |
 | --- | --- | --- | --- |
 | `stable` | `4.8.5-ecad` | `25.1.1` | Default lane |
-| `candidate` | `4.9.0-ecad-beta.0` | `25.2.0-beta1` | Candidate under test (includes Beacon #119 disconnect fix) |
-| `historical` | `4.8.4-ecad` | `25.1.0` | Older baseline / disconnect reproducer |
+| `candidate` | `4.9.0-ecad-beta.0` | `25.2.0-beta1` | Candidate under test with Beacon #119 disconnect fix |
+| `historical` | `4.8.4-ecad` | `25.1.0` | Older baseline and disconnect reproducer |
 
-The root `package-lock.json` is the development installation. Runners copy runnable sources plus `consumers/<lane>/package.json` and `package-lock.json` into an isolated temporary workspace, run `npm ci --ignore-scripts`, verify the installed graph, build, run tests, and delete the workspace and browser profiles on exit.
+The root `package-lock.json` is the development installation. Runners copy runnable sources plus `consumers/<lane>/package.json` and `consumers/<lane>/package-lock.json` into an isolated temporary workspace, run `npm ci --ignore-scripts`, verify the installed dependency graph, build, run tests, and delete the workspace and browser profiles on exit.
 
 To update a lane:
 
 1. Pin exact versions in `consumers/<lane>/package.json` and regenerate `consumers/<lane>/package-lock.json` with Node `24.22.1`.
-2. Keep `scripts`, `devDependencies`, `engines`, and `overrides` synchronized with root `package.json` (enforced by `tests/harness-invariants.test.ts`).
+2. Keep `scripts`, `devDependencies`, `engines`, and `overrides` synchronized with root `package.json`. `tests/harness-invariants.test.ts` enforces this parity.
 3. Update `laneVersions` in `scripts/consumer-workspace.ts`.
-4. Run `npm run consumer:check -- --lane <lane>`, then run the real-wallet commands sequentially for that lane. Never edit a prior report to describe a new dependency graph.
+4. Run `npm run consumer:check -- --lane <lane>`, then run the real-wallet commands sequentially for that lane. Never edit an earlier report to describe a new dependency graph.
 
-If you edit files covered by `formal/coverage.json` (`scripts/consumer-graph.ts`, `scripts/lifecycle-verdict.ts`, `formal/verify-publication.ts`) or `formal/adapter-coverage.json` (`scripts/kukai-verdict.ts`, `scripts/run-adapter.ts`, `e2e/kukai.spec.ts`, `formal/AdapterPublication.tla`, `scripts/adapter-publication.ts`, `scripts/adapter-cleanup.ts`), refresh the recorded SHA-256 hashes from `npm run verify:publication` or `npm run verify:adapters`.
+If you edit files covered by `formal/coverage.json`, namely `scripts/consumer-graph.ts`, `scripts/lifecycle-verdict.ts`, or `formal/verify-publication.ts`, or files covered by `formal/adapter-coverage.json`, namely `scripts/kukai-verdict.ts`, `scripts/run-adapter.ts`, `e2e/kukai.spec.ts`, `formal/AdapterPublication.tla`, `scripts/adapter-publication.ts`, or `scripts/adapter-cleanup.ts`, refresh the recorded SHA-256 hashes using output from `npm run verify:publication` or `npm run verify:adapters`.
 
 ## Workflows
 
-All real-wallet commands default to `--lane stable`; pass `-- --lane candidate` or `-- --lane historical` to select another lane. Run real-wallet commands sequentially with zero retries.
+All real-wallet commands default to `--lane stable`. Pass `-- --lane candidate` or `-- --lane historical` to select another lane. Run real-wallet commands sequentially with zero retries.
 
 | Command | Scope | Prerequisites |
 | --- | --- | --- |
 | `npm run consumer:check -- --lane <lane>` | Isolated install, graph attestation, build, `npm test`, `verify:publication`, `verify:adapters`, `verify:umami` | Node `24.22.1`, Python 3 |
-| `npm run verify:runner` | Interruption and workspace/profile cleanup control | Node `24.22.1` |
-| `xvfb-run -a npm run temple:lifecycle` | 3 fresh-profile Temple attempts (onboard, reject, pair, reload, sign, reject sign, disconnect) | Temple artifact, Chromium, Xvfb |
-| `xvfb-run -a npm run temple:network` | Tezbox chain identity (`NetXtJqPyJGB6Pc`) proof with zero injections | Temple artifact, Chromium, Xvfb, Docker |
+| `npm run verify:runner` | Temple runner interruption and cleanup control | Node `24.22.1` |
+| `npm run verify:adapter-runner` | Adapter runner interruption and cleanup control | Node `24.22.1` |
+| `npm run verify:umami-cleanup` | Umami process and profile cleanup control | Node `24.22.1` |
+| `xvfb-run -a npm run temple:lifecycle` | Three fresh-profile Temple attempts covering onboard, reject, pair, reload, sign, reject sign, and disconnect | Temple artifact, Chromium, Xvfb |
+| `DISPLAY=:0 TEMPLE_STORE_CHROME=<path> npm run temple:picker` | Default Beacon picker signing smoke with Chrome Web Store Temple, or unpacked archive when `TEMPLE_STORE_CHROME` is unset | Chrome or Temple artifact, display |
+| `xvfb-run -a npm run temple:requests` | RAW sign, forged-genesis OPERATION sign, and rejected operation request | Temple artifact, Chromium, Xvfb |
+| `xvfb-run -a npm run temple:network` | Tezbox chain identity `NetXtJqPyJGB6Pc` proof with zero injections | Temple artifact, Chromium, Xvfb, Docker |
 | `xvfb-run -a npm run temple:transfer` | Fresh Tezbox 0.1 tez transfer with independent receipt and recipient balance delta | Temple artifact, Chromium, Xvfb, Docker |
 | `npm run shadownet:preflight` | Read-only Shadownet RPC chain and genesis check | Network access |
-| `xvfb-run -a npm run temple:shadownet:network` | Read-only Shadownet network proof through local gateway (zero mutations) | Temple artifact, Chromium, Xvfb |
-| `xvfb-run -a npm run temple:requests` | RAW sign, forged-genesis OPERATION sign, and rejected operation request | Temple artifact, Chromium, Xvfb |
-| `xvfb-run -a npm run kukai:lifecycle` | Pinned Kukai P2P lifecycle | Kukai artifact, Chromium, Xvfb |
-| `xvfb-run -a npm run umami:diagnostics` | Pinned Umami diagnostic suite | Umami artifact, Chromium, Xvfb |
-| `npm run build && node --test tests/beacon-picker-images.browser.mjs` | On-demand Beacon picker image loading and Matrix P2P readiness smoke | Chromium |
-| `npm run build && npm run wire:measure` | Browser-to-preview TCP wire-byte benchmark for `/`, `/sandbox.html`, `/shadownet.html` | Chromium |
+| `xvfb-run -a npm run temple:shadownet:network` | Read-only Shadownet network proof through local gateway with zero mutations | Temple artifact, Chromium, Xvfb |
+| `xvfb-run -a npm run temple:shadownet:control` | Local Tezbox bounded-transfer control before live Shadownet runs | Temple artifact, Chromium, Xvfb, Docker |
+| `SHADOWNET_LIVE_TRANSFER=YES xvfb-run -a npm run temple:shadownet:transfer` | Live bounded Shadownet transfer with pre-send journal and dedicated funded credentials | Temple artifact, Chromium, Xvfb, private credentials |
+| `npm run shadownet:reconcile -- <source address>` | Read-only reconciliation of a pending Shadownet transfer journal | Network access |
+| `xvfb-run -a npm run kukai:lifecycle` | Three fresh-profile pinned Kukai P2P lifecycle attempts | Kukai artifact, Chromium, Xvfb |
+| `xvfb-run -a npm run kukai:hosted` | Single-attempt compatibility check against `https://wallet.kukai.app` | Chromium, Xvfb |
+| `xvfb-run -a npm run kukai:tezbox` | Local Tezbox transfer check using the Kukai source variant | Kukai Tezbox variant, Chromium, Xvfb, Docker |
+| `xvfb-run -a npm run umami:diagnostics` | Three fresh-profile pinned Umami diagnostic lifecycle attempts | Umami artifact, Chromium, Xvfb |
+| `npm run build && node --test tests/beacon-picker-images.browser.mjs` | On-demand Beacon picker image loading and Matrix P2P readiness check | Chromium |
+| `npm run build && npm run wire:measure` | Browser-to-preview TCP wire-byte benchmark for `/`, `/sandbox.html`, and `/shadownet.html` | Chromium |
 
-Each runner prints its report directory under `reports/` containing `result.json`, `installed-graph.json`, `source-files.json`, copied lane manifests, `playwright.json`, raw `artifacts/*/measurement.json` or `sandbox.json` / `shadownet.json` / `requests.json`, and `artifacts/*/trace.zip` (inspect with `npx playwright show-trace <trace.zip>`). GitHub Actions (`.github/workflows/harness-checks.yml`) runs `consumer:check` and `verify:runner` on `stable` and `candidate`; green CI validates the harness, not wallet release readiness.
+Each runner prints its report directory under `reports/`. That directory holds `result.json`, `installed-graph.json`, `source-files.json`, copied lane manifests, `playwright.json`, `artifacts/*/trace.zip`, and raw measurement files such as `measurement.json`, `sandbox.json`, `shadownet.json`, `requests.json`, `picker.json`, or `bounded-transfer.json`. Inspect a trace with `npx playwright show-trace <trace.zip>`.
+
+GitHub Actions in `.github/workflows/harness-checks.yml` runs `consumer:check` and `verify:runner` on `stable` and `candidate`. Green CI validates the test suite and formal checks, not wallet release readiness.
 
 ## Exit codes and statuses
 
-- **Deterministic check (`consumer:check`)**: exits `0` on `harness-checks-passed`, `1` on any test, graph, build, formal check, interruption, or cleanup failure.
-- **Real-wallet runners (`temple:*`, `kukai:lifecycle`, `umami:diagnostics`)** exit `0` only on `workflow-passed`. The pinned mainnet lifecycle runners can pass with [reviewed ambient findings](ambient-baseline.md). Any non-green status exits `1`:
+- Deterministic check `consumer:check` exits `0` on `harness-checks-passed` and `1` on any test, graph, build, formal check, interruption, or cleanup failure.
+- Real-wallet runners exit `0` only on `workflow-passed`. The pinned Temple, Kukai, and Umami lifecycle runners can pass with [reviewed ambient findings](ambient-baseline.md). Any non-green status exits `1`:
   - `workflow-passed-with-dapp-errors`
   - `workflow-passed-with-wallet-findings`
   - `workflow-passed-with-unattributed-findings`
   - `workflow-passed-with-contract-findings`
+  - `workflow-passed-with-health-findings`
   - `workflow-passed-without-ambient-baseline`
   - `failed` or `interrupted`
-- **Release matrix CLI (`node scripts/release-matrix.ts`)**: exits `0` when all required rows pass, `1` when the matrix is `not-green`, and `2` on invalid arguments, declaration, or manifest.
+- The release matrix CLI `node scripts/release-matrix.ts` exits `0` when all required rows pass, `1` when the matrix is `not-green`, and `2` on invalid arguments, declaration, or manifest.
 
-Protocol/operation outcomes and health findings are always recorded separately: an applied transfer or verified signature remains recorded even when wallet health or contract findings force exit `1`.
+Protocol and operation outcomes stay separate from health findings. An applied transfer or verified signature remains recorded in `result.json` even when wallet health or contract findings force exit `1`.
 
 ## Earlier wallet observations
 
-These observations came from Temple `2.0.34` on Ubuntu 24.04 with Node `24.22.1`. Only the exact entries in the ambient baseline can affect lifecycle acceptance:
+These observations came from Temple `2.0.34` on Ubuntu 24.04 with Node `24.22.1`. Only exact matches in `fixtures/ambient-baseline.json` can pass without failing a lifecycle run.
 
-- **Stable and historical lifecycle disconnect**: all three attempts reached signing and rejection recovery, then hung on disconnect.
-- **Candidate lifecycle disconnect**: completed all three attempts including disconnect and account absence after reload, but remained non-green due to wallet health and signing-metadata findings.
-- **Temple `signingType` omission**: Temple `2.0.34` omits `signingType` from sign responses even when independent exact-byte signature verification passes (`workflow-passed-with-contract-findings` when health is clean).
-- **Temple background HTTP 400/429**: fresh wallet-only startup reproduces a referral HTTP 400 (race before session registration) and EVM/CoinGecko HTTP 429 rate-limit responses (`workflow-passed-with-wallet-findings`).
-- **Temple RAW payload rewrap**: `temple:requests` observes that Temple `2.0.34` double-hex-encodes RAW payloads and prefixes `0501` + decimal length instead of signing the requested bytes directly (reproduced in `lib/temple-raw.ts`).
-- **Tezbox network and transfer**: both `stable` and `candidate` proved chain identity (`temple:network`) and applied an independently verified 0.1 tez transfer (`temple:transfer`), while wallet HTTP findings prevented a clean exit `0`.
-- **Remaining release gates**: genuine Chrome Web Store Temple + default picker (#13), bounded Shadownet live transfer (#10), second-host verification (#19), and Kukai/Umami qualification gates remain separate from deterministic CI.
+- Stable and historical lifecycle disconnect. All three attempts reached signing and rejection recovery, then hung on disconnect.
+- Candidate lifecycle disconnect. All three attempts completed disconnect and account absence after reload, while wallet health and signing-metadata findings kept the exit nonzero.
+- Temple `signingType` omission. Temple `2.0.34` omits `signingType` from sign responses even when independent exact-byte signature verification passes, giving `workflow-passed-with-contract-findings` when health is clean.
+- Temple background HTTP 400 and 429. Fresh wallet startup reproduces a referral HTTP 400 and IPFS gateway HTTP 429 responses. The reviewed entries in `fixtures/ambient-baseline.json` cover those three exact endpoints for Temple `2.0.34`.
+- Temple RAW payload rewrap. `temple:requests` observes that Temple `2.0.34` double-hex-encodes RAW payloads and prefixes `0501` plus the decimal length instead of signing the requested bytes directly. `lib/temple-raw.ts` reproduces that encoding.
+- Tezbox network and transfer. Both `stable` and `candidate` proved chain identity in `temple:network` and applied an independently verified 0.1 tez transfer in `temple:transfer`, while wallet HTTP findings prevented exit `0`.
+- Remaining release gates. Standalone runners exist for `temple:picker`, `temple:shadownet:transfer`, `kukai:lifecycle`, `kukai:tezbox`, and `umami:diagnostics`. Release matrix evaluation for Chrome Web Store picker runs, live Shadownet transfers, second-host verification (#19), and Kukai and Umami qualification gates remain separate from deterministic CI.
