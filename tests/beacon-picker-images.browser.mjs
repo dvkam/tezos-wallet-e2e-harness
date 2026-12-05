@@ -60,14 +60,16 @@ test('Beacon uses on-demand picker images and Matrix pairing', async () => {
           await context.close()
         }
       }
-      const p2p = await browser.newPage()
+      const p2pContext = await browser.newContext()
       try {
+        const p2p = await p2pContext.newPage()
         await p2p.goto(origin + '/?picker=p2p&wallet=kukai')
+        await expect(p2p.locator('#result')).toHaveAttribute('data-ready', 'true')
         await p2p.getByRole('button', { name: 'Request permission' }).click()
         const pairing = p2p.locator('#pairing-p2p[data-ready=true]')
         await expect(pairing).toHaveText(/\S/, { timeout: 20_000 })
       } finally {
-        await p2p.close()
+        await p2pContext.close()
       }
     } finally {
       await browser.close()
