@@ -141,6 +141,27 @@ All wallet commands default to the `stable` lane. Append `-- --lane candidate` o
    xvfb-run -a npm run umami:diagnostics -- --lane candidate
    ```
 
+3. To test the relay fork, use the unsigned Linux amd64 Debian package built for [dvkam/umami-v2#1](https://github.com/dvkam/umami-v2/pull/1). The verifier checks the package and extracted files against the SHA-256 pin in [the fork fixture](fixtures/umami-fork.json). The fixture also lists the fork commit and its eight Octez Matrix relay hosts. A rebuild with a different checksum needs a new pin.
+
+   ```sh
+   export UMAMI_FORK_DEB=/absolute/path/to/umami-fork.deb
+   npm run umami:acquire -- --fork
+   npm run umami:verify -- --fork
+   xvfb-run -a npm run umami:fork -- --lane stable
+   ```
+
+   Fork evidence records the wallet's observed relay hosts. A passing fork workflow must contact a declared relay and must not contact `papers.tech`. The fork cannot qualify the published release. The nine published Umami 2.3.8 lifecycle attempts failed at permission. Official qualification still needs a Trilitech Linux release with working relays and passing lifecycle evidence.
+
+4. For Tezbox, pull the pinned image in the [Temple instructions](#temple). Install OpenSSL 3, `libnss3-tools`, and `authbind`. If port 443 needs elevation and no `authbind` rule exists for it, grant your test account permission once. Run the test as your account, not as root.
+
+   ```sh
+   test ! -e /etc/authbind/byport/443 && sudo install -o "$(id -un)" -m 500 /dev/null /etc/authbind/byport/443
+   authbind --deep xvfb-run -a npm run umami:tezbox -- --lane stable
+   authbind --deep xvfb-run -a npm run umami:fork:tezbox -- --lane stable
+   ```
+
+   The runner adds `https://tezbox.test/umami` through Umami's Add Network form. Electron resolves the hostname to the proxy on `127.0.0.1:443`. Run one Umami Tezbox test at a time. The runner creates a CA and trusts it only in the test profile. The form has no explicit port. The runner leaves certificate checks on and does not patch Umami. The RPC proxy does not provide a TzKT indexer or explorer. Check `result.json` for the transfer verdict and the raw measurement for wallet health.
+
 ## Reports and verdicts
 
 Each runner prints its report directory under `reports/`. That directory contains `result.json`, `installed-graph.json`, `source-files.json`, copied lane manifests, `playwright.json`, raw measurement files, and Playwright traces. Open a trace with `npx playwright show-trace <path-to-trace.zip>`.

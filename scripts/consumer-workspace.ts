@@ -33,7 +33,7 @@ export const sha256 = (data: string | Uint8Array) => createHash('sha256').update
 
 // These directories contain the runnable harness. Never snapshot .env files, profiles or reports.
 const directories = ['src', 'e2e', 'lib', 'tests', 'scripts', 'public', 'fixtures', 'formal', 'consumers']
-const rootFiles = ['index.html', 'sandbox.html', 'shadownet.html', 'requests.html', 'kukai-tezbox.html', 'playwright.shadownet.config.ts', 'playwright.requests.config.ts', 'baseline.json', 'tsconfig.json', 'vite.config.ts', 'playwright.config.ts', 'playwright.sandbox.config.ts']
+const rootFiles = ['index.html', 'sandbox.html', 'shadownet.html', 'requests.html', 'kukai-tezbox.html', 'umami-tezbox.html', 'playwright.shadownet.config.ts', 'playwright.requests.config.ts', 'baseline.json', 'tsconfig.json', 'vite.config.ts', 'playwright.config.ts', 'playwright.sandbox.config.ts']
 
 async function filesBelow(directory: string, prefix = ''): Promise<string[]> {
   const files = []

@@ -11,6 +11,7 @@ export type UmamiLaunchOptions = {
   password: string
   address: string
   scope?: string
+  tls?: Parameters<typeof launchUmami>[1]
 }
 
 export type UmamiActionOptions = WalletActionOptions & {
@@ -24,6 +25,8 @@ export interface UmamiAdapterSession extends WalletAdapterSession {
   readonly consumerContext: BrowserContext
   readonly appPage: Page
   readonly log: ReturnType<typeof createAttemptLog>
+  pair(descriptor: string): Promise<void>
+  walletEndpoints(): string[]
   approve(action: WalletAction, options?: UmamiActionOptions): Promise<void>
   reject(action: WalletAction, options?: UmamiActionOptions): Promise<void>
 }
@@ -31,10 +34,11 @@ export interface UmamiAdapterSession extends WalletAdapterSession {
 export const umamiAdapter: WalletAdapter<UmamiLaunchOptions, UmamiAdapterSession> = {
   name: 'umami',
   steps: umamiSteps,
-  async launch({ logPrefix, mnemonic, password, address, scope = 'after-CDP-attachment-including-onboarding' }) {
+  async launch({ logPrefix, mnemonic, password, address, scope = 'after-CDP-attachment-including-onboarding', tls }) {
     const log = createAttemptLog()
     const externalEndpoints = new Set<string>()
-    const walletHandle = await launchUmami(logPrefix)
+    const walletEndpoints = new Set<string>()
+    const walletHandle = await launchUmami(logPrefix, tls)
     log.enter('consumer-startup')
     const browser = await chromium.launch({ headless: false })
     const consumerContext = await browser.newContext()
@@ -46,7 +50,7 @@ export const umamiAdapter: WalletAdapter<UmamiLaunchOptions, UmamiAdapterSession
     })
     attachPageHealth(walletHandle.page, detail => log.record('wallet', detail), {
       redact,
-      onExternalEndpoint: endpoint => externalEndpoints.add(endpoint)
+      onExternalEndpoint: endpoint => { walletEndpoints.add(endpoint); externalEndpoints.add(endpoint) }
     })
     walletHandle.protect(mnemonic, password)
 
@@ -101,6 +105,7 @@ export const umamiAdapter: WalletAdapter<UmamiLaunchOptions, UmamiAdapterSession
       reject: (action, options) => handle(action, false, options),
       health: () => ({ scope, dapp: log.health('consumer'), wallet: log.health('wallet') }),
       externalEndpoints: () => [...externalEndpoints].sort(),
+      walletEndpoints: () => [...walletEndpoints].sort(),
       redact,
       async close() {
         const errors: unknown[] = []
