@@ -1,8 +1,14 @@
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
 import { test } from 'node:test'
-import { lifecycleSteps } from '../scripts/lifecycle-verdict.ts'
+import { lifecycleSteps, lifecycleVerdict } from '../scripts/lifecycle-verdict.ts'
+import { loadReport } from '../scripts/release-matrix.ts'
 import { installedGraphSha256, releaseRows, releaseStatus, releaseVerdict } from '../scripts/release-verdict.ts'
 import type { ReleaseEvidence, ReleasePlan } from '../scripts/release-verdict.ts'
+import { requestsVerdict } from '../scripts/requests-verdict.ts'
 import { sandboxVerdict } from '../scripts/sandbox-verdict.ts'
 import { sandboxChain } from '../src/sandbox-chain.ts'
 
@@ -70,14 +76,23 @@ test('reuses lifecycle proof and rejects hosted, cross-graph or skipped attempts
   const lifecycleAttempts = [0, 1, 2].map(attempt => ({
     attempt, workflow: 'passed', steps: lifecycleSteps, health, signingTypeContract: { expected: 'micheline', observed: 'micheline' }
   }))
-  function row(overrides: object = {}, attestation = graph) {
-    return releaseVerdict(plan, [entry('lifecycle')], () => ({ result: { ...result, lifecycleAttempts, ...overrides }, graph: attestation })).rows[0]
+  const lifecycle = lifecycleVerdict(lifecycleAttempts, result.stats)
+  function row(overrides: object = {}, attestation = graph, artifact: unknown = lifecycleAttempts) {
+    return releaseVerdict(plan, [entry('lifecycle')], () => ({
+      result: { ...result, lifecycleAttempts, lifecycle, ...overrides }, graph: attestation, artifact
+    })).rows[0]
   }
   assert.equal(row().status, 'passed')
   assert.equal(row({ appOrigin: 'https://hosted.example' }).status, 'failed')
   assert.equal(row({}, { ...graph, lockSha256: candidate.lockSha256 }).status, 'failed')
   assert.equal(row({ stats: { ...result.stats, skipped: 1 } }).status, 'failed')
-  assert.equal(row({ lifecycleAttempts: lifecycleAttempts.slice(0, 2) }).status, 'failed')
+  assert.equal(row({ lifecycleAttempts: lifecycleAttempts.slice(0, 2) }, graph, lifecycleAttempts.slice(0, 2)).status, 'failed')
+  assert.equal(row({ lifecycle: undefined }).status, 'failed')
+  const tamperedAttempt = [{ ...lifecycleAttempts[0], health: { ...health, wallet: { ...clean, status: 'degraded', findings: ['429'] } } }, lifecycleAttempts[1], lifecycleAttempts[2]]
+  const disagreed = row({}, graph, tamperedAttempt)
+  assert.equal(disagreed.status, 'failed')
+  assert.ok(disagreed.reasons.includes('Runner verdict disagrees with its artifact'))
+  assert.equal(row({ lifecycleAttempts: [...lifecycleAttempts].reverse() }).status, 'passed')
 })
 
 test('a diagnostic row cannot invalidate a required report by referencing its directory', () => {
@@ -87,7 +102,7 @@ test('a diagnostic row cannot invalidate a required report by referencing its di
   const lifecycleAttempts = [0, 1, 2].map(attempt => ({
     attempt, workflow: 'passed', steps: lifecycleSteps, health, signingTypeContract: { expected: 'micheline', observed: 'micheline' }
   }))
-  const load = () => ({ result: { ...result, lifecycleAttempts }, graph })
+  const load = () => ({ result: { ...result, lifecycleAttempts, lifecycle: lifecycleVerdict(lifecycleAttempts, result.stats) }, graph, artifact: lifecycleAttempts })
   const report = releaseVerdict(plan, [lifecycle, requests], load)
   assert.equal(report.rows.find(row => row.id === lifecycle.row)?.status, 'passed')
   assert.equal(report.rows.find(row => row.id === requests.row)?.status, 'failed')
@@ -155,4 +170,115 @@ test('bounded release policy: every priority/status combination through three ro
     if (depth) for (const row of variants) verify([...prefix, row], depth - 1)
   }
   verify([], 3)
+})
+
+function writeReportDir(mode: 'lifecycle' | 'requests', resultOverrides: object, rawArtifacts: Record<string, unknown>) {
+  const dir = mkdtempSync(path.join(tmpdir(), 'release-matrix-test-'))
+  const sourceFiles = JSON.stringify({ files: [] })
+  const pkgJson = JSON.stringify({ name: 'demo' })
+  const lockJson = JSON.stringify({ lockfileVersion: 3 })
+  const sha = (content: string) => createHash('sha256').update(content).digest('hex')
+  writeFileSync(path.join(dir, 'source-files.json'), sourceFiles)
+  writeFileSync(path.join(dir, 'package.json'), pkgJson)
+  writeFileSync(path.join(dir, 'package-lock.json'), lockJson)
+  const { result, graph } = runner(mode)
+  const fullResult = { ...result, sourceSha256: sha(sourceFiles), ...resultOverrides }
+  const fullGraph = { ...graph, manifestSha256: sha(pkgJson), lockSha256: sha(lockJson) }
+  writeFileSync(path.join(dir, 'result.json'), JSON.stringify(fullResult))
+  writeFileSync(path.join(dir, 'installed-graph.json'), JSON.stringify(fullGraph))
+  for (const [relPath, content] of Object.entries(rawArtifacts)) {
+    const abs = path.join(dir, relPath)
+    mkdirSync(path.dirname(abs), { recursive: true })
+    writeFileSync(abs, JSON.stringify(content))
+  }
+  const targetPlan: ReleasePlan = {
+    ...plan,
+    sourceSha256: sha(sourceFiles),
+    targets: [{
+      ...plan.targets[0],
+      graphs: {
+        ...plan.targets[0].graphs,
+        stable: { manifestSha256: sha(pkgJson), lockSha256: sha(lockJson), installedSha256: stable.installedSha256 }
+      }
+    }]
+  }
+  return { dir, targetPlan }
+}
+
+test('loadReport reopens raw lifecycle measurement.json files and rejects tampering or missing attempts', () => {
+  const attempts = [0, 1, 2].map(attempt => ({
+    attempt, workflow: 'passed', steps: lifecycleSteps, health, signingTypeContract: { expected: 'micheline', observed: 'micheline' }
+  }))
+  const lifecycle = lifecycleVerdict(attempts, runner('lifecycle').result.stats)
+  const rawArtifacts = {
+    'artifacts/temple-attempt-0/measurement.json': attempts[0],
+    'artifacts/temple-attempt-1/measurement.json': attempts[1],
+    'artifacts/temple-attempt-2/measurement.json': attempts[2]
+  }
+  const { dir, targetPlan } = writeReportDir('lifecycle', { lifecycleAttempts: attempts, lifecycle }, rawArtifacts)
+  try {
+    const ok = releaseVerdict(targetPlan, [{ ...entry('lifecycle'), directory: dir }], e => loadReport(e.directory))
+    assert.equal(ok.rows.find(row => row.id === 'linux/stable/lifecycle')?.status, 'passed')
+
+    // Tamper with one raw measurement.json on disk so it disagrees with result.json
+    writeFileSync(
+      path.join(dir, 'artifacts/temple-attempt-1/measurement.json'),
+      JSON.stringify({ ...attempts[1], health: { ...health, wallet: { ...clean, status: 'degraded', findings: ['429'] } } })
+    )
+    const tampered = releaseVerdict(targetPlan, [{ ...entry('lifecycle'), directory: dir }], e => loadReport(e.directory))
+    const tamperedRow = tampered.rows.find(row => row.id === 'linux/stable/lifecycle')!
+    assert.equal(tamperedRow.status, 'failed')
+    assert.ok(tamperedRow.reasons.includes('Runner verdict disagrees with its artifact'))
+
+    // Missing one attempt directory fails closed
+    rmSync(path.join(dir, 'artifacts/temple-attempt-2'), { recursive: true, force: true })
+    assert.throws(() => loadReport(dir), /Expected three lifecycle runner evidence directories/)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('loadReport reopens raw requests.json and rejects tampering against result.json', () => {
+  const rawRequests = {
+    workflow: 'passed',
+    observations: [
+      { request: 'sign-raw', status: 'passed', signatureVerified: true },
+      { request: 'sign-operation', status: 'passed', signatureVerified: true },
+      { request: 'operation-rejected', status: 'rejected', error: { name: 'AbortedBeaconError', code: 'ABORTED_ERROR' } }
+    ],
+    health
+  }
+  const requests = requestsVerdict(rawRequests)
+  const { dir, targetPlan } = writeReportDir(
+    'requests',
+    { requests },
+    { 'artifacts/temple-requests-0/requests.json': rawRequests }
+  )
+  try {
+    const ok = releaseVerdict(targetPlan, [{ ...entry('requests'), directory: dir }], e => loadReport(e.directory))
+    assert.equal(ok.rows.find(row => row.id === 'linux/stable/requests')?.status, 'passed')
+
+    // Tamper with raw requests.json on disk to report a failed signature verification
+    writeFileSync(
+      path.join(dir, 'artifacts/temple-requests-0/requests.json'),
+      JSON.stringify({
+        ...rawRequests,
+        observations: [
+          { request: 'sign-raw', status: 'passed', signatureVerified: false },
+          rawRequests.observations[1],
+          rawRequests.observations[2]
+        ]
+      })
+    )
+    const tampered = releaseVerdict(targetPlan, [{ ...entry('requests'), directory: dir }], e => loadReport(e.directory))
+    const tamperedRow = tampered.rows.find(row => row.id === 'linux/stable/requests')!
+    assert.equal(tamperedRow.status, 'failed')
+    assert.ok(tamperedRow.reasons.includes('Runner verdict disagrees with its artifact'))
+
+    // Missing raw requests.json directory fails closed
+    rmSync(path.join(dir, 'artifacts/temple-requests-0'), { recursive: true, force: true })
+    assert.throws(() => loadReport(dir), /Expected one runner evidence directory/)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 })
