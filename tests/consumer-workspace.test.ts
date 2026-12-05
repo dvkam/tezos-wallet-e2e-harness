@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import fs, { mkdtemp, readFile, readdir, rm } from 'node:fs/promises'
 import os, { tmpdir } from 'node:os'
 import path from 'node:path'
-import { prepareWorkspace, parseRunArgs, sha256 } from '../scripts/consumer-workspace.mjs'
+import { prepareWorkspace, parseRunArgs, sha256 } from '../scripts/consumer-workspace.ts'
 
 test('prepares selected dependencies without modifying the checkout or copying wallet state', async t => {
   t.mock.method(os, 'release', () => 'linux')

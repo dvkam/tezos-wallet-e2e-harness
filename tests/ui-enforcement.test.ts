@@ -56,14 +56,17 @@ test('every root HTML interaction is covered by exactly one exported UI action',
     JSON.parse(execFileSync('python3', ['-c', inspectHtml, ...pages], { encoding: 'utf8' }))
 
   for (const filename of pages) {
-    const { controls, inline } = parsed[filename]
+    const page = parsed[filename]
+    const actions = actionsByPage[filename]
+    assert.ok(page && actions, filename + ': missing parsed page or registered actions')
+    const { controls, inline } = page
     assert.deepEqual(inline, [], filename + ': inline event handlers bypass the API')
     for (const control of controls) {
       assert.ok(control.id, filename + ': interactive <' + control.tag + '> has no ID')
       assert.equal(control.tag, 'button', filename + ': non-button controls need support in bindUi')
     }
-    assert.deepEqual(controls.map(control => control.id).sort(), [...actionsByPage[filename]].sort(), filename)
-    assert.equal(new Set(actionsByPage[filename]).size, actionsByPage[filename].length, filename + ': duplicate action')
+    assert.deepEqual(controls.map(control => control.id).sort(), [...actions].sort(), filename)
+    assert.equal(new Set(actions).size, actions.length, filename + ': duplicate action')
   }
 })
 
@@ -118,11 +121,11 @@ test('the DOM binder is the only source of event listeners and only invokes the 
         assert.ok(ts.isCallExpression(call) && call.expression === node, location + ': unexpected listener access')
         const [type, handler] = call.arguments
         assert.equal(call.arguments.length, 2, location)
-        assert.ok(ts.isStringLiteral(type) && type.text === 'click', location)
-        assert.ok(ts.isArrowFunction(handler) && ts.isBlock(handler.body), location)
+        assert.ok(type && ts.isStringLiteral(type) && type.text === 'click', location)
+        assert.ok(handler && ts.isArrowFunction(handler) && ts.isBlock(handler.body), location)
         const [statement] = handler.body.statements
         assert.equal(handler.body.statements.length, 1, location)
-        assert.ok(ts.isExpressionStatement(statement) && ts.isVoidExpression(statement.expression), location)
+        assert.ok(statement && ts.isExpressionStatement(statement) && ts.isVoidExpression(statement.expression), location)
         const invoke = statement.expression.expression
         assert.ok(ts.isCallExpression(invoke) && ts.isPropertyAccessExpression(invoke.expression), location)
         assert.equal(invoke.expression.expression.getText(source), 'api', location)

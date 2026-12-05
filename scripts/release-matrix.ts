@@ -44,13 +44,15 @@ export function loadReport(directory: string) {
     const artifact = candidates.map(entry => json(inside(directory, path.join('artifacts', entry.name, 'measurement.json'))))
     return { result, graph, artifact }
   }
-  const single = singleArtifacts[result.scope]
+  const scope: unknown = result.scope
+  const single = typeof scope === 'string' ? singleArtifacts[scope] : undefined
   if (!single) return { result, graph }
   const artifacts = inside(directory, 'artifacts')
   const candidates = readdirSync(artifacts, { withFileTypes: true })
     .filter(entry => entry.isDirectory() && entry.name.startsWith(single.prefix))
-  if (candidates.length !== 1) throw new Error('Expected one runner evidence directory')
-  const artifactPath = inside(directory, path.join('artifacts', candidates[0].name, single.file))
+  const [candidate] = candidates
+  if (!candidate || candidates.length !== 1) throw new Error('Expected one runner evidence directory')
+  const artifactPath = inside(directory, path.join('artifacts', candidate.name, single.file))
   return { result, graph, artifact: json(artifactPath), artifactPath }
 }
 
@@ -83,7 +85,7 @@ if (isMainModule()) {
         }
       }
       console.log(JSON.stringify({ plan, rows: releaseRows(plan) }, null, 2))
-    } else if (command === 'evaluate') {
+    } else if (command === 'evaluate' && manifest) {
       const { plan } = json(input)
       const declared = releasePlan.parse(plan)
       const entries = releaseEvidence.parse(json(manifest)).map(entry => {

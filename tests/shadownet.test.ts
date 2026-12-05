@@ -129,7 +129,7 @@ test('closing the gateway settles owned reads before evidence is finalized', asy
   await gateway.close()
   await request
   assert.equal(gateway.calls.length, 1)
-  assert.equal(gateway.calls[0].kind, 'canceled')
+  assert.equal(gateway.calls[0]?.kind, 'canceled')
   const final = JSON.stringify(gateway.calls)
   await new Promise<void>(resolve => setImmediate(resolve))
   assert.equal(JSON.stringify(gateway.calls), final)

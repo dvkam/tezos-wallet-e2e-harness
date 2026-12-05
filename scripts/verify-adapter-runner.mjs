@@ -4,14 +4,14 @@ import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { setTimeout as pause } from 'node:timers/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { sha256 } from './consumer-workspace.mjs'
+import { sha256 } from './consumer-workspace.ts'
 
 const lock = sha256(await readFile('package-lock.json'))
 const sentinel = await mkdtemp(path.join(tmpdir(), 'adapter-unrelated-'))
 await writeFile(path.join(sentinel, 'keep'), 'unrelated')
 async function execute(env, interrupt) {
   let output = ''
-  const child = spawn(process.execPath, ['scripts/run-adapter.mjs', 'kukai', '--lane', 'candidate'],
+  const child = spawn(process.execPath, ['scripts/run-adapter.ts', 'kukai', '--lane', 'candidate'],
     { env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] })
   child.stdout.on('data', data => { output += data })
   child.stderr.on('data', data => { output += data })

@@ -24,12 +24,12 @@ export async function startReadOnlyGateway(proof: ChainProof, forward: typeof fe
     outgoing.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS')
     outgoing.setHeader('Access-Control-Allow-Headers', 'content-type')
     if (method === 'OPTIONS') { outgoing.writeHead(204).end(); return }
-    if (method !== 'GET' || !route || closing) {
+    const path = route?.[2]
+    if (method !== 'GET' || !path || closing) {
       calls.push({ client, method, path: 'blocked', status: 403, kind: 'blocked' })
       outgoing.writeHead(403).end('This Shadownet command is read-only')
       return
     }
-    const path = route[2]
     const controller = new AbortController()
     active.add(controller)
     try {

@@ -29,7 +29,7 @@ const statistics = z.object({ expected: z.literal(1), unexpected: z.literal(0), 
 export function kukaiHostedVerdict(values: unknown, stats: unknown) {
   const evidence = z.tuple([observation]).safeParse(values)
   if (!statistics.safeParse(stats).success || !evidence.success) {
-    return { workflow: 'failed', status: 'diagnostic-failed', reasons: ['Require one complete hosted observation without skips or retries'] }
+    return { workflow: 'failed', status: 'diagnostic-failed' as const, reasons: ['Require one complete hosted observation without skips or retries'] }
   }
   const [attempt] = evidence.data
   const { account, signed, health } = attempt
@@ -46,7 +46,7 @@ export function kukaiHostedVerdict(values: unknown, stats: unknown) {
   for (const side of [health.dapp, health.wallet]) {
     if ((side.status === 'clean') !== (side.findings.length === 0)) reasons.push('Health status disagrees with findings')
   }
-  if (reasons.length) return { workflow: 'failed', status: 'diagnostic-failed', reasons }
+  if (reasons.length) return { workflow: 'failed', status: 'diagnostic-failed' as const, reasons }
   const status = health.dapp.status !== 'clean' ? 'workflow-passed-with-dapp-errors'
     : health.wallet.status !== 'clean' ? 'workflow-passed-with-wallet-findings'
     : health.unattributed.length > 0 ? 'workflow-passed-with-unattributed-findings'
