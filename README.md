@@ -27,3 +27,7 @@ npm run shadownet:preflight && xvfb-run -a npm run temple:shadownet:network -- -
 - Never fund the public test account in `fixtures/account.json` on any public chain, and never use personal wallet profiles or keys.
 - Never weaken verdicts, formal properties, or health checks, or filter out wallet/dApp failures to obtain a green result.
 - Run real-wallet commands sequentially against shared public services; preserve failed reports rather than editing them for a new dependency graph.
+
+## Measure dApp wire bytes
+
+After installing Playwright Chromium, run `npm run build` and `npm run wire:measure`. The benchmark opens `/`, `/sandbox.html` and `/shadownet.html` in fresh Chromium browsers, with normal browser compression negotiation, against the same preview server as the Temple runner. It reports exact browser-to-preview TCP payload totals (both directions) and CDP request details. The totals do not include TCP/IP overhead, browser background traffic, wallet workflows, or RPC calls.
