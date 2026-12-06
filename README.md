@@ -141,7 +141,7 @@ All wallet commands default to the `stable` lane. Append `-- --lane candidate` o
    xvfb-run -a npm run umami:diagnostics -- --lane candidate
    ```
 
-3. To test the fork, use the unsigned Linux amd64 Debian package built for [dvkam/umami-v2#2](https://github.com/dvkam/umami-v2/pull/2). That build uses the ecadlabs Beacon SDK patches (`4.9.0-ecad`) and Taquito `25.2.0`. The verifier checks the package and extracted files against the SHA-256 pin in [the fork fixture](fixtures/umami-fork.json). The fixture also lists the fork commit and its eight Octez Matrix relay hosts. A rebuild with a different checksum needs a new pin.
+3. To test the fork, use the unsigned Linux amd64 Debian package built from [dvkam/umami-v2 main at `a13465d`](https://github.com/dvkam/umami-v2/tree/a13465d5bcfe1be829c3ff2b4abcdd647f98caa3). That build uses the ecadlabs Beacon SDK patches (`4.9.0-ecad`) and Taquito `25.2.0`. The verifier checks the package and extracted files against the SHA-256 pin in [the fork fixture](fixtures/umami-fork.json). The fixture also lists the fork commit and its eight Octez Matrix relay hosts. A rebuild with a different checksum needs a new pin.
 
    ```sh
    export UMAMI_FORK_DEB=/absolute/path/to/umami-fork.deb

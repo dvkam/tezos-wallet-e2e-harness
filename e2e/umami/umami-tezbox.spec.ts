@@ -62,8 +62,8 @@ test('Umami adds the HTTPS Tezbox network and applies one approved Beacon transf
     const dialog = wallet.getByRole('dialog').filter({ has: wallet.getByPlaceholder('mainnet', { exact: true }) })
     await dialog.getByPlaceholder('mainnet', { exact: true }).fill(umamiTezboxNetwork)
     await dialog.getByPlaceholder('https://prod.tcinfra.net/rpc/mainnet', { exact: true }).fill(umamiTezboxRpc)
-    await dialog.getByPlaceholder('https://api.ghostnet.tzkt.io', { exact: true }).fill('https://' + tezboxTlsHost + '/indexer')
-    const explorer = dialog.getByPlaceholder('https://ghostnet.tzkt.io', { exact: true })
+    await dialog.getByRole('textbox', { name: 'Tzkt API URL', exact: true }).fill('https://' + tezboxTlsHost + '/indexer')
+    const explorer = dialog.getByRole('textbox', { name: 'Tzkt Explorer URL', exact: true })
     await explorer.fill('https://' + tezboxTlsHost + '/explorer')
     await explorer.press('Tab')
     await dialog.getByRole('button', { name: 'Add network', exact: true }).click()
@@ -74,7 +74,7 @@ test('Umami adds the HTTPS Tezbox network and applies one approved Beacon transf
         response.request().method() === 'GET' && response.ok()),
       row.getByText(umamiTezboxNetwork, { exact: true }).click()
     ])
-    await expect(row.getByRole('radio')).toBeChecked()
+    await expect(row.getByRole('radio', { name: new RegExp('^' + umamiTezboxNetwork + '\\b') })).toBeChecked()
     evidence.network = { name: umamiTezboxNetwork, rpcUrl: umamiTezboxRpc, walletRpc: new URL(walletResponse.url()).pathname.slice('/umami'.length) }
     await wallet.getByTestId('close-drawer-button').click()
 
