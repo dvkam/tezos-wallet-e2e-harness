@@ -8,7 +8,7 @@ import { lifecycleVerdict } from './lifecycle-verdict.ts'
 import { requestsVerdict } from './requests-verdict.ts'
 import { sandboxVerdict } from './sandbox-verdict.ts'
 import { shadownetVerdict } from './shadownet-verdict.ts'
-import { umamiArtifactSchema, umamiMeasurementSchema, umamiVerdict } from './umami-verdict.ts'
+import { publishedUmamiArtifactSchema, umamiMeasurementSchema, umamiVerdict } from './umami-verdict.ts'
 
 const line = z.string().trim().min(1).max(500)
 const digest = z.string().regex(/^[a-f0-9]{64}$/)
@@ -107,7 +107,7 @@ const runnerResult = runnerInputs.extend({
 const adapterResult = runnerInputs.extend({
   wallet: adapterWallet, stage: z.literal('lifecycle'), distribution: z.undefined().optional(),
   walletOrigin: z.string().regex(/^http:\/\/127\.0\.0\.1:\d+$/).optional(),
-  qualifiesPinned: z.undefined().optional(), sandboxRun: z.undefined().optional(),
+  qualifiesPinned: z.undefined().optional(), qualifiesPublished: z.undefined().optional(), sandboxRun: z.undefined().optional(),
   attempts: z.array(z.unknown()).length(3), artifact: z.unknown(), artifactAfter: z.unknown()
 })
 const kukaiVerification = kukaiMeasurement.shape.artifact.extend({
@@ -252,11 +252,12 @@ function adapterEvidence(row: Exclude<Row, { wallet: 'temple' }>, result: z.infe
           createHash('sha256').update(JSON.stringify(manifest.data.files)).digest('hex') === before.data.filesSha256
       })
   } else {
-    const before = umamiArtifactSchema.safeParse(result.artifact)
+    const before = publishedUmamiArtifactSchema.safeParse(result.artifact)
     provenance = !result.walletOrigin && stableArtifact && before.success && row.inputs.os.type === 'Linux' && row.inputs.os.architecture === 'x64' &&
       raw.every(value => {
         const attempt = umamiMeasurementSchema.safeParse(value)
-        return attempt.success && isDeepStrictEqual(attempt.data.artifact, before.data) &&
+        return attempt.success && attempt.data.qualifiesPublished === undefined && attempt.data.distribution === undefined &&
+          isDeepStrictEqual(attempt.data.artifact, before.data) &&
           !!attempt.data.consumerBrowserVersion && row.inputs.browser.endsWith(' ' + attempt.data.consumerBrowserVersion)
       })
   }

@@ -12,19 +12,19 @@ const genesisPath = '/chains/main/blocks/0/hash'
 const injectionPath = '/injection/operation'
 
 type RpcCall = {
-  client: 'temple' | 'kukai' | 'dapp' | 'unknown'
+  client: 'temple' | 'kukai' | 'umami' | 'dapp' | 'unknown'
   method: string
   path: string
   status: number
 }
 
-export function createTezboxProxy(upstreamPort: number, wallet: 'temple' | 'kukai' = 'temple') {
+export function createTezboxProxy(upstreamPort: number, wallet: 'temple' | 'kukai' | 'umami' = 'temple') {
   const calls: RpcCall[] = []
   let injection: 'closed' | 'armed' | 'spent' = 'closed'
   let walletOrigin: string | undefined
   const proxy = createServer((incoming, outgoing) => {
     const url = incoming.url ?? ''
-    const prefix = /^\/(temple|kukai|dapp)(?=\/|\?|$)/.exec(url)?.[0] ?? ''
+    const prefix = /^\/(temple|kukai|umami|dapp)(?=\/|\?|$)/.exec(url)?.[0] ?? ''
     const client = prefix === '/' + wallet ? wallet : prefix === '/dapp' ? 'dapp' : 'unknown'
     const rpcPath = url.slice(prefix.length)
     const path = rpcPath.split('?')[0] || '/'
@@ -127,7 +127,7 @@ export function createTezboxProxy(upstreamPort: number, wallet: 'temple' | 'kuka
   }
 }
 
-export async function startTezbox(options: { wallet?: 'kukai'; port?: number; runId?: string } = {}) {
+export async function startTezbox(options: { wallet?: 'kukai' | 'umami'; port?: number; runId?: string } = {}) {
   await docker('info', '--format', '{{.ServerVersion}}').catch(error => {
     throw new Error('Start Docker before running the Temple sandbox tests', { cause: error })
   })

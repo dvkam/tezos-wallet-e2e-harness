@@ -8,13 +8,15 @@ import { kukaiTezboxActions } from '../src/kukai-tezbox-ui.ts'
 import { requestsActions } from '../src/requests-ui.ts'
 import { sandboxActions } from '../src/sandbox-ui.ts'
 import { shadownetActions } from '../src/shadownet-ui.ts'
+import { umamiTezboxActions } from '../src/umami-tezbox-ui.ts'
 
 const actionsByPage: Readonly<Record<string, readonly string[]>> = {
   'index.html': mainnetActions,
   'kukai-tezbox.html': kukaiTezboxActions,
   'requests.html': requestsActions,
   'sandbox.html': sandboxActions,
-  'shadownet.html': shadownetActions
+  'shadownet.html': shadownetActions,
+  'umami-tezbox.html': umamiTezboxActions
 }
 
 const inspectHtml = `
@@ -195,6 +197,6 @@ function assertApiDriver(filename: string) {
   assert.ok(invoked.has('invoke') && invoked.has('getState'), 'expect to drive and observe the dApp through its API')
 }
 
-for (const filename of ['e2e/kukai.spec.ts', 'e2e/kukai-tezbox.spec.ts']) {
+for (const filename of ['e2e/kukai.spec.ts', 'e2e/kukai-tezbox.spec.ts', 'e2e/umami/umami-tezbox.spec.ts']) {
   test(filename + ' drives the harness page only through window.dappApi', () => assertApiDriver(filename))
 }

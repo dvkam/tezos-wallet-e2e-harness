@@ -4,6 +4,7 @@ import { z } from 'zod'
 import { mkdtemp, mkdir, writeFile, rename, rm } from 'node:fs/promises'
 import path from 'node:path'
 import { chromium, expect, type Browser, type Page } from '@playwright/test'
+import { tezboxTlsHost, tezboxTlsPort } from '../../lib/umami-tezbox.ts'
 import { umamiArtifactSchema } from '../../scripts/umami-verdict.ts'
 import { ledgerSchema, processIdentity, stopOwnedUmami } from '../../scripts/umami-cleanup.ts'
 
@@ -12,9 +13,9 @@ export function devtoolsEndpoint(stderr: string) {
   const port = /^DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//m.exec(stderr)?.[1]
   return port ? 'http://127.0.0.1:' + port : undefined
 }
-export async function launchUmami(outputDirectory: string) {
+export async function launchUmami(outputDirectory: string, tls?: { ca: string; port: number; host: string }) {
   const artifactRoot = path.resolve(process.env.WALLET_ARTIFACT_ROOT ?? '.artifacts')
-  const { stdout } = await promisify(execFile)('python3', ['scripts/umami_artifact.py'], {
+  const { stdout } = await promisify(execFile)('python3', ['scripts/umami_artifact.py', ...(process.env.UMAMI_DISTRIBUTION === 'forked-linux-deb' ? ['--fork'] : [])], {
     timeout: 30_000, env: { ...process.env, WALLET_ARTIFACT_ROOT: artifactRoot }
   })
   const artifact = umamiArtifactSchema.parse(JSON.parse(stdout))
@@ -23,7 +24,8 @@ export async function launchUmami(outputDirectory: string) {
   await mkdir(profileRoot, { recursive: true })
   await mkdir(outputDirectory, { recursive: true })
   const profile = await mkdtemp(path.join(profileRoot, 'umami-'))
-  const binary = path.join(artifactRoot, 'umami/unpacked/opt/Umami/@umamidesktop')
+  const distribution = 'distribution' in artifact ? path.join('umami-fork', artifact.archiveSha256) : 'umami'
+  const binary = path.join(artifactRoot, distribution, 'unpacked/opt/Umami/@umamidesktop')
   const environment = { ...process.env, XDG_CONFIG_HOME: path.join(profile, 'config'), XDG_DATA_HOME: path.join(profile, 'data'), XDG_CACHE_HOME: path.join(profile, 'cache') }
   const ledger: z.infer<typeof ledgerSchema> = { binary, profile, processes: [] }
   const secrets: string[] = []
@@ -85,7 +87,19 @@ export async function launchUmami(outputDirectory: string) {
   }
   let spawnError: Error | undefined
   try {
-    const child = spawn(binary, ['--user-data-dir=' + path.join(profile, 'browser'), '--remote-debugging-address=127.0.0.1', '--remote-debugging-port=0'], { env: environment, detached: true, stdio: ['ignore', 'pipe', 'pipe'] })
+    const tlsFlags: string[] = []
+    if (tls) {
+      if (tls.host !== tezboxTlsHost || tls.port !== tezboxTlsPort) throw new Error('Expected the default Tezbox HTTPS endpoint')
+      const home = path.join(profile, 'home')
+      const nss = 'sql:' + path.join(home, '.pki/nssdb')
+      const run = promisify(execFile)
+      await mkdir(nss.slice(4), { recursive: true })
+      await run('certutil', ['-N', '--empty-password', '-d', nss], { timeout: 5000 })
+      await run('certutil', ['-A', '-d', nss, '-n', 'Tezbox run CA', '-t', 'C,,', '-i', tls.ca], { timeout: 5000 })
+      Object.assign(environment, { HOME: home, NODE_EXTRA_CA_CERTS: tls.ca })
+      tlsFlags.push('--no-proxy-server', '--host-resolver-rules=MAP ' + tls.host + ' 127.0.0.1')
+    }
+    const child = spawn(binary, ['--user-data-dir=' + path.join(profile, 'browser'), '--remote-debugging-address=127.0.0.1', '--remote-debugging-port=0', ...tlsFlags], { env: environment, detached: true, stdio: ['ignore', 'pipe', 'pipe'] })
     child.once('error', error => { spawnError = error })
     child.stdout?.on('data', data => { logs += redact(String(data)) })
     let startup = ''

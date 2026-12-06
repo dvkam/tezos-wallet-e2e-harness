@@ -4,7 +4,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
-from umami_artifact import verify
+from umami_artifact import extract, fork_config, verify
 
 class UmamiArtifactTests(unittest.TestCase):
     def setUp(self):
@@ -27,5 +27,19 @@ class UmamiArtifactTests(unittest.TestCase):
     def test_injected_executable_file_fails(self):
         (self.directory/'opt/Umami/extra.js').write_bytes(b'extra')
         with self.assertRaisesRegex(ValueError,'Extra or missing'):verify(self.archive,self.directory,self.config)
+    def test_fork_requires_separate_hash_and_never_qualifies(self):
+        official={**self.config,'sourceCommit':'a'*40,'sha256':'a'*64}
+        manifest=self.root/'fork.json'
+        candidate={'sourceCommit':'b'*40,'sha256':self.config['sha256'],'version':'1.0-fork',
+                   'relayHosts':['relay.example.org'],'qualifiesPublished':False}
+        manifest.write_text(json.dumps(candidate))
+        fork=fork_config(manifest,official)
+        verified=extract(self.archive,self.root/'umami-fork'/fork['sha256']/'unpacked',fork)
+        self.assertEqual(verified['archiveSha256'],candidate['sha256'])
+        self.assertEqual(verified['source'],'https://github.com/dvkam/umami-v2/tree/'+'b'*40)
+        self.assertIs(verified['qualifiesPublished'],False)
+        for override in ({'qualifiesPublished':True},{'sha256':official['sha256']},{'relayHosts':['relay.papers.tech']}):
+            manifest.write_text(json.dumps({**candidate,**override}))
+            with self.assertRaisesRegex(ValueError,'Invalid non-qualifying'):fork_config(manifest,official)
 
 if __name__=='__main__':unittest.main()
