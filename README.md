@@ -141,7 +141,7 @@ All wallet commands default to the `stable` lane. Append `-- --lane candidate` o
    xvfb-run -a npm run umami:diagnostics -- --lane candidate
    ```
 
-3. To test the fork, use the unsigned Linux amd64 Debian package built from [dvkam/umami-v2 main at `a13465d`](https://github.com/dvkam/umami-v2/tree/a13465d5bcfe1be829c3ff2b4abcdd647f98caa3). That build uses the ecadlabs Beacon SDK patches (`4.9.0-ecad`) and Taquito `25.2.0`. The verifier checks the package and extracted files against the SHA-256 pin in [the fork fixture](fixtures/umami-fork.json). The fixture also lists the fork commit and its eight Octez Matrix relay hosts. A rebuild with a different checksum needs a new pin.
+3. To test the fork, use the unsigned Linux amd64 Debian package built from [dvkam/umami-v2 main at `72e05ac`](https://github.com/dvkam/umami-v2/tree/72e05ac8d42decd33842013a9c99d92fd72206d0). That build uses the ecadlabs Beacon SDK patches, version `4.9.0-ecad`, and Taquito `25.2.0`. The verifier checks the package and extracted files against the SHA-256 pin in [the fork fixture](fixtures/umami-fork.json). The fixture also lists the fork commit and its eight Octez Matrix relay hosts. A rebuild with a different checksum needs a new pin.
 
    ```sh
    export UMAMI_FORK_DEB=/absolute/path/to/umami-fork.deb
@@ -160,7 +160,7 @@ All wallet commands default to the `stable` lane. Append `-- --lane candidate` o
    authbind --deep xvfb-run -a npm run umami:fork:tezbox -- --lane stable
    ```
 
-   The runner adds `https://tezbox.test/umami` through Umami's Add Network form. Electron resolves the hostname to the proxy on `127.0.0.1:443`. Run one Umami Tezbox test at a time. The runner creates a CA and trusts it only in the test profile. The form has no explicit port. The runner leaves certificate checks on and does not patch Umami. The RPC proxy does not provide a TzKT indexer or explorer. Check `result.json` for the transfer verdict and the raw measurement for wallet health.
+   The runner adds `https://tezbox.test/umami` through Umami's Add Network form. Electron resolves the hostname to the proxy on `127.0.0.1:443`. Run one Umami Tezbox test at a time. The runner creates a CA and trusts it only in the test profile. The form has no explicit port. The runner leaves certificate checks on and does not patch Umami. The proxy serves the wallet's background TzKT reads for this test only. It reads the funded account balance and head level from Tezbox and returns empty lists for unused views. The transfer uses Tezbox RPC, not the indexer fixture. Check `result.json` for the transfer verdict and the raw measurement for wallet health.
 
 ## Reports and verdicts
 

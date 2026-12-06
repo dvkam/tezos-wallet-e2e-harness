@@ -3,7 +3,7 @@ import {readFile,writeFile} from 'node:fs/promises'
 import {spawnSync} from 'node:child_process'
 import {randomBytes} from 'node:crypto'
 import {z} from 'zod'
-import {umamiAdapter,type UmamiAdapterSession} from '../adapters/umami-adapter.ts'
+import {umamiAdapter,umamiDialog,type UmamiAdapterSession} from '../adapters/umami-adapter.ts'
 import {createStepRecorder} from '../wallet-adapter.ts'
 import {createRequestPacer} from './pacing.ts'
 import {deriveAddress,verifySignature} from '../../lib/oracle.ts'
@@ -111,7 +111,7 @@ test('Umami released desktop permission, signing and disconnect',async ({},info)
       finally{watching=false;shown.catch(()=>{});ended.catch(()=>{})}
     }
     async function permission(approve:boolean){
-      const dialog=wallet.page.getByRole('dialog')
+      const dialog=umamiDialog(wallet.page,'Permission Request')
       await expect(dialog).toBeHidden()
       return paced(async()=>{
         await log.during('p2p-pairing',async()=>{
@@ -157,7 +157,7 @@ test('Umami released desktop permission, signing and disconnect',async ({},info)
     })
     const signedRequests:{id:string;signature:string;requestedPayload:string;signingType:unknown}[]=[]
     async function approveSigning() {
-      const dialog=wallet.page.getByRole('dialog')
+      const dialog=umamiDialog(wallet.page,'Umami lifecycle test/dApp Pairing Request')
       await expect(dialog).toBeHidden()
       const signed=await paced(async()=>{
         await log.during('signing-popup',async()=>{
@@ -201,7 +201,7 @@ test('Umami released desktop permission, signing and disconnect',async ({},info)
     })
     await recorder.run('signing rejected; wallet revokes connection as declared',async()=>{
       log.enter('signing-rejection')
-      const dialog=wallet.page.getByRole('dialog')
+      const dialog=umamiDialog(wallet.page,'Umami lifecycle test/dApp Pairing Request')
       await paced(()=>log.during('signing-popup',async()=>{
         await expect(dialog).toBeHidden()
         await invoke('sign')
@@ -211,9 +211,13 @@ test('Umami released desktop permission, signing and disconnect',async ({},info)
         await completed('sign','rejected','ABORTED_ERROR')
         await expect(dialog).toBeHidden()
       }))
-      await invoke('account')
-      const postReject=(await completed('account','passed')).value;measurement.postRejectAccount=postReject
-      expect(postReject).toBeNull()
+      await expect.poll(async()=>{
+        await invoke('account')
+        const value=(await completed('account','passed')).value
+        measurement.postRejectAccount=value
+        return value
+      },{timeout:30000,message:'Expected the wallet disconnect after signing rejection'}).toBeNull()
+      const postReject=measurement.postRejectAccount
       measurement.signingRejectionContract={status:'passed',expectedAccount:null,observedAccount:postReject,code:'ABORTED_ERROR',walletPolicy:'v2.3.8 removes its Beacon peer when closing the signing dialog'}
     })
     await recorder.run('permission recovery after signing rejection; exact independent identity and signature',async()=>{

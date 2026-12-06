@@ -41,7 +41,11 @@ test('Umami Tezbox verdict binds fork identity, relays, RPC evidence and receipt
   }
   const verdict = (attempt: unknown) => umamiTezboxVerdict([attempt], { ...passedStats, expected: 1 }, runId, artifact)
   const missingBaseline = 'Missing reviewed ambient baseline for the Umami artifact'
-  assert.deepEqual(verdict(sample), { ...metadata, status: 'failed', reasons: [missingBaseline] })
+  assert.deepEqual(
+    umamiTezboxVerdict([sample], { ...passedStats, expected: 1 }, runId, { ...artifact, archiveSha256: 'a'.repeat(64) }),
+    { status: 'failed', reasons: ['Run or artifact identity changed', missingBaseline] }
+  )
+  assert.deepEqual(verdict(sample), { ...metadata, status: 'workflow-passed', reasons: [] })
   for (const [invalid, reason] of [
     [{ qualifiesPublished: true }, 'Missing complete Umami Tezbox evidence'],
     [{ walletEndpoints: [...sample.walletEndpoints, 'https://relay.papers.tech/_matrix/client'] }, 'Missing fork relay evidence or observed a retired papers.tech wallet relay'],

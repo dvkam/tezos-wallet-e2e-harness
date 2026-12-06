@@ -34,5 +34,13 @@
       { "kind": "dns", "endpoint": "https://beacon-node-1.diamond.papers.tech/_synapse/client/beacon/info" },
       { "kind": "dns", "endpoint": "https://beacon-node-1.sky.papers.tech/_synapse/client/beacon/info" }
     ]
+  },
+  {
+    "wallet": "umami",
+    "artifactSha256": "48004ca9f906996ed38f96ee18f0f74d3176363450821ce158e75a875b448b13",
+    "evidence": "docs/ambient-baseline.md, Umami fork announcement observation",
+    "rules": [
+      { "kind": "http", "endpoint": "https://storage.googleapis.com/umami-artifacts/announcement.html", "status": 404 }
+    ]
   }
 ]

@@ -62,3 +62,9 @@ and hosted Kukai do not use this policy.
   relay endpoints. The wallet trace records GET for those requests. This
   review does not cover TLS certificate errors, the wallet's TzKT exception,
   or the incomplete workflow.
+- Umami fork announcement observation. All three attempts in
+  `umami-fork-lifecycle-ve5nx5` completed the lifecycle. Run
+  `umami-fork-tezbox-transfer-siP6nL` applied a transfer. The only wallet
+  finding in both workflows was a GET to the announcement file that returned
+  HTTP 404, with its matching Chromium console error. The banner ignores
+  non-success responses. It does not handle Beacon requests or transfers.

@@ -31,6 +31,10 @@ export interface UmamiAdapterSession extends WalletAdapterSession {
   reject(action: WalletAction, options?: UmamiActionOptions): Promise<void>
 }
 
+export function umamiDialog(page: Page, title: string | RegExp) {
+  return page.getByRole('dialog').filter({ has: page.getByText(title, { exact: true }) })
+}
+
 export const umamiAdapter: WalletAdapter<UmamiLaunchOptions, UmamiAdapterSession> = {
   name: 'umami',
   steps: umamiSteps,
@@ -55,7 +59,7 @@ export const umamiAdapter: WalletAdapter<UmamiLaunchOptions, UmamiAdapterSession
     walletHandle.protect(mnemonic, password)
 
     async function handle(action: WalletAction, approve: boolean, options?: UmamiActionOptions) {
-      const dialog = walletHandle.page.getByRole('dialog')
+      const dialog = umamiDialog(walletHandle.page, action === 'permission' ? 'Permission Request' : /\/dApp Pairing Request$/)
       await options?.awaitDialog?.(dialog)
       await options?.onDialogVisible?.(dialog)
       if (action === 'permission') {
@@ -72,11 +76,19 @@ export const umamiAdapter: WalletAdapter<UmamiLaunchOptions, UmamiAdapterSession
       if (approve) {
         await options?.onBeforeUnlock?.()
         try {
-          await dialog.getByTestId('password').fill(password)
+          await dialog.getByLabel('Password', { exact: true }).fill(password)
+        } catch {
+          throw new Error('Umami signing password fill failed; capture was disabled')
+        }
+        try {
           await dialog.getByRole('button', { name: 'Sign', exact: true }).click()
+        } catch {
+          throw new Error('Umami signing Sign click failed; capture was disabled')
+        }
+        try {
           await expect(dialog).toBeHidden()
         } catch {
-          throw new Error('Umami signing unlock failed; capture was disabled')
+          throw new Error('Umami signing dialog did not close; capture was disabled')
         }
         await options?.onAfterUnlock?.()
       } else {

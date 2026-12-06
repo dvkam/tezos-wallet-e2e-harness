@@ -6,7 +6,10 @@ import path from 'node:path'
 import { promisify } from 'node:util'
 import { tezboxTlsHost, tezboxTlsPort } from '../../lib/umami-tezbox.ts'
 
-export async function startUmamiHttpsProxy(profileRoot: string, upstreamOrigin: string, port: number = tezboxTlsPort) {
+export async function startUmamiHttpsProxy(
+  profileRoot: string, upstreamOrigin: string, port: number = tezboxTlsPort,
+  indexer?: (url: URL) => Promise<unknown[] | undefined>
+) {
   const upstream = new URL(upstreamOrigin)
   if (upstream.origin !== upstreamOrigin || upstream.protocol !== 'http:' || upstream.hostname !== '127.0.0.1' || !upstream.port) {
     throw new Error('Umami HTTPS proxy requires a loopback Tezbox upstream')
@@ -40,6 +43,15 @@ export async function startUmamiHttpsProxy(profileRoot: string, upstreamOrigin: 
       cert: await readFile(path.join(directory, 'leaf.pem'))
     }, (incoming, outgoing) => {
       const target = incoming.url ?? ''
+      if (indexer && incoming.method === 'GET' && target.startsWith('/indexer/')) {
+        outgoing.setHeader('Access-Control-Allow-Origin', 'app://assets')
+        outgoing.setHeader('Content-Type', 'application/json')
+        void indexer(new URL('https://' + tezboxTlsHost + target)).then(body => {
+          if (body === undefined) outgoing.writeHead(404).end()
+          else outgoing.writeHead(200).end(JSON.stringify(body))
+        }, () => outgoing.writeHead(502).end())
+        return
+      }
       if (!/^\/umami(?:\/|\?|$)/.test(target)) {
         outgoing.writeHead(404).end()
         return

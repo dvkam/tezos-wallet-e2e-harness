@@ -7,15 +7,16 @@ import { generateMnemonic } from '@scure/bip39'
 import { wordlist } from '@scure/bip39/wordlists/english.js'
 import { InMemorySigner } from '@taquito/signer'
 import { z } from 'zod'
-import { tezboxTlsHost, umamiTezboxNetwork, umamiTezboxRpc } from '../../lib/umami-tezbox.ts'
+import { tezboxTlsHost, tezboxTlsPort, umamiTezboxNetwork, umamiTezboxRpc } from '../../lib/umami-tezbox.ts'
 import { umamiTezboxReceipt } from '../../scripts/umami-tezbox-verdict.ts'
 import { sandboxChain } from '../../src/sandbox-chain.ts'
 import type { UmamiTezboxApi } from '../../src/umami-tezbox-ui.ts'
-import { umamiAdapter, type UmamiAdapterSession } from '../adapters/umami-adapter.ts'
+import { umamiAdapter, umamiDialog, type UmamiAdapterSession } from '../adapters/umami-adapter.ts'
 import { startTezbox } from '../tezbox.ts'
 import { verifyRecipientDelta } from '../tezbox-transfer.ts'
 import { startUmamiHttpsProxy } from './https-proxy.ts'
 import { createRequestPacer } from './pacing.ts'
+import { createUmamiTezboxIndexer } from './tezbox-indexer.ts'
 
 test('Umami adds the HTTPS Tezbox network and applies one approved Beacon transfer', async ({}, info) => {
   const appOrigin = z.string().regex(/^http:\/\/127\.0\.0\.1:\d+$/).parse(process.env.WALLET_APP_ORIGIN)
@@ -39,7 +40,8 @@ test('Umami adds the HTTPS Tezbox network and applies one approved Beacon transf
   const redact = (message: string) => message.replaceAll(mnemonic, '[redacted]').replaceAll(password, '[redacted]')
   try {
     const tezbox = chain = await startTezbox({ wallet: 'umami', runId })
-    tls = await startUmamiHttpsProxy(z.string().parse(process.env.WALLET_PROFILE_ROOT), tezbox.origin)
+    tls = await startUmamiHttpsProxy(z.string().parse(process.env.WALLET_PROFILE_ROOT), tezbox.origin,
+      tezboxTlsPort, createUmamiTezboxIndexer(tezbox.rpc, address))
     phase = 'onboard'
     const active = session = await umamiAdapter.launch({
       logPrefix: info.outputPath('wallet-process'), mnemonic, password, address, tls
@@ -88,10 +90,13 @@ test('Umami adds the HTTPS Tezbox network and applies one approved Beacon transf
       void window.dappApi.invoke(action)
     }, action)
     const pacer = createRequestPacer()
-    const pane = wallet.getByRole('dialog')
+    const permissionDialog = umamiDialog(wallet, 'Permission Request')
+    const pane = wallet.getByRole('dialog').filter({
+      has: wallet.getByRole('heading', { name: 'Confirm Transaction', exact: true })
+    })
     const injections = () => tezbox.calls.filter(call => call.path === '/injection/operation')
-    async function freshDialog(action: string, heading: string) {
-      await expect(pane.getByText(heading, { exact: true }).first()).toBeVisible({ timeout: 60_000 })
+    async function freshDialog(action: string, dialog: typeof pane) {
+      await expect(dialog).toBeVisible({ timeout: 60_000 })
       await expect.poll(async () => {
         const result = (await state())?.result
         return result?.action === action && result.status === 'pending' && !!result.requestId &&
@@ -108,7 +113,7 @@ test('Umami adds the HTTPS Tezbox network and applies one approved Beacon transf
       pacer.completed()
       return result
     }
-    await expect(pane).toBeHidden()
+    await expect(permissionDialog).toBeHidden()
     await invoke('permission')
     await expect.poll(async () => {
       const current = await state()
@@ -120,7 +125,7 @@ test('Umami adds the HTTPS Tezbox network and applies one approved Beacon transf
     await active.pair(descriptor)
     await active.approve('permission', {
       expectedText: 'Umami Tezbox test',
-      awaitDialog: () => freshDialog('permission', 'Permission Request')
+      awaitDialog: dialog => freshDialog('permission', dialog)
     })
     const permission = await completed('permission', 'passed')
     expect(permission).toMatchObject({
@@ -133,7 +138,7 @@ test('Umami adds the HTTPS Tezbox network and applies one approved Beacon transf
     await expect(pane).toBeHidden()
     const rejectionBalance = await balance(sandboxChain.recipient)
     await invoke('reject-transfer')
-    await freshDialog('reject-transfer', 'Confirm Transaction')
+    await freshDialog('reject-transfer', pane)
     await pane.getByRole('button', { name: 'Close', exact: true }).click()
     expect(await completed('reject-transfer', 'rejected')).toMatchObject({ error: { code: 'ABORTED_ERROR' } })
     expect(injections()).toEqual([])
@@ -147,7 +152,7 @@ test('Umami adds the HTTPS Tezbox network and applies one approved Beacon transf
     const head = async () => z.object({ level: z.number().int() }).parse(await tezbox.rpc('/chains/main/blocks/head/header')).level
     let level = await head()
     await invoke('transfer')
-    await freshDialog('transfer', 'Confirm Transaction')
+    await freshDialog('transfer', pane)
     expect(injections()).toEqual([])
     await pane.getByTestId('password').fill(password).catch(() => { throw new Error('Umami password entry failed') })
     await pane.getByTestId('password').press('Tab')

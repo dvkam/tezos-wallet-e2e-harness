@@ -8,6 +8,8 @@ import { test } from 'node:test'
 import { tezboxTlsPort, umamiTezboxRpc } from '../lib/umami-tezbox.ts'
 import { createTezboxProxy } from '../e2e/tezbox.ts'
 import { startUmamiHttpsProxy } from '../e2e/umami/https-proxy.ts'
+import { createUmamiTezboxIndexer } from '../e2e/umami/tezbox-indexer.ts'
+import { sandboxChain } from '../src/sandbox-chain.ts'
 
 test('Umami HTTPS requires its run CA, proxies only Tezbox and gates injection', async () => {
   assert.equal(tezboxTlsPort, 443)
@@ -24,7 +26,14 @@ test('Umami HTTPS requires its run CA, proxies only Tezbox and gates injection',
   }
   const { proxy, calls, allowWalletInjection } = createTezboxProxy(await listen(upstream), 'umami')
   try {
-    const tls = await startUmamiHttpsProxy(root, 'http://127.0.0.1:' + await listen(proxy), 0)
+    const address = sandboxChain.recipient
+    const indexerReads: string[] = []
+    const indexer = createUmamiTezboxIndexer(async path => {
+      indexerReads.push(path)
+      if (path.endsWith('/balance')) return '12345'
+      return { level_info: { level: 23, cycle: 1 } }
+    }, address)
+    const tls = await startUmamiHttpsProxy(root, 'http://127.0.0.1:' + await listen(proxy), 0, indexer)
     try {
       const ca = await readFile(tls.ca)
       const get = (path: string, method = 'GET', trusted = true, servername = tls.host) =>
@@ -42,6 +51,20 @@ test('Umami HTTPS requires its run CA, proxies only Tezbox and gates injection',
       await assert.rejects(get('/umami/chains/main/chain_id', 'GET', true, 'wrong.test'), /hostname/i)
       assert.deepEqual(await get('/umami/chains/main/chain_id?probe=1'), [200, '"/chains/main/chain_id?probe=1"'])
       assert.equal((await get('/dapp/chains/main/chain_id'))[0], 404)
+      const [accountStatus, accountBody] = await get('/indexer/v1/accounts?address.in=' + address)
+      assert.equal(accountStatus, 200)
+      assert.deepEqual(JSON.parse(accountBody), [{
+        address, balance: 12345, delegate: null, stakedBalance: 0, unstakedBalance: 0, rollupBonds: 0, smartRollupBonds: 0
+      }])
+      assert.deepEqual(await get('/indexer/v1/blocks?limit=1'), [200, '[{"level":23,"cycle":1}]'])
+      assert.deepEqual(await get('/indexer/v1/tokens/balances'), [200, '[]'])
+      assert.equal((await get('/indexer/v1/accounts?address.in=unknown'))[0], 404)
+      assert.equal((await get('/indexer/v1/unknown'))[0], 404)
+      assert.equal((await get('/indexer/v1/blocks', 'POST'))[0], 404)
+      assert.deepEqual(indexerReads, [
+        '/chains/main/blocks/head/context/contracts/' + address + '/balance',
+        '/chains/main/blocks/head/metadata'
+      ])
       assert.equal((await get('/umami/injection/operation', 'POST'))[0], 403)
       allowWalletInjection()
       assert.equal((await get('/umami/injection/operation', 'POST'))[0], 200)

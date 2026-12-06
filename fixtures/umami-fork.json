@@ -1,7 +1,7 @@
 {
   "version": "2.3.8",
-  "sourceCommit": "a13465d5bcfe1be829c3ff2b4abcdd647f98caa3",
-  "sha256": "d55bcccadab13b373717e25efc88182d493f9fe3de47cf54ec1ffca7aab6d11d",
+  "sourceCommit": "72e05ac8d42decd33842013a9c99d92fd72206d0",
+  "sha256": "48004ca9f906996ed38f96ee18f0f74d3176363450821ce158e75a875b448b13",
   "qualifiesPublished": false,
   "relayHosts": [
     "beacon-node-1.octez.io",
