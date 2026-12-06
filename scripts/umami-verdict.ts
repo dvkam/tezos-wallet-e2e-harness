@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import fixture from '../fixtures/account.json' with { type: 'json' }
+import forkFixture from '../fixtures/umami-fork.json' with { type: 'json' }
 import {
   evaluateWalletVerdict,
   michelineSigningTypeCheck,
@@ -26,16 +27,46 @@ const side = z.object({
   canceledRequests: z.array(z.unknown())
 })
 
-export const umamiArtifactSchema = z.object({
-  name: z.literal('Umami'),
-  version: z.literal('2.3.8'),
-  sourceCommit: z.literal('771e1d34ac714899a0056079f5d0e764bce427ef'),
-  archiveSha256: z.literal('98c67e59a5f716cef4ea24b5039143fd72ad038dfc21028233210f5252fa5a5f'),
+const extractedArtifact = {
   extractedFileCount: z.number().int().positive(),
   extractedTreeSha256: z.string().regex(/^[a-f0-9]{64}$/),
   extractedFilesMatchArchive: z.literal(true),
   executableSha256: z.string().regex(/^[a-f0-9]{64}$/)
+}
+
+export const publishedUmamiArtifactSchema = z.strictObject({
+  name: z.literal('Umami'),
+  version: z.literal('2.3.8'),
+  sourceCommit: z.literal('771e1d34ac714899a0056079f5d0e764bce427ef'),
+  archiveSha256: z.literal('98c67e59a5f716cef4ea24b5039143fd72ad038dfc21028233210f5252fa5a5f'),
+  ...extractedArtifact
 })
+
+export const forkUmamiArtifactSchema = z.strictObject({
+  name: z.literal('Umami'),
+  version: z.literal(forkFixture.version),
+  sourceCommit: z.literal(forkFixture.sourceCommit),
+  archiveSha256: z.literal(forkFixture.sha256),
+  distribution: z.literal('forked-linux-deb'),
+  qualifiesPublished: z.literal(false),
+  source: z.literal('https://github.com/dvkam/umami-v2/tree/' + forkFixture.sourceCommit),
+  relayHosts: z.array(z.string()).refine(hosts => hosts.length === forkFixture.relayHosts.length &&
+    hosts.every((host, index) => host === forkFixture.relayHosts[index])),
+  ...extractedArtifact
+})
+
+export const umamiArtifactSchema = z.union([publishedUmamiArtifactSchema, forkUmamiArtifactSchema])
+
+function isRetiredRelay(host: string) {
+  return host === 'papers.tech' || host.endsWith('.papers.tech')
+}
+
+export function forkRelayObserved(artifact: z.infer<typeof forkUmamiArtifactSchema>, endpoints: string[]) {
+  const hosts = endpoints.flatMap(endpoint => {
+    try { return [new URL(endpoint).hostname.toLowerCase()] } catch { return [] }
+  })
+  return !hosts.some(isRetiredRelay) && hosts.some(host => artifact.relayHosts.includes(host))
+}
 
 export const umamiMeasurementSchema = z.looseObject({
   attempt: z.number().int().min(0),
@@ -46,6 +77,9 @@ export const umamiMeasurementSchema = z.looseObject({
   steps: z.array(z.string()).optional(),
   stepResults: z.array(stepResultSchema).optional(),
   artifact: umamiArtifactSchema.optional(),
+  distribution: z.literal('forked-linux-deb').optional(),
+  qualifiesPublished: z.literal(false).optional(),
+  walletEndpoints: z.array(z.string()).optional(),
   walletRuntimeVersion: z.string().optional(),
   consumerBrowserVersion: z.string().optional(),
   account: identity.optional(),
@@ -101,6 +135,15 @@ export const umamiVerdictSpec: WalletVerdictSpec<UmamiAttempt> = {
     if (!attempt.artifact || !attempt.walletRuntimeVersion || !attempt.consumerBrowserVersion || attempt.secretScan?.status !== 'passed') {
       reasons.push('Missing artifact, runtime or health evidence')
     }
+    if (attempt.artifact && 'distribution' in attempt.artifact &&
+        (attempt.distribution !== 'forked-linux-deb' || attempt.qualifiesPublished !== false ||
+          !forkRelayObserved(attempt.artifact, attempt.walletEndpoints ?? []))) {
+      reasons.push('Missing fork relay evidence or observed a retired papers.tech wallet relay')
+    }
+    if (attempt.artifact && !('distribution' in attempt.artifact) &&
+        (attempt.distribution !== undefined || attempt.qualifiesPublished !== undefined)) {
+      reasons.push('Published Umami artifact cannot carry fork distribution metadata')
+    }
     const requests = attempt.beaconRequests ?? []
     if (requests.length !== expectedBeaconOrder.length ||
         new Set(requests.map(request => request.requestId)).size !== requests.length ||
@@ -121,7 +164,12 @@ export const umamiVerdictSpec: WalletVerdictSpec<UmamiAttempt> = {
 }
 
 export function umamiVerdict(values: unknown, stats: unknown, expectedAttempts?: number) {
-  return evaluateWalletVerdict(umamiVerdictSpec, values, stats, {
+  const result = evaluateWalletVerdict(umamiVerdictSpec, values, stats, {
     ...(expectedAttempts !== undefined ? { expectedAttempts } : {})
   })
+  const fork = Array.isArray(values) && values.some(value => {
+    const data = umamiMeasurementSchema.safeParse(value).data
+    return data?.qualifiesPublished === false || data?.distribution === 'forked-linux-deb' || Boolean(data?.artifact && 'distribution' in data.artifact)
+  })
+  return { ...result, ...(fork ? { distribution: 'forked-linux-deb' as const, qualifiesPublished: false as const } : {}) }
 }

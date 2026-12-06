@@ -14,7 +14,8 @@ const identity = {address:fixture.address,publicKey:fixture.publicKey,network:'m
 test('Umami released desktop permission, signing and disconnect',async ({},info) => {
   const recorder=createStepRecorder()
   const beaconRequests:{operation:string;status:string;requestId:string;responseId:string}[]=[]
-  const measurement:Record<string,unknown>={attempt:info.repeatEachIndex,workflow:'failed',signedRequests:[],beaconRequests,wallet:'umami',picker:'p2p',artifact:{name:'Umami',version:'2.3.8',sha256:'98c67e59a5f716cef4ea24b5039143fd72ad038dfc21028233210f5252fa5a5f'},steps:[],stepResults:[]}
+  const fork=process.env.UMAMI_DISTRIBUTION==='forked-linux-deb'
+  const measurement:Record<string,unknown>={attempt:info.repeatEachIndex,workflow:'failed',signedRequests:[],beaconRequests,wallet:'umami',picker:'p2p',steps:[],stepResults:[],...(fork?{distribution:'forked-linux-deb',qualifiesPublished:false}:{})}
   let session:UmamiAdapterSession|undefined
   let tracing=false
   let walletTracing=false
@@ -248,6 +249,7 @@ test('Umami released desktop permission, signing and disconnect',async ({},info)
     Object.assign(measurement,session?.log.position()??{stage:'wallet-startup',action:null})
     measurement.health=session?.health()??null
     measurement.externalEndpoints=session?.externalEndpoints()??[]
+    if(fork)measurement.walletEndpoints=session?.walletEndpoints()??[]
     await writeFile(info.outputPath('measurement.json'),session?.redact?.(JSON.stringify(measurement,null,2))??JSON.stringify(measurement,null,2))
     const scan=spawnSync('python3',['scripts/umami-evidence-scan.py',info.outputDir],{input:JSON.stringify([fixture.mnemonic,password]),encoding:'utf8',timeout:30_000})
     measurement.secretScan={status:scan.status===0?'passed':'failed',scope:'literal-text-and-zip-entries-no-OCR'}

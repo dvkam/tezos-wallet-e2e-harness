@@ -16,6 +16,7 @@ import fixture from '../fixtures/account.json' with { type: 'json' }
 import { cleanKukaiAttempts, completeStats } from '../formal/kukai-fixture.ts'
 import { kukaiVerdict } from '../scripts/kukai-verdict.ts'
 import { umamiVerdict } from '../scripts/umami-verdict.ts'
+import forkFixture from '../fixtures/umami-fork.json' with { type: 'json' }
 import { completeAttempts } from './umami-fixture.ts'
 
 const validAccount = { address: fixture.address, publicKey: fixture.publicKey, network: 'mainnet' }
@@ -285,6 +286,16 @@ test('Umami requires raw attempts with matching pinned artifact verification bef
   const evaluate = () => releaseVerdict(targetPlan, [submission], e => loadReport(e.directory)).rows.find(row => row.id === submission.row)!
   try {
     assert.equal(evaluate().status, 'passed')
+    for (const metadata of [
+      { qualifiesPublished: false },
+      { distribution: 'forked-linux-deb', qualifiesPublished: false, sourceCommit: forkFixture.sourceCommit,
+        archiveSha256: forkFixture.sha256, source: 'https://github.com/dvkam/umami-v2/tree/' + forkFixture.sourceCommit,
+        relayHosts: forkFixture.relayHosts }
+    ]) {
+      const variant = { ...artifact, ...metadata }
+      writeFileSync(path.join(dir, 'result.json'), JSON.stringify({ ...fullResult, artifact: variant, artifactAfter: variant }))
+      assert.deepEqual(evaluate().reasons, ['Raw artifact provenance does not match the declared wallet'])
+    }
     writeFileSync(path.join(dir, 'result.json'), JSON.stringify({ ...fullResult, artifactAfter: { ...artifact, executableSha256: hash } }))
     assert.deepEqual(evaluate().reasons, ['Raw artifact provenance does not match the declared wallet'])
 

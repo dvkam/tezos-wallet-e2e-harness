@@ -1,9 +1,10 @@
-"""Verify the official Umami Debian artifact and its complete extracted filesystem."""
+"""Verify Umami Debian artifacts and their complete extracted filesystems."""
 from __future__ import annotations
 import argparse
 import hashlib
 import json
 import os
+import re
 from pathlib import Path, PurePosixPath
 import shutil
 import subprocess
@@ -12,6 +13,24 @@ import tempfile
 import urllib.request
 
 ROOT=Path(__file__).resolve().parent.parent
+
+def fork_config(manifest, official):
+    candidate=json.loads(manifest.read_text())
+    sha=candidate['sha256']
+    commit=candidate['sourceCommit']
+    relays=candidate['relayHosts']
+    version=candidate['version']
+    if (candidate.get('qualifiesPublished') is not False or
+        not isinstance(version,str) or not version or
+        not isinstance(sha,str) or not re.fullmatch(r'[a-f0-9]{64}', sha) or sha==official['sha256'] or
+        not isinstance(commit,str) or not re.fullmatch(r'[a-f0-9]{40}', commit) or commit==official['sourceCommit'] or
+        not isinstance(relays,list) or not relays or
+        any(not isinstance(host,str) or not re.fullmatch(r'[a-z0-9-]+(?:\.[a-z0-9-]+)+', host) or
+            host=='papers.tech' or host.endswith('.papers.tech') for host in relays) or len(set(relays))!=len(relays)):
+        raise ValueError('Invalid non-qualifying Umami fork manifest')
+    return {**official, 'version':version, 'sha256':sha, 'sourceCommit':commit,
+            'distribution':'forked-linux-deb', 'qualifiesPublished':False, 'relayHosts':relays,
+            'source':'https://github.com/dvkam/umami-v2/tree/'+commit}
 
 def digest(stream):
     value=hashlib.sha256()
@@ -71,7 +90,23 @@ def verify(archive:Path,directory:Path,config:dict):
         elif not entry.is_dir():raise ValueError('Unsupported extracted Umami filesystem entry')
     if actual!=set(expected):raise ValueError('Extra or missing Umami extracted files')
     tree=hashlib.sha256(json.dumps(expected,sort_keys=True,separators=(',',':')).encode()).hexdigest()
-    return {'name':config['name'],'version':config['version'],'sourceCommit':config['sourceCommit'],'archiveSha256':config['sha256'],'extractedFileCount':len(expected),'extractedTreeSha256':tree,'extractedFilesMatchArchive':True,'executableSha256':file_digest(directory/config['executable'])}
+    metadata={'name':config['name'],'version':config['version'],'sourceCommit':config['sourceCommit'],'archiveSha256':config['sha256'],'extractedFileCount':len(expected),'extractedTreeSha256':tree,'extractedFilesMatchArchive':True,'executableSha256':file_digest(directory/config['executable'])}
+    if config.get('distribution')=='forked-linux-deb':
+        metadata.update({name:config[name] for name in ('source','distribution','qualifiesPublished','relayHosts')})
+    return metadata
+
+def extract(archive, directory, config):
+    if archive.is_symlink() or file_digest(archive)!=config['sha256']:raise ValueError('Existing Umami archive SHA256 mismatch')
+    if not directory.exists():
+        directory.parent.mkdir(parents=True,exist_ok=True)
+        temporary=Path(tempfile.mkdtemp(prefix='umami-extract-',dir=directory.parent))
+        try:
+            subprocess.run(['dpkg-deb','-x',str(archive),str(temporary)],check=True)
+            verify(archive,temporary,config)
+            temporary.replace(directory)
+        finally:
+            if temporary.exists():shutil.rmtree(temporary)
+    return verify(archive,directory,config)
 
 def acquire(config):
     artifact_root=Path(os.environ.get('WALLET_ARTIFACT_ROOT', str(ROOT/'.artifacts')))
@@ -90,19 +125,19 @@ def acquire(config):
             if file_digest(temporary)!=config['sha256']:raise ValueError('Downloaded Umami SHA256 mismatch')
             temporary.replace(archive)
         finally:temporary.unlink(missing_ok=True)
-    if file_digest(archive)!=config['sha256']:raise ValueError('Existing Umami archive SHA256 mismatch')
-    if not directory.exists():
-        temporary=Path(tempfile.mkdtemp(prefix='umami-extract-',dir=archive.parent))
-        try:
-            subprocess.run(['dpkg-deb','-x',str(archive),str(temporary)],check=True)
-            verify(archive,temporary,config)
-            temporary.replace(directory)
-        finally:
-            if temporary.exists():shutil.rmtree(temporary)
-    return verify(archive,directory,config)
+    return extract(archive,directory,config)
 
 if __name__=='__main__':
-    parser=argparse.ArgumentParser();parser.add_argument('--acquire',action='store_true');args=parser.parse_args()
+    parser=argparse.ArgumentParser();parser.add_argument('--acquire',action='store_true');parser.add_argument('--fork',action='store_true');args=parser.parse_args()
     config=json.loads((ROOT/'fixtures/umami.json').read_text())
     artifact_root=Path(os.environ.get('WALLET_ARTIFACT_ROOT', str(ROOT/'.artifacts')))
-    print(json.dumps(acquire(config) if args.acquire else verify(artifact_root/'umami'/Path(config['archive']).name,artifact_root/'umami/unpacked',config),indent=2))
+    if args.fork:
+        config=fork_config(ROOT/'fixtures/umami-fork.json',config)
+        fork_deb=os.environ.get('UMAMI_FORK_DEB', '').strip()
+        if not fork_deb:raise ValueError('Set UMAMI_FORK_DEB to the fork Debian package path')
+        archive=Path(fork_deb)
+        directory=artifact_root/'umami-fork'/config['sha256']/'unpacked'
+        result=extract(archive,directory,config) if args.acquire else verify(archive,directory,config)
+    else:
+        result=acquire(config) if args.acquire else verify(artifact_root/'umami'/Path(config['archive']).name,artifact_root/'umami/unpacked',config)
+    print(json.dumps(result,indent=2))

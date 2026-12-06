@@ -9,9 +9,10 @@ import type { requestsVerdict } from './requests-verdict.ts'
 import type { sandboxVerdict } from './sandbox-verdict.ts'
 import type { shadownetVerdict } from './shadownet-verdict.ts'
 import type { umamiVerdict } from './umami-verdict.ts'
+import type { umamiTezboxVerdict } from './umami-tezbox-verdict.ts'
 
 type LifecycleVerdict = ReturnType<typeof templeLifecycleReport | typeof kukaiVerdict | typeof kukaiHostedVerdict | typeof umamiVerdict>
-type EvidenceVerdict = ReturnType<typeof boundedTransferVerdict | typeof kukaiTezboxVerdict | typeof pickerVerdict | typeof requestsVerdict | typeof sandboxVerdict | typeof shadownetVerdict>
+type EvidenceVerdict = ReturnType<typeof boundedTransferVerdict | typeof kukaiTezboxVerdict | typeof umamiTezboxVerdict | typeof pickerVerdict | typeof requestsVerdict | typeof sandboxVerdict | typeof shadownetVerdict>
 export type RunStatus = 'running' | 'interrupted' | 'failed' | 'harness-checks-passed'
   | (LifecycleVerdict | EvidenceVerdict)['status']
 
@@ -20,8 +21,9 @@ export type RunReport = {
   node: string
   os: { type: string; release: string; architecture: string }
   scope?: string
-  distribution?: 'hosted' | 'tezbox-source-variant'
+  distribution?: 'hosted' | 'tezbox-source-variant' | 'forked-linux-deb'
   qualifiesPinned?: false
+  qualifiesPublished?: false
   wallet?: 'kukai' | 'umami' | { directory: string; name?: string; distribution?: 'store-installed'; sha256?: string }
   sandboxRun?: string
   stage?: string
@@ -42,7 +44,7 @@ export type RunReport = {
   boundedTransfer?: ReturnType<typeof boundedTransferVerdict>
   picker?: ReturnType<typeof pickerVerdict>
   sandbox?: ReturnType<typeof sandboxVerdict>
-  transfer?: ReturnType<typeof kukaiTezboxVerdict>
+  transfer?: ReturnType<typeof kukaiTezboxVerdict | typeof umamiTezboxVerdict>
   browserCleanup?: number[]
   measurementReadErrors?: string[]
   error?: string
