@@ -140,6 +140,10 @@ export const umamiVerdictSpec: WalletVerdictSpec<UmamiAttempt> = {
           !forkRelayObserved(attempt.artifact, attempt.walletEndpoints ?? []))) {
       reasons.push('Missing fork relay evidence or observed a retired papers.tech wallet relay')
     }
+    if (attempt.artifact && !('distribution' in attempt.artifact) &&
+        (attempt.distribution !== undefined || attempt.qualifiesPublished !== undefined)) {
+      reasons.push('Published Umami artifact cannot carry fork distribution metadata')
+    }
     const requests = attempt.beaconRequests ?? []
     if (requests.length !== expectedBeaconOrder.length ||
         new Set(requests.map(request => request.requestId)).size !== requests.length ||
@@ -163,6 +167,9 @@ export function umamiVerdict(values: unknown, stats: unknown, expectedAttempts?:
   const result = evaluateWalletVerdict(umamiVerdictSpec, values, stats, {
     ...(expectedAttempts !== undefined ? { expectedAttempts } : {})
   })
-  const fork = Array.isArray(values) && values.some(value => umamiMeasurementSchema.safeParse(value).data?.qualifiesPublished === false)
+  const fork = Array.isArray(values) && values.some(value => {
+    const data = umamiMeasurementSchema.safeParse(value).data
+    return data?.qualifiesPublished === false || data?.distribution === 'forked-linux-deb' || Boolean(data?.artifact && 'distribution' in data.artifact)
+  })
   return { ...result, ...(fork ? { distribution: 'forked-linux-deb' as const, qualifiesPublished: false as const } : {}) }
 }

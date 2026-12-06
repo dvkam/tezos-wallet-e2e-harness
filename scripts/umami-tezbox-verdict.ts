@@ -69,6 +69,9 @@ export function umamiTezboxVerdict(attempts: unknown, stats: unknown, runId: str
         (data.distribution !== 'forked-linux-deb' || data.qualifiesPublished !== false || !forkRelayObserved(data.artifact, data.walletEndpoints))) {
       reasons.push('Missing fork relay evidence or observed a retired papers.tech wallet relay')
     }
+    if (!('distribution' in data.artifact) && (data.distribution !== undefined || data.qualifiesPublished !== undefined)) {
+      reasons.push('Published Umami artifact cannot carry fork distribution metadata')
+    }
     if (data.requests.map(item => item.action).join(',') !== 'permission,reject-transfer,transfer' ||
         new Set(data.requests.map(item => item.requestId)).size !== 3 ||
         data.requests.some(item => item.requestId !== item.responseId)) reasons.push('Beacon requests were not uniquely correlated')

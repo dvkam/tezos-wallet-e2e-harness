@@ -57,10 +57,12 @@ test('Umami Tezbox verdict binds fork identity, relays, RPC evidence and receipt
 
   const ambient = { kind: 'http', method: 'GET', url: 'https://api.mainnet.tzkt.io/v1/delegates', status: 400 }
   const withWalletFindings = (...findings: unknown[]) => ({ ...health, wallet: { ...health.wallet, status: 'degraded', findings } })
-  const published = { ...sample, artifact: publishedArtifact }
+  const { distribution: _, qualifiesPublished: __, ...publishedBase } = sample
+  const published = { ...publishedBase, artifact: publishedArtifact }
   const publishedVerdict = (overrides: Record<string, unknown> = {}, verified = publishedArtifact) =>
     umamiTezboxVerdict([{ ...published, ...overrides }], { ...passedStats, expected: 1 }, runId, verified)
   assert.equal(publishedVerdict().status, 'workflow-passed')
+  assert.ok(publishedVerdict(metadata).reasons.includes('Published Umami artifact cannot carry fork distribution metadata'))
   assert.equal(publishedVerdict({ health: withWalletFindings(ambient) }).status, 'workflow-passed')
   assert.deepEqual(publishedVerdict({
     health: withWalletFindings(ambient, { kind: 'pageerror', message: 'No matching request found!' })

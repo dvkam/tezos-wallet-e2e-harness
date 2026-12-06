@@ -133,7 +133,9 @@ if __name__=='__main__':
     artifact_root=Path(os.environ.get('WALLET_ARTIFACT_ROOT', str(ROOT/'.artifacts')))
     if args.fork:
         config=fork_config(ROOT/'fixtures/umami-fork.json',config)
-        archive=Path(os.environ['UMAMI_FORK_DEB'])
+        fork_deb=os.environ.get('UMAMI_FORK_DEB', '').strip()
+        if not fork_deb:raise ValueError('Set UMAMI_FORK_DEB to the fork Debian package path')
+        archive=Path(fork_deb)
         directory=artifact_root/'umami-fork'/config['sha256']/'unpacked'
         result=extract(archive,directory,config) if args.acquire else verify(archive,directory,config)
     else:
