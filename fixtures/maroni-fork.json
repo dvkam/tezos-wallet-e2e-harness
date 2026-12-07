@@ -1,7 +1,7 @@
 {
   "version": "0.1.0",
-  "sourceCommit": "928e95630cbc21e5367c0cb18c692e357fc961f6",
-  "sha256": "92a6a00b7c641e499f74a41987b8dede8b48e54df4cdae7d204caa20bc936a67",
+  "sourceCommit": "6ca3ee0ffb6461732fcb4167ff89580789c45430",
+  "sha256": "96dfc7b6c0673833511577e06b7376dfeffab0f516b6003e0c5545327482e7ab",
   "executable": "opt/Maroni/@maronidesktop",
   "qualifiesPublished": false,
   "relayHosts": [
