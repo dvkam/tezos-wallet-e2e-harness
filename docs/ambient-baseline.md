@@ -68,3 +68,11 @@ and hosted Kukai do not use this policy.
   finding in both workflows was a GET to the announcement file that returned
   HTTP 404, with its matching Chromium console error. The banner ignores
   non-success responses. It does not handle Beacon requests or transfers.
+- Maroni announcement observation. The candidate attempt in
+  `umami-fork-lifecycle-q4WnHY` completed all nine lifecycle steps with the
+  Maroni `0.1.0` package from source `6ca3ee0ffb6461732fcb4167ff89580789c45430`.
+  The wallet measurement recorded a GET to the announcement file during
+  onboarding with HTTP 404 and the matching Chromium console error. The desktop
+  banner fetches this file for display and ignores failed responses. The report recorded
+  both verified signatures and zero protocol, dApp, or wallet request-handling
+  findings. [Announcement banner source](https://github.com/dvkam/maroni/blob/6ca3ee0ffb6461732fcb4167ff89580789c45430/apps/desktop/src/components/AnnouncementBanner.tsx#L21-L35) · [Debian workflow run](https://github.com/dvkam/maroni/actions/runs/47922142183)
