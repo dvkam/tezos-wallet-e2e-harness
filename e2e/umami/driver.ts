@@ -25,7 +25,8 @@ export async function launchUmami(outputDirectory: string, tls?: { ca: string; p
   await mkdir(outputDirectory, { recursive: true })
   const profile = await mkdtemp(path.join(profileRoot, 'umami-'))
   const distribution = 'distribution' in artifact ? path.join('umami-fork', artifact.archiveSha256) : 'umami'
-  const binary = path.join(artifactRoot, distribution, 'unpacked/opt/Umami/@umamidesktop')
+  const executable = 'executable' in artifact ? artifact.executable : 'opt/Umami/@umamidesktop'
+  const binary = path.join(artifactRoot, distribution, 'unpacked', executable)
   const environment = { ...process.env, XDG_CONFIG_HOME: path.join(profile, 'config'), XDG_DATA_HOME: path.join(profile, 'data'), XDG_CACHE_HOME: path.join(profile, 'cache') }
   const ledger: z.infer<typeof ledgerSchema> = { binary, profile, processes: [] }
   const secrets: string[] = []
