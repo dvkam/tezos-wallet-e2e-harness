@@ -154,9 +154,15 @@ export async function onboardUmami(page: Page, mnemonic: string, password: strin
     await page.getByTestId('select').selectOption('12')
     const inputs = page.getByRole('textbox')
     await expect(inputs).toHaveCount(12)
-    for (const [index, word] of mnemonic.split(' ').entries()) await inputs.nth(index).fill(word)
+    for (const [index, word] of mnemonic.split(' ').entries()) {
+      const input = inputs.nth(index)
+      await input.fill(word)
+      await expect(input).toHaveValue(word)
+    }
     await page.getByRole('heading', { name: 'Import Seed Phrase', exact: true }).click()
-    await page.getByRole('button', { name: 'Continue', exact: true }).click()
+    const continueButton = page.getByRole('button', { name: 'Continue', exact: true })
+    await expect(continueButton).toBeEnabled()
+    await continueButton.click()
     await page.getByTestId('name').fill('Public baseline test')
     await page.getByRole('button', { name: 'Continue', exact: true }).click()
     await expect(page.getByRole('heading', { name: 'Derivation Path', exact: true })).toBeVisible()
