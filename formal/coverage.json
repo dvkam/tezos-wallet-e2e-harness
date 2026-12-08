@@ -11,7 +11,7 @@
     "scripts/consumer-graph.ts": "6863809b46717b0ae3f775b12fcad58a43cd72eb7caaec13bfe0cd6b4ee59699",
     "scripts/lifecycle-verdict.ts": "428c6ac0e068b4cb0bc8302de5b7da8f2588bf98ebf3c97985f404b29f8cae4e",
     "scripts/ambient-findings.ts": "0af987b0af23f2771d53f8bc9617c51ce39a8694192910e930b727ebb926425c",
-    "fixtures/ambient-baseline.json": "fbc978b3f3ba26641f6f9d157d8610f923ad5ac5333831bbdefefe8fc5453e16",
+    "fixtures/ambient-baseline.json": "f945c19f4a59800a6914bd5d35e272a06774137d895e3181f2742176c85220e9",
     "formal/verify-publication.ts": "43280c7975038330a0e570795ca698ce73924e5810cbcf41bf31d4c05731df06"
   },
   "exclusions": [

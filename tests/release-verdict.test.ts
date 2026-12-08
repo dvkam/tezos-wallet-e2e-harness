@@ -16,7 +16,7 @@ import fixture from '../fixtures/account.json' with { type: 'json' }
 import { cleanKukaiAttempts, completeStats } from '../formal/kukai-fixture.ts'
 import { kukaiVerdict } from '../scripts/kukai-verdict.ts'
 import { umamiVerdict } from '../scripts/umami-verdict.ts'
-import forkFixture from '../fixtures/umami-fork.json' with { type: 'json' }
+import forkFixture from '../fixtures/maroni-fork.json' with { type: 'json' }
 import { completeAttempts } from './umami-fixture.ts'
 
 const validAccount = { address: fixture.address, publicKey: fixture.publicKey, network: 'mainnet' }
@@ -288,8 +288,9 @@ test('Umami requires raw attempts with matching pinned artifact verification bef
     assert.equal(evaluate().status, 'passed')
     for (const metadata of [
       { qualifiesPublished: false },
-      { distribution: 'forked-linux-deb', qualifiesPublished: false, sourceCommit: forkFixture.sourceCommit,
-        archiveSha256: forkFixture.sha256, source: 'https://github.com/dvkam/umami-v2/tree/' + forkFixture.sourceCommit,
+      { distribution: 'forked-linux-deb', qualifiesPublished: false, name: 'Maroni', version: forkFixture.version,
+        executable: forkFixture.executable, sourceCommit: forkFixture.sourceCommit,
+        archiveSha256: forkFixture.sha256, source: 'https://github.com/dvkam/maroni/tree/' + forkFixture.sourceCommit,
         relayHosts: forkFixture.relayHosts }
     ]) {
       const variant = { ...artifact, ...metadata }

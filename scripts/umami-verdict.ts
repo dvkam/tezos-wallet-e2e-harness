@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import fixture from '../fixtures/account.json' with { type: 'json' }
+import maroniFixture from '../fixtures/maroni-fork.json' with { type: 'json' }
 import forkFixture from '../fixtures/umami-fork.json' with { type: 'json' }
 import {
   evaluateWalletVerdict,
@@ -42,7 +43,7 @@ export const publishedUmamiArtifactSchema = z.strictObject({
   ...extractedArtifact
 })
 
-export const forkUmamiArtifactSchema = z.strictObject({
+const historicalForkArtifactSchema = z.strictObject({
   name: z.literal('Umami'),
   version: z.literal(forkFixture.version),
   sourceCommit: z.literal(forkFixture.sourceCommit),
@@ -55,6 +56,18 @@ export const forkUmamiArtifactSchema = z.strictObject({
   ...extractedArtifact
 })
 
+const maroniArtifactSchema = historicalForkArtifactSchema.extend({
+  name: z.literal('Maroni'),
+  version: z.literal(maroniFixture.version),
+  sourceCommit: z.literal(maroniFixture.sourceCommit),
+  archiveSha256: z.literal(maroniFixture.sha256),
+  source: z.literal('https://github.com/dvkam/maroni/tree/' + maroniFixture.sourceCommit),
+  executable: z.literal(maroniFixture.executable),
+  relayHosts: z.array(z.string()).refine(hosts => hosts.length === maroniFixture.relayHosts.length &&
+    hosts.every((host, index) => host === maroniFixture.relayHosts[index]))
+})
+
+export const forkUmamiArtifactSchema = z.union([maroniArtifactSchema, historicalForkArtifactSchema])
 export const umamiArtifactSchema = z.union([publishedUmamiArtifactSchema, forkUmamiArtifactSchema])
 
 function isRetiredRelay(host: string) {

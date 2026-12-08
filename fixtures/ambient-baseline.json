@@ -42,5 +42,13 @@
     "rules": [
       { "kind": "http", "endpoint": "https://storage.googleapis.com/umami-artifacts/announcement.html", "status": 404 }
     ]
+  },
+  {
+    "wallet": "umami",
+    "artifactSha256": "96dfc7b6c0673833511577e06b7376dfeffab0f516b6003e0c5545327482e7ab",
+    "evidence": "docs/ambient-baseline.md, Maroni announcement observation",
+    "rules": [
+      { "kind": "http", "endpoint": "https://storage.googleapis.com/umami-artifacts/announcement.html", "status": 404 }
+    ]
   }
 ]

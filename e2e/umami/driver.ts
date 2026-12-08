@@ -25,7 +25,8 @@ export async function launchUmami(outputDirectory: string, tls?: { ca: string; p
   await mkdir(outputDirectory, { recursive: true })
   const profile = await mkdtemp(path.join(profileRoot, 'umami-'))
   const distribution = 'distribution' in artifact ? path.join('umami-fork', artifact.archiveSha256) : 'umami'
-  const binary = path.join(artifactRoot, distribution, 'unpacked/opt/Umami/@umamidesktop')
+  const executable = 'executable' in artifact ? artifact.executable : 'opt/Umami/@umamidesktop'
+  const binary = path.join(artifactRoot, distribution, 'unpacked', executable)
   const environment = { ...process.env, XDG_CONFIG_HOME: path.join(profile, 'config'), XDG_DATA_HOME: path.join(profile, 'data'), XDG_CACHE_HOME: path.join(profile, 'cache') }
   const ledger: z.infer<typeof ledgerSchema> = { binary, profile, processes: [] }
   const secrets: string[] = []
@@ -153,9 +154,15 @@ export async function onboardUmami(page: Page, mnemonic: string, password: strin
     await page.getByTestId('select').selectOption('12')
     const inputs = page.getByRole('textbox')
     await expect(inputs).toHaveCount(12)
-    for (const [index, word] of mnemonic.split(' ').entries()) await inputs.nth(index).fill(word)
+    for (const [index, word] of mnemonic.split(' ').entries()) {
+      const input = inputs.nth(index)
+      await input.fill(word)
+      await expect(input).toHaveValue(word)
+    }
     await page.getByRole('heading', { name: 'Import Seed Phrase', exact: true }).click()
-    await page.getByRole('button', { name: 'Continue', exact: true }).click()
+    const continueButton = page.getByRole('button', { name: 'Continue', exact: true })
+    await expect(continueButton).toBeEnabled()
+    await continueButton.click()
     await page.getByTestId('name').fill('Public baseline test')
     await page.getByRole('button', { name: 'Continue', exact: true }).click()
     await expect(page.getByRole('heading', { name: 'Derivation Path', exact: true })).toBeVisible()

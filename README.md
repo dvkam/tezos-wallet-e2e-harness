@@ -141,10 +141,13 @@ All wallet commands default to the `stable` lane. Append `-- --lane candidate` o
    xvfb-run -a npm run umami:diagnostics -- --lane candidate
    ```
 
-3. To test the fork, use the unsigned Linux amd64 Debian package built from [dvkam/umami-v2 main at `72e05ac`](https://github.com/dvkam/umami-v2/tree/72e05ac8d42decd33842013a9c99d92fd72206d0). That build uses the ecadlabs Beacon SDK patches, version `4.9.0-ecad`, and Taquito `25.2.0`. The verifier checks the package and extracted files against the SHA-256 pin in [the fork fixture](fixtures/umami-fork.json). The fixture also lists the fork commit and its eight Octez Matrix relay hosts. A rebuild with a different checksum needs a new pin.
+3. The fork runner uses the unsigned Maroni `0.1.0` Linux amd64 package from [Maroni's desktop-deb workflow](https://github.com/dvkam/maroni/actions/runs/47922142183). [The Maroni pin](fixtures/maroni-fork.json) records the source commit, package SHA-256, executable, and Octez relay hosts. The build uses Beacon `4.9.0-ecad` and Taquito `25.2.0`. The artifact expires after seven days. Keep the original `.deb` to rerun this pin. If its bytes are unavailable, use a new CI artifact and update the pin and release evidence together.
 
    ```sh
-   export UMAMI_FORK_DEB=/absolute/path/to/umami-fork.deb
+   gh run download 47922142183 --repo dvkam/maroni \
+     --name maroni-linux-amd64-6ca3ee0ffb6461732fcb4167ff89580789c45430 \
+     --dir .artifacts/maroni-actions
+   export UMAMI_FORK_DEB="$PWD/.artifacts/maroni-actions/maroni_0.1.0_amd64.deb"
    npm run umami:acquire -- --fork
    npm run umami:verify -- --fork
    xvfb-run -a npm run umami:fork -- --lane stable

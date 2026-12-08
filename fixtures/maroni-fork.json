@@ -1,0 +1,17 @@
+{
+  "version": "0.1.0",
+  "sourceCommit": "6ca3ee0ffb6461732fcb4167ff89580789c45430",
+  "sha256": "96dfc7b6c0673833511577e06b7376dfeffab0f516b6003e0c5545327482e7ab",
+  "executable": "opt/Maroni/@maronidesktop",
+  "qualifiesPublished": false,
+  "relayHosts": [
+    "beacon-node-1.octez.io",
+    "beacon-node-2.octez.io",
+    "beacon-node-3.octez.io",
+    "beacon-node-4.octez.io",
+    "beacon-node-5.octez.io",
+    "beacon-node-6.octez.io",
+    "beacon-node-7.octez.io",
+    "beacon-node-8.octez.io"
+  ]
+}

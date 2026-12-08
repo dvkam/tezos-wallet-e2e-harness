@@ -20,17 +20,20 @@ def fork_config(manifest, official):
     commit=candidate['sourceCommit']
     relays=candidate['relayHosts']
     version=candidate['version']
+    executable=candidate['executable']
     if (candidate.get('qualifiesPublished') is not False or
         not isinstance(version,str) or not version or
+        not isinstance(executable,str) or not re.fullmatch(r'opt/Maroni/[@a-zA-Z0-9_-]+', executable) or
         not isinstance(sha,str) or not re.fullmatch(r'[a-f0-9]{64}', sha) or sha==official['sha256'] or
         not isinstance(commit,str) or not re.fullmatch(r'[a-f0-9]{40}', commit) or commit==official['sourceCommit'] or
         not isinstance(relays,list) or not relays or
         any(not isinstance(host,str) or not re.fullmatch(r'[a-z0-9-]+(?:\.[a-z0-9-]+)+', host) or
             host=='papers.tech' or host.endswith('.papers.tech') for host in relays) or len(set(relays))!=len(relays)):
-        raise ValueError('Invalid non-qualifying Umami fork manifest')
-    return {**official, 'version':version, 'sha256':sha, 'sourceCommit':commit,
+        raise ValueError('Invalid non-qualifying Maroni fork manifest')
+    return {**official, 'name':'Maroni', 'version':version, 'sha256':sha, 'sourceCommit':commit,
+            'executable':executable,
             'distribution':'forked-linux-deb', 'qualifiesPublished':False, 'relayHosts':relays,
-            'source':'https://github.com/dvkam/umami-v2/tree/'+commit}
+            'source':'https://github.com/dvkam/maroni/tree/'+commit}
 
 def digest(stream):
     value=hashlib.sha256()
@@ -46,8 +49,13 @@ def safe_name(value):
     return path.as_posix().removeprefix('./')
 
 def verify(archive:Path,directory:Path,config:dict):
-    if archive.is_symlink() or file_digest(archive)!=config['sha256']: raise ValueError('Umami archive SHA256 mismatch')
+    if archive.is_symlink() or file_digest(archive)!=config['sha256']: raise ValueError(config['name']+' archive SHA256 does not match the pin')
     if directory.is_symlink() or not directory.is_dir(): raise ValueError('Umami extracted directory missing or linked')
+    fork=config.get('distribution')=='forked-linux-deb'
+    if fork:
+        fields=subprocess.check_output(['dpkg-deb','--show',r'--showformat=${Package}\n${Version}\n${Architecture}\n',str(archive)],text=True)
+        if fields.splitlines()!=['maroni',config['version'],'amd64']:
+            raise ValueError('Maroni Debian package identity does not match the pin')
     expected={}
     hardlinks=[]
     process=subprocess.Popen(['dpkg-deb','--fsys-tarfile',str(archive)],stdout=subprocess.PIPE,stderr=subprocess.PIPE)
@@ -90,13 +98,16 @@ def verify(archive:Path,directory:Path,config:dict):
         elif not entry.is_dir():raise ValueError('Unsupported extracted Umami filesystem entry')
     if actual!=set(expected):raise ValueError('Extra or missing Umami extracted files')
     tree=hashlib.sha256(json.dumps(expected,sort_keys=True,separators=(',',':')).encode()).hexdigest()
-    metadata={'name':config['name'],'version':config['version'],'sourceCommit':config['sourceCommit'],'archiveSha256':config['sha256'],'extractedFileCount':len(expected),'extractedTreeSha256':tree,'extractedFilesMatchArchive':True,'executableSha256':file_digest(directory/config['executable'])}
-    if config.get('distribution')=='forked-linux-deb':
-        metadata.update({name:config[name] for name in ('source','distribution','qualifiesPublished','relayHosts')})
+    executable=directory/config['executable']
+    if fork and (executable.is_symlink() or not executable.is_file() or not os.access(executable,os.X_OK)):
+        raise ValueError('Pinned Maroni executable is missing or not executable')
+    metadata={'name':config['name'],'version':config['version'],'sourceCommit':config['sourceCommit'],'archiveSha256':config['sha256'],'extractedFileCount':len(expected),'extractedTreeSha256':tree,'extractedFilesMatchArchive':True,'executableSha256':file_digest(executable)}
+    if fork:
+        metadata.update({name:config[name] for name in ('source','distribution','qualifiesPublished','relayHosts','executable')})
     return metadata
 
 def extract(archive, directory, config):
-    if archive.is_symlink() or file_digest(archive)!=config['sha256']:raise ValueError('Existing Umami archive SHA256 mismatch')
+    if archive.is_symlink() or file_digest(archive)!=config['sha256']:raise ValueError(config['name']+' archive SHA256 does not match the pin')
     if not directory.exists():
         directory.parent.mkdir(parents=True,exist_ok=True)
         temporary=Path(tempfile.mkdtemp(prefix='umami-extract-',dir=directory.parent))
@@ -132,9 +143,10 @@ if __name__=='__main__':
     config=json.loads((ROOT/'fixtures/umami.json').read_text())
     artifact_root=Path(os.environ.get('WALLET_ARTIFACT_ROOT', str(ROOT/'.artifacts')))
     if args.fork:
-        config=fork_config(ROOT/'fixtures/umami-fork.json',config)
+        config=fork_config(ROOT/'fixtures/maroni-fork.json',config)
         fork_deb=os.environ.get('UMAMI_FORK_DEB', '').strip()
-        if not fork_deb:raise ValueError('Set UMAMI_FORK_DEB to the fork Debian package path')
+        if not fork_deb or not Path(fork_deb).is_file():
+            raise ValueError('Set UMAMI_FORK_DEB to the pinned Maroni Debian package. See README for the Actions artifact and re-pin instructions if it has expired.')
         archive=Path(fork_deb)
         directory=artifact_root/'umami-fork'/config['sha256']/'unpacked'
         result=extract(archive,directory,config) if args.acquire else verify(archive,directory,config)
