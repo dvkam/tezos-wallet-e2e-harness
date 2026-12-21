@@ -1,18 +1,19 @@
 {
   "sourceRevision": "68d20bf0b47607b29690172b5e71306a8a32bf7a",
-  "checkedOn": "2026-12-05",
+  "checkedOn": "2026-12-21",
   "node": "24.22.1",
-  "method": "Finite enumeration against shared verdict core and consumer graph validator, with in-memory mutation controls",
-  "originalCases": 1330,
-  "casesIncludingMutations": 5634,
-  "mutationControls": 12,
+  "method": "Finite enumeration against shared verdict core, consumer graph validator, and remote SDK graph validator, with in-memory mutation controls",
+  "originalCases": 1570,
+  "casesIncludingMutations": 7314,
+  "mutationControls": 18,
   "sha256": {
     "scripts/verdict-core.ts": "931d7a92720229b1d029e1b50eb21c580039404f4b0b6a000275af8d76b2d4a7",
     "scripts/consumer-graph.ts": "6863809b46717b0ae3f775b12fcad58a43cd72eb7caaec13bfe0cd6b4ee59699",
+    "scripts/remote-sdk.ts": "cf6eedaef986fbc99ebc3ee0027537822edf41cb09fa18f4a56e8c9006039c74",
     "scripts/lifecycle-verdict.ts": "428c6ac0e068b4cb0bc8302de5b7da8f2588bf98ebf3c97985f404b29f8cae4e",
     "scripts/ambient-findings.ts": "0af987b0af23f2771d53f8bc9617c51ce39a8694192910e930b727ebb926425c",
     "fixtures/ambient-baseline.json": "2026c6c0df4b26ac1f8e3e941f4508f8f4ee3733204281f203d857899c297725",
-    "formal/verify-publication.ts": "43280c7975038330a0e570795ca698ce73924e5810cbcf41bf31d4c05731df06"
+    "formal/verify-publication.ts": "486ca90f06a3462e769c36f471190a7f4e07c3f05d73dec912085e07dfbfd4bb"
   },
   "exclusions": [
     "Unbounded input space",

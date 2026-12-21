@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { isRemoteLane, laneVersions, type ConsumerLane } from '../scripts/consumer-workspace.ts'
-import { beaconTarballName, loadRemoteSdkConfig } from '../scripts/remote-sdk.ts'
+import { beaconTarballName, loadRemoteSdkConfig, taquitoTarballName } from '../scripts/remote-sdk.ts'
 
 const root = process.cwd()
 const readJson = (relative: string) => JSON.parse(readFileSync(path.join(root, relative), 'utf8'))
@@ -25,7 +25,7 @@ test('root and consumer lane manifests pin exact versions and share scripts, dev
   }
   assert.equal(rootPkg.engines?.node, '>=24.22.1 <25', 'Root package.json must pin Node 24.22.1 engine range')
   const baseOverrides = Object.fromEntries(
-    Object.entries(rootPkg.overrides ?? {}).filter(([key]) => !rootIsRemote || !key.startsWith('@ecadlabs/beacon-'))
+    Object.entries(rootPkg.overrides ?? {}).filter(([key]) => !rootIsRemote || (!key.startsWith('@ecadlabs/beacon-') && !key.startsWith('@taquito/')))
   )
 
   for (const lane of lanes) {
@@ -55,17 +55,21 @@ test('root and consumer lane manifests pin exact versions and share scripts, dev
       )
       assert.equal(
         lanePkg.dependencies['@taquito/beacon-wallet'],
-        `${remoteConfig.taquito.registry}/@taquito/beacon-wallet@${remoteConfig.taquito.shortCommit}`,
+        `file:.remote-sdk/${taquitoTarballName('beacon-wallet', remoteConfig.taquito.version)}`,
         `${lane} beacon-wallet must match fixtures/remote-sdk.json`
       )
       assert.equal(
         lanePkg.dependencies['@taquito/taquito'],
-        `${remoteConfig.taquito.registry}/@taquito/taquito@${remoteConfig.taquito.shortCommit}`,
+        `file:.remote-sdk/${taquitoTarballName('taquito', remoteConfig.taquito.version)}`,
         `${lane} taquito must match fixtures/remote-sdk.json`
       )
       for (const pkg of remoteConfig.beacon.packages) {
         const expectedTarball = `file:.remote-sdk/${beaconTarballName(pkg, remoteConfig.beacon.version)}`
         assert.equal(lanePkg.overrides?.['@ecadlabs/' + pkg], expectedTarball, `${lane} override for @ecadlabs/${pkg} drifted`)
+      }
+      for (const pkg of remoteConfig.taquito.packages) {
+        const expectedTarball = `file:.remote-sdk/${taquitoTarballName(pkg, remoteConfig.taquito.version)}`
+        assert.equal(lanePkg.overrides?.['@taquito/' + pkg], expectedTarball, `${lane} override for @taquito/${pkg} drifted`)
       }
       for (const [key, value] of Object.entries(baseOverrides)) {
         assert.deepEqual(lanePkg.overrides?.[key], value, `${manifestPath} base override ${key} drifted from root package.json`)

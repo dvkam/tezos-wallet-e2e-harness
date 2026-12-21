@@ -52,7 +52,7 @@ Keep at least 4 GiB free on the temporary workspace filesystem and the `reports/
 | --- | --- | --- | --- |
 | `stable` | `4.8.5-ecad` | `25.1.1` | Default lane |
 | `candidate` | `4.9.0-ecad` | `25.2.0` | Latest published npm release lane |
-| `remote` | `4.9.0-ecad` (built from `ecadlabs/beacon-sdk-taquito-patches@1e755cb`) | `25.2.0` (`pkg.pr.new` commit `49274a1` from `ecadlabs/taquito`) | Unreleased remote Taquito and Beacon patch lane pinned in `fixtures/remote-sdk.json` |
+| `remote` | `4.9.0-ecad` (built from `ecadlabs/beacon-sdk-taquito-patches@1e755cb838eb29f01f257093d1f0188825a622bd`) | `25.2.0` (cached from `pkg.pr.new` full commit `49274a1c35b3ae14ad6e976f38ecb617454bf18d`) | Experimental dApp-side unreleased patch lane; all 18 Taquito and Beacon tarballs are SHA-512-pinned in `fixtures/remote-sdk.json` and resolved via `file:.remote-sdk/*.tgz` |
 | `historical` | `4.8.4-ecad` | `25.1.0` | Older baseline and disconnect reproducer |
 
 The root `package-lock.json` is the development installation. Runners copy runnable sources plus `consumers/<lane>/package.json` and `consumers/<lane>/package-lock.json` into an isolated temporary workspace, run `npm ci --ignore-scripts`, verify the installed dependency graph, build, run tests, and delete the workspace and browser profiles on exit.
@@ -68,7 +68,7 @@ If you edit files covered by `formal/coverage.json`, namely `scripts/consumer-gr
 
 ## Workflows
 
-All real-wallet commands default to `--lane stable`. Pass `-- --lane candidate` or `-- --lane historical` to select another lane. Run real-wallet commands sequentially with zero retries.
+All real-wallet commands default to `--lane stable`. Pass `-- --lane candidate`, `-- --lane remote`, or `-- --lane historical` to select another lane. Run real-wallet commands sequentially with zero retries. Note that `maroni:lifecycle` and `maroni:tezbox` are currently diagnostic Umami-adapter runs (`wallet: "umami"`, `qualifiesPublished: false`) against a pinned Maroni `095405b` build whose embedded wallet dependencies are published npm releases (`@ecadlabs/beacon-wallet@4.9.0-ecad`, `@taquito/*@25.2.0`); the GitHub Actions `.deb` artifact requires authenticated `gh` CLI and expires after 7 days (`2026-12-25T02:17:44Z`), so keep a local copy and pass `MARONI_DEB` once expired.
 
 | Command | Scope | Prerequisites |
 | --- | --- | --- |

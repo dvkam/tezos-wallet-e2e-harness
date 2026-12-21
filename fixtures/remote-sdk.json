@@ -2,9 +2,32 @@
   "taquito": {
     "repo": "https://github.com/ecadlabs/taquito",
     "commit": "49274a1c35b3ae14ad6e976f38ecb617454bf18d",
-    "shortCommit": "49274a1",
     "version": "25.2.0",
-    "registry": "https://pkg.pr.new/ecadlabs/taquito"
+    "registry": "https://pkg.pr.new/ecadlabs/taquito",
+    "packages": [
+      "beacon-wallet",
+      "core",
+      "http-utils",
+      "local-forging",
+      "michel-codec",
+      "michelson-encoder",
+      "rpc",
+      "signer",
+      "taquito",
+      "utils"
+    ],
+    "tarballs": {
+      "taquito-beacon-wallet-25.2.0.tgz": "sha512-yM2T8AmCtCM6vqppvFo1HmjNRtJSCeThMOPncV0SfdcoOziTd6V9QbSoRJaFu3xUKjek0IFv3x9Bof5vdYEc5g==",
+      "taquito-core-25.2.0.tgz": "sha512-TbIoysJw9wYH+knbuVLUDchlaaFPRnWwgSoQen238SFJUJXdwp677gMWM3+4RaLQlDLZoi7dJNxEa9wdGZIFlw==",
+      "taquito-http-utils-25.2.0.tgz": "sha512-x/U53MZTNgD61VV+JchcVp4pUsckXTNDCjLITEVlqy9xHcrGygAN1fzvS+Mya3hYh9aPWKq/gNt9Fc8AD7LLxA==",
+      "taquito-local-forging-25.2.0.tgz": "sha512-aiRUR4xbxXfeMQFvd/czkiUHIIW87srOkkUms4urqnr1CGxXxD9sgYjWlUZkDo4EdEseRx37glDxPpjd5at4Tw==",
+      "taquito-michel-codec-25.2.0.tgz": "sha512-DEPsbxEfr1lRSF9PFFx2vGoHRuSbVfs5UyKVUnIRq6gEoKQ+iSqG/n20uxCBova5Sng+FDON2PpToB0BWLfGwg==",
+      "taquito-michelson-encoder-25.2.0.tgz": "sha512-V2ufdaRNo4AwvBPdiluCw5VExMcSrHcqP+xoF1lrh5HdU/E1+S6dAQqutO7BCk3/NgW6O1ULHMi8ShD9ynB8Gg==",
+      "taquito-rpc-25.2.0.tgz": "sha512-+8V1lKq7vnRDYyn1cBe2FIwq4oW2R48CBSYY5CAxH72S1towCThdjqItjzGcS4SqCH/8t/xfohpu9z4HvhOhWg==",
+      "taquito-signer-25.2.0.tgz": "sha512-0+RYc1uncGiUOmpio7SY8JHnpVVmCVgtwHmvoN9eIR9XX0Up0iuuWixT6fWrKKxm5O03TgwvpcjtNu4kH3tmOg==",
+      "taquito-taquito-25.2.0.tgz": "sha512-u8b5lk0ry57WyCaks0X68Z+wWtw6k6knl2sRHUY4U6TSNTPk3Wt2MCBouJG00dA1A+8mdUm/THPQDEX7iUdo4A==",
+      "taquito-utils-25.2.0.tgz": "sha512-O6cB6uE5P9fE7M9Ens0so/VO54eHmeb2lqPpIw5tMiSO8oTsFLa55z+c0IJHHQVag6gxLIVUbmCNvVrU3ioZJA=="
+    }
   },
   "beacon": {
     "repo": "https://github.com/ecadlabs/beacon-sdk-taquito-patches",

@@ -5,7 +5,7 @@ import { createRequire } from 'node:module'
 import { z } from 'zod'
 import { validateGraph, validateBrowserVersion } from './consumer-graph.ts'
 import { isRemoteLane, laneVersions, sha256, type ConsumerLane } from './consumer-workspace.ts'
-import { beaconTarballName, loadRemoteSdkConfig, validateRemoteGraph } from './remote-sdk.ts'
+import { beaconTarballName, loadRemoteSdkConfig, taquitoTarballName, validateRemoteGraph } from './remote-sdk.ts'
 
 const [lane, destination, browser] = process.argv.slice(2)
 if (!lane || !Object.hasOwn(laneVersions, lane) || !destination) throw new Error('Expected lane and report destination')
@@ -25,8 +25,8 @@ if (remoteConfig) {
   const expectedSpecifiers = {
     '@ecadlabs/beacon-dapp': `file:.remote-sdk/${beaconTarballName('beacon-dapp', remoteConfig.beacon.version)}`,
     '@ecadlabs/beacon-types': `file:.remote-sdk/${beaconTarballName('beacon-types', remoteConfig.beacon.version)}`,
-    '@taquito/beacon-wallet': `${remoteConfig.taquito.registry}/@taquito/beacon-wallet@${remoteConfig.taquito.shortCommit}`,
-    '@taquito/taquito': `${remoteConfig.taquito.registry}/@taquito/taquito@${remoteConfig.taquito.shortCommit}`
+    '@taquito/beacon-wallet': `file:.remote-sdk/${taquitoTarballName('beacon-wallet', remoteConfig.taquito.version)}`,
+    '@taquito/taquito': `file:.remote-sdk/${taquitoTarballName('taquito', remoteConfig.taquito.version)}`
   }
   for (const [name, spec] of Object.entries(expectedSpecifiers)) {
     if (manifest.dependencies[name] !== spec) throw new Error('Remote manifest does not match pinned SDK: ' + name)
