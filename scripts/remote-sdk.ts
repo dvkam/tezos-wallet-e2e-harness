@@ -4,32 +4,78 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { z } from 'zod'
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
 
-export const remoteSdkSchema = z.object({
-  taquito: z.object({
-    repo: z.string().url(),
-    commit: z.string().regex(/^[a-f0-9]{40}$/),
-    shortCommit: z.string().regex(/^[a-f0-9]{7,40}$/),
-    version: z.string().min(1),
-    registry: z.string().url()
-  }),
-  beacon: z.object({
-    repo: z.string().url(),
-    branch: z.string().min(1),
-    commit: z.string().regex(/^[a-f0-9]{40}$/),
-    version: z.string().min(1),
-    packages: z.array(z.string().min(1)).min(1),
-    tarballs: z.record(z.string(), z.string().regex(/^sha512-/))
-  })
-})
+export type RemoteSdkConfig = {
+  taquito: {
+    repo: string
+    commit: string
+    shortCommit: string
+    version: string
+    registry: string
+  }
+  beacon: {
+    repo: string
+    branch: string
+    commit: string
+    version: string
+    packages: string[]
+    tarballs: Record<string, string>
+  }
+}
 
-export type RemoteSdkConfig = z.infer<typeof remoteSdkSchema>
+function assertRecord(value: unknown, label: string): Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error(`${label} must be an object`)
+  return value as Record<string, unknown>
+}
+
+function assertString(value: unknown, label: string, pattern?: RegExp): string {
+  if (typeof value !== 'string' || value.length === 0) throw new Error(`${label} must be a non-empty string`)
+  if (pattern && !pattern.test(value)) throw new Error(`${label} does not match ${pattern}`)
+  return value
+}
+
+function assertUrl(value: unknown, label: string): string {
+  const text = assertString(value, label)
+  try { new URL(text) } catch { throw new Error(`${label} must be a valid URL`) }
+  return text
+}
+
+export function parseRemoteSdkConfig(raw: unknown): RemoteSdkConfig {
+  const obj = assertRecord(raw, 'remote-sdk.json')
+  const taquito = assertRecord(obj.taquito, 'taquito')
+  const beacon = assertRecord(obj.beacon, 'beacon')
+  if (!Array.isArray(beacon.packages) || beacon.packages.length === 0) {
+    throw new Error('beacon.packages must be a non-empty array')
+  }
+  const packages = beacon.packages.map((item, i) => assertString(item, `beacon.packages[${i}]`))
+  const rawTarballs = assertRecord(beacon.tarballs, 'beacon.tarballs')
+  const tarballs: Record<string, string> = {}
+  for (const [key, value] of Object.entries(rawTarballs)) {
+    tarballs[key] = assertString(value, `beacon.tarballs.${key}`, /^sha512-/)
+  }
+  return {
+    taquito: {
+      repo: assertUrl(taquito.repo, 'taquito.repo'),
+      commit: assertString(taquito.commit, 'taquito.commit', /^[a-f0-9]{40}$/),
+      shortCommit: assertString(taquito.shortCommit, 'taquito.shortCommit', /^[a-f0-9]{7,40}$/),
+      version: assertString(taquito.version, 'taquito.version'),
+      registry: assertUrl(taquito.registry, 'taquito.registry')
+    },
+    beacon: {
+      repo: assertUrl(beacon.repo, 'beacon.repo'),
+      branch: assertString(beacon.branch, 'beacon.branch'),
+      commit: assertString(beacon.commit, 'beacon.commit', /^[a-f0-9]{40}$/),
+      version: assertString(beacon.version, 'beacon.version'),
+      packages,
+      tarballs
+    }
+  }
+}
 
 export function loadRemoteSdkConfig(): RemoteSdkConfig {
-  return remoteSdkSchema.parse(JSON.parse(readFileSync(path.join(root, 'fixtures/remote-sdk.json'), 'utf8')))
+  return parseRemoteSdkConfig(JSON.parse(readFileSync(path.join(root, 'fixtures/remote-sdk.json'), 'utf8')))
 }
 
 export function remoteSdkDir(config = loadRemoteSdkConfig()): string {
@@ -105,15 +151,63 @@ export function verifyRemoteSdk(config = loadRemoteSdkConfig()) {
   return { dir, taquito: config.taquito, beacon: { commit: config.beacon.commit, version: config.beacon.version, packages: verified } }
 }
 
-const lockEntry = z.object({
-  name: z.string().optional(),
-  version: z.string().optional(),
-  resolved: z.string().optional(),
-  integrity: z.string().optional(),
-  optional: z.boolean().optional()
-}).passthrough()
-const lockSchema = z.object({ packages: z.record(z.string(), lockEntry) })
-const installedSchema = z.array(z.object({ path: z.string(), name: z.string(), version: z.string() }))
+type LockEntry = {
+  name?: string
+  version?: string
+  resolved?: string
+  integrity?: string
+  optional?: boolean
+}
+
+type InstalledEntry = {
+  path: string
+  name: string
+  version: string
+}
+
+function parseLockPackages(value: unknown): Record<string, LockEntry> {
+  const obj = assertRecord(value, 'package-lock.json')
+  const rawPackages = assertRecord(obj.packages, 'package-lock.json.packages')
+  const packages: Record<string, LockEntry> = {}
+  for (const [location, rawEntry] of Object.entries(rawPackages)) {
+    const entry = assertRecord(rawEntry, `packages[${location}]`)
+    const parsed: LockEntry = {}
+    if (entry.name !== undefined) {
+      if (typeof entry.name !== 'string') throw new Error(`packages[${location}].name must be a string`)
+      parsed.name = entry.name
+    }
+    if (entry.version !== undefined) {
+      if (typeof entry.version !== 'string') throw new Error(`packages[${location}].version must be a string`)
+      parsed.version = entry.version
+    }
+    if (entry.resolved !== undefined) {
+      if (typeof entry.resolved !== 'string') throw new Error(`packages[${location}].resolved must be a string`)
+      parsed.resolved = entry.resolved
+    }
+    if (entry.integrity !== undefined) {
+      if (typeof entry.integrity !== 'string') throw new Error(`packages[${location}].integrity must be a string`)
+      parsed.integrity = entry.integrity
+    }
+    if (entry.optional !== undefined) {
+      if (typeof entry.optional !== 'boolean') throw new Error(`packages[${location}].optional must be a boolean`)
+      parsed.optional = entry.optional
+    }
+    packages[location] = parsed
+  }
+  return packages
+}
+
+function parseInstalled(inventory: unknown): InstalledEntry[] {
+  if (!Array.isArray(inventory)) throw new Error('inventory must be an array')
+  return inventory.map((item, i) => {
+    const entry = assertRecord(item, `inventory[${i}]`)
+    return {
+      path: assertString(entry.path, `inventory[${i}].path`),
+      name: assertString(entry.name, `inventory[${i}].name`),
+      version: assertString(entry.version, `inventory[${i}].version`)
+    }
+  })
+}
 
 function isRegistryTarballUrl(resolved: string): boolean {
   let url: URL
@@ -124,13 +218,13 @@ function isRegistryTarballUrl(resolved: string): boolean {
 }
 
 export function validateRemoteGraph(value: unknown, inventory: unknown, config = loadRemoteSdkConfig()) {
-  const lock = lockSchema.parse(value)
-  const installed = installedSchema.parse(inventory)
+  const lockPackages = parseLockPackages(value)
+  const installed = parseInstalled(inventory)
   const paths = new Set<string>()
   const result = installed.map(pkg => {
     if (paths.has(pkg.path)) throw new Error('Duplicate installed path: ' + pkg.path)
     paths.add(pkg.path)
-    const expected = lock.packages[pkg.path]
+    const expected = lockPackages[pkg.path]
     if (!expected || !pkg.path.startsWith('node_modules/')) throw new Error('Installed package not in the lock: ' + pkg.path)
     const expectedName = expected.name ?? pkg.path.slice(pkg.path.lastIndexOf('node_modules/') + 'node_modules/'.length)
     if (pkg.name !== expectedName) throw new Error('Installed package name differs from lock at ' + pkg.path)
@@ -158,7 +252,7 @@ export function validateRemoteGraph(value: unknown, inventory: unknown, config =
     }
     return { ...pkg, resolved: expected.resolved, integrity: expected.integrity }
   })
-  for (const [location, pkg] of Object.entries(lock.packages)) {
+  for (const [location, pkg] of Object.entries(lockPackages)) {
     if (location && !paths.has(location) && !pkg.optional) throw new Error('Missing required installed package: ' + location)
   }
   return result
