@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { beaconTarballName, loadRemoteSdkConfig, parseRemoteSdkConfig, taquitoTarballName, validateRemoteGraph } from '../scripts/remote-sdk.ts'
+import { beaconTarballName, loadRemoteSdkConfig, parseRemoteSdkConfig, taquitoTarballName, validateRemoteGraph, verifyRemoteSdk } from '../scripts/remote-sdk.ts'
 import { parseRunArgs } from '../scripts/consumer-workspace.ts'
 
 const config = loadRemoteSdkConfig()
@@ -105,6 +105,33 @@ test('parseRemoteSdkConfig rejects unsafe versions, unsafe package names, and mi
   const missingTarball = structuredClone(config)
   delete missingTarball.beacon.tarballs[beaconDappTarball]
   assert.throws(() => parseRemoteSdkConfig(missingTarball), /beacon\.tarballs key count/)
+})
+
+test('verifyRemoteSdk allows unpinned hashes only when allowUnpinned is true', async () => {
+  const { mkdtempSync, mkdirSync, rmSync, writeFileSync } = await import('node:fs')
+  const { tmpdir } = await import('node:os')
+  const path = await import('node:path')
+  const scratch = mkdtempSync(path.join(tmpdir(), 'remote-sdk-test-'))
+  const prevRoot = process.env.WALLET_ARTIFACT_ROOT
+  try {
+    process.env.WALLET_ARTIFACT_ROOT = scratch
+    const dir = path.join(scratch, 'remote-sdk', `taquito-${config.taquito.commit.slice(0, 12)}-beacon-${config.beacon.commit.slice(0, 12)}`)
+    mkdirSync(dir, { recursive: true })
+    for (const pkg of config.taquito.packages) {
+      writeFileSync(path.join(dir, taquitoTarballName(pkg, config.taquito.version)), 'replacement-taquito-' + pkg)
+    }
+    for (const pkg of config.beacon.packages) {
+      writeFileSync(path.join(dir, beaconTarballName(pkg, config.beacon.version)), 'replacement-beacon-' + pkg)
+    }
+    assert.throws(() => verifyRemoteSdk(config), /Remote Taquito tarball integrity mismatch/)
+    const unpinned = verifyRemoteSdk(config, { allowUnpinned: true })
+    assert.match(unpinned.taquito.packages['@taquito/taquito']!.integrity, /^sha512-/)
+    assert.match(unpinned.beacon.packages['@ecadlabs/beacon-dapp']!.integrity, /^sha512-/)
+  } finally {
+    if (prevRoot === undefined) delete process.env.WALLET_ARTIFACT_ROOT
+    else process.env.WALLET_ARTIFACT_ROOT = prevRoot
+    rmSync(scratch, { recursive: true, force: true })
+  }
 })
 
 test('parseRunArgs accepts the remote lane', () => {

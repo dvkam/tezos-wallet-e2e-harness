@@ -164,19 +164,19 @@ with open(dst_path, 'wb') as out:
   execFileSync('python3', ['-c', py, sourceTgz, destinationTgz, String(commitEpoch)], { stdio: 'inherit' })
 }
 
-export function verifyRemoteSdk(config = loadRemoteSdkConfig()) {
+export function verifyRemoteSdk(config = loadRemoteSdkConfig(), { allowUnpinned = false } = {}) {
   const dir = remoteSdkDir(config)
   const verifiedTaquito: Record<string, { file: string; integrity: string }> = {}
   for (const pkg of config.taquito.packages) {
     const filename = taquitoTarballName(pkg, config.taquito.version)
     const expected = config.taquito.tarballs[filename]
-    if (!expected) throw new Error('Missing pinned integrity for ' + filename)
+    if (!allowUnpinned && !expected) throw new Error('Missing pinned integrity for ' + filename)
     const fullPath = path.join(dir, filename)
     if (!existsSync(fullPath)) {
       throw new Error(`Missing remote Taquito tarball ${fullPath}. Run npm run sdk:acquire first.`)
     }
     const actual = sriSha512(fullPath)
-    if (actual !== expected) {
+    if (!allowUnpinned && actual !== expected) {
       throw new Error(`Remote Taquito tarball integrity mismatch for ${filename}: expected ${expected}, got ${actual}`)
     }
     verifiedTaquito['@taquito/' + pkg] = { file: filename, integrity: actual }
@@ -185,13 +185,13 @@ export function verifyRemoteSdk(config = loadRemoteSdkConfig()) {
   for (const pkg of config.beacon.packages) {
     const filename = beaconTarballName(pkg, config.beacon.version)
     const expected = config.beacon.tarballs[filename]
-    if (!expected) throw new Error('Missing pinned integrity for ' + filename)
+    if (!allowUnpinned && !expected) throw new Error('Missing pinned integrity for ' + filename)
     const fullPath = path.join(dir, filename)
     if (!existsSync(fullPath)) {
       throw new Error(`Missing remote Beacon tarball ${fullPath}. Run npm run sdk:acquire first.`)
     }
     const actual = sriSha512(fullPath)
-    if (actual !== expected) {
+    if (!allowUnpinned && actual !== expected) {
       throw new Error(`Remote Beacon tarball integrity mismatch for ${filename}: expected ${expected}, got ${actual}`)
     }
     verifiedBeacon['@ecadlabs/' + pkg] = { file: filename, integrity: actual }
@@ -406,7 +406,7 @@ export async function acquireRemoteSdk(config = loadRemoteSdkConfig(), { allowUn
       }
     }
   }
-  return verifyRemoteSdk(config)
+  return verifyRemoteSdk(config, { allowUnpinned })
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
