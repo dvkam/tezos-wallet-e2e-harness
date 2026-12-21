@@ -52,7 +52,7 @@ Keep at least 4 GiB free on the temporary workspace filesystem and the `reports/
 | --- | --- | --- | --- |
 | `stable` | `4.8.5-ecad` | `25.1.1` | Default lane |
 | `candidate` | `4.9.0-ecad` | `25.2.0` | Latest published npm release lane |
-| `remote` | `4.9.0-ecad` (built from `ecadlabs/beacon-sdk-taquito-patches@1e755cb838eb29f01f257093d1f0188825a622bd`) | `25.2.0` (cached from `pkg.pr.new` full commit `49274a1c35b3ae14ad6e976f38ecb617454bf18d`) | Experimental dApp-side unreleased patch lane; all 18 Taquito and Beacon tarballs are SHA-512-pinned in `fixtures/remote-sdk.json` and resolved via `file:.remote-sdk/*.tgz` |
+| `remote` | `4.9.0-ecad` (built from `ecadlabs/beacon-sdk-taquito-patches@1e755cb838eb29f01f257093d1f0188825a622bd`) | `25.2.0` (cached from `pkg.pr.new` full commit `49274a1c35b3ae14ad6e976f38ecb617454bf18d`) | Experimental dApp-side unreleased patch lane; all 18 Taquito and Beacon tarballs are SHA-512-pinned in `fixtures/remote-sdk.json` and resolved via `file:.remote-sdk/*.tgz`. Fresh `sdk:acquire` fetches the 10 Taquito tarballs from `pkg.pr.new` (temporary StackBlitz preview storage), so this lane remains experimental until Taquito is built deterministically from source or mirrored durably. |
 | `historical` | `4.8.4-ecad` | `25.1.0` | Older baseline and disconnect reproducer |
 
 The root `package-lock.json` is the development installation. Runners copy runnable sources plus `consumers/<lane>/package.json` and `consumers/<lane>/package-lock.json` into an isolated temporary workspace, run `npm ci --ignore-scripts`, verify the installed dependency graph, build, run tests, and delete the workspace and browser profiles on exit.
@@ -63,6 +63,14 @@ To update a lane:
 2. Keep `scripts`, `devDependencies`, `engines`, and `overrides` synchronized with root `package.json`. `tests/harness-invariants.test.ts` enforces this parity.
 3. Update `laneVersions` in `scripts/consumer-workspace.ts`.
 4. Run `npm run consumer:check -- --lane <lane>`, then run the real-wallet commands sequentially for that lane. Never edit an earlier report to describe a new dependency graph.
+
+To refresh the experimental `remote` lane pins:
+
+1. Update the full 40-character `taquito.commit` / `taquito.version` or `beacon.commit` / `beacon.branch` / `beacon.version` in `fixtures/remote-sdk.json`.
+2. Run `npm run sdk:acquire -- --allow-unpinned` to download the 10 Taquito tarballs from `pkg.pr.new` (full commit URLs), build and deterministically repack the 8 Beacon tarballs from source, and print all 18 replacement SHA-512 SRI hashes.
+3. Replace `taquito.tarballs` and `beacon.tarballs` in `fixtures/remote-sdk.json` with the printed SHA-512 hashes, and update any versioned tarball filenames in `consumers/remote/package.json` and `laneVersions.remote` in `scripts/consumer-workspace.ts`.
+4. Regenerate `consumers/remote/package-lock.json` against the cached `.remote-sdk` directory using Node `24.22.1` (`npm install --package-lock-only --ignore-scripts --no-audit --no-fund`).
+5. Run `npm run sdk:verify && npm test && npm run consumer:check -- --lane remote`, then run `xvfb-run -a npm run maroni:lifecycle -- --lane remote`.
 
 If you edit files covered by `formal/coverage.json`, namely `scripts/consumer-graph.ts`, `scripts/lifecycle-verdict.ts`, or `formal/verify-publication.ts`, or files covered by `formal/adapter-coverage.json`, namely `scripts/kukai-verdict.ts`, `scripts/run-adapter.ts`, `e2e/kukai.spec.ts`, `formal/AdapterPublication.tla`, `scripts/adapter-publication.ts`, or `scripts/adapter-cleanup.ts`, refresh the recorded SHA-256 hashes using output from `npm run verify:publication` or `npm run verify:adapters`.
 
