@@ -1,5 +1,6 @@
 import { TezosToolkit } from '@taquito/taquito'
 import { NetworkType, PermissionScope } from '@ecadlabs/beacon-types'
+import { tezosNetwork } from './account'
 import { parseConsumerConfig } from './config'
 import { sandboxChain, sandboxRpc } from './sandbox-chain'
 import { shadownet } from '../lib/shadownet'
@@ -24,8 +25,11 @@ tezos.setWalletProvider(wallet)
 const api = createShadownetApi({
   getChainId: () => tezos.rpc.getChainId(),
   getGenesis: () => tezos.rpc.getBlockHash({ block: '0' }),
-  requestPermissions: () => wallet.requestPermissions({ scopes: [PermissionScope.OPERATION_REQUEST, PermissionScope.SIGN] }),
-  activeAccount: () => wallet.client.getActiveAccount(),
+  requestPermissions: async () => { await wallet.requestPermissions({ scopes: [PermissionScope.OPERATION_REQUEST, PermissionScope.SIGN] }) },
+  activeAccount: async () => {
+    const account = await wallet.client.getActiveAccount()
+    return account ? { network: tezosNetwork(account) } : null
+  },
   getAddress: () => tezos.wallet.pkh(),
   async sendTransfer(plan) {
     const sent = await tezos.wallet.transfer({ to: plan.recipient, amount: plan.amountMutez, mutez: true }).send()

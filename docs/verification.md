@@ -51,7 +51,8 @@ Keep at least 4 GiB free on the temporary workspace filesystem and the `reports/
 | Lane | Beacon packages | Taquito and Beacon wallet | Purpose |
 | --- | --- | --- | --- |
 | `stable` | `4.8.5-ecad` | `25.1.1` | Default lane |
-| `candidate` | `4.9.0-ecad-beta.0` | `25.2.0-beta1` | Candidate under test with Beacon #119 disconnect fix |
+| `candidate` | `4.9.0-ecad` | `25.2.0` | Latest published npm release lane |
+| `remote` | `4.9.0-ecad` (built from `ecadlabs/beacon-sdk-taquito-patches@1e755cb`) | `25.2.0` (`pkg.pr.new` commit `49274a1` from `ecadlabs/taquito`) | Unreleased remote Taquito and Beacon patch lane pinned in `fixtures/remote-sdk.json` |
 | `historical` | `4.8.4-ecad` | `25.1.0` | Older baseline and disconnect reproducer |
 
 The root `package-lock.json` is the development installation. Runners copy runnable sources plus `consumers/<lane>/package.json` and `consumers/<lane>/package-lock.json` into an isolated temporary workspace, run `npm ci --ignore-scripts`, verify the installed dependency graph, build, run tests, and delete the workspace and browser profiles on exit.

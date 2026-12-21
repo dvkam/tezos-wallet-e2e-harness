@@ -30,10 +30,15 @@ def fork_config(manifest, official):
         any(not isinstance(host,str) or not re.fullmatch(r'[a-z0-9-]+(?:\.[a-z0-9-]+)+', host) or
             host=='papers.tech' or host.endswith('.papers.tech') for host in relays) or len(set(relays))!=len(relays)):
         raise ValueError('Invalid non-qualifying Maroni fork manifest')
-    return {**official, 'name':'Maroni', 'version':version, 'sha256':sha, 'sourceCommit':commit,
-            'executable':executable,
-            'distribution':'forked-linux-deb', 'qualifiesPublished':False, 'relayHosts':relays,
-            'source':'https://github.com/dvkam/maroni/tree/'+commit}
+    result = {**official, 'name':'Maroni', 'version':version, 'sha256':sha, 'sourceCommit':commit,
+              'executable':executable,
+              'distribution':'forked-linux-deb', 'qualifiesPublished':False, 'relayHosts':relays,
+              'source':'https://github.com/dvkam/maroni/tree/'+commit}
+    for key in ('actionsRunId', 'actionsArtifactName'):
+        value = candidate.get(key)
+        if isinstance(value, str) and value:
+            result[key] = value
+    return result
 
 def digest(stream):
     value=hashlib.sha256()
@@ -138,16 +143,47 @@ def acquire(config):
         finally:temporary.unlink(missing_ok=True)
     return extract(archive,directory,config)
 
+def resolve_maroni_archive(artifact_root: Path, config: dict, do_acquire: bool) -> Path:
+    env_deb = (os.environ.get('MARONI_DEB') or os.environ.get('UMAMI_FORK_DEB') or '').strip()
+    if env_deb:
+        archive = Path(env_deb)
+        if not archive.is_file():
+            raise ValueError('MARONI_DEB / UMAMI_FORK_DEB does not point to a file: ' + env_deb)
+        return archive
+    filename = f"maroni_{config['version']}_amd64.deb"
+    cached = artifact_root / 'maroni' / config['sha256'] / filename
+    if cached.is_file():
+        return cached
+    legacy = artifact_root / 'maroni-actions' / filename
+    if legacy.is_file() and file_digest(legacy) == config['sha256']:
+        return legacy
+    if do_acquire and config.get('actionsRunId') and config.get('actionsArtifactName'):
+        cached.parent.mkdir(parents=True, exist_ok=True)
+        temporary = Path(tempfile.mkdtemp(prefix='maroni-download-', dir=cached.parent))
+        try:
+            subprocess.run([
+                'gh', 'run', 'download', config['actionsRunId'],
+                '--repo', 'dvkam/maroni',
+                '--name', config['actionsArtifactName'],
+                '--dir', str(temporary)
+            ], check=True)
+            downloaded = temporary / filename
+            if not downloaded.is_file() or file_digest(downloaded) != config['sha256']:
+                raise ValueError('Downloaded Maroni archive SHA256 does not match the pin')
+            downloaded.replace(cached)
+            return cached
+        finally:
+            if temporary.exists():
+                shutil.rmtree(temporary)
+    raise ValueError('Set MARONI_DEB (or UMAMI_FORK_DEB) to the pinned Maroni Debian package, or run npm run maroni:acquire to fetch it from GitHub Actions.')
+
 if __name__=='__main__':
-    parser=argparse.ArgumentParser();parser.add_argument('--acquire',action='store_true');parser.add_argument('--fork',action='store_true');args=parser.parse_args()
+    parser=argparse.ArgumentParser();parser.add_argument('--acquire',action='store_true');parser.add_argument('--fork',action='store_true');parser.add_argument('--maroni',action='store_true');args=parser.parse_args()
     config=json.loads((ROOT/'fixtures/umami.json').read_text())
     artifact_root=Path(os.environ.get('WALLET_ARTIFACT_ROOT', str(ROOT/'.artifacts')))
-    if args.fork:
+    if args.fork or args.maroni:
         config=fork_config(ROOT/'fixtures/maroni-fork.json',config)
-        fork_deb=os.environ.get('UMAMI_FORK_DEB', '').strip()
-        if not fork_deb or not Path(fork_deb).is_file():
-            raise ValueError('Set UMAMI_FORK_DEB to the pinned Maroni Debian package. See README for the Actions artifact and re-pin instructions if it has expired.')
-        archive=Path(fork_deb)
+        archive=resolve_maroni_archive(artifact_root, config, args.acquire)
         directory=artifact_root/'umami-fork'/config['sha256']/'unpacked'
         result=extract(archive,directory,config) if args.acquire else verify(archive,directory,config)
     else:

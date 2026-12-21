@@ -1,8 +1,10 @@
 {
   "version": "0.1.0",
-  "sourceCommit": "6ca3ee0ffb6461732fcb4167ff89580789c45430",
-  "sha256": "96dfc7b6c0673833511577e06b7376dfeffab0f516b6003e0c5545327482e7ab",
+  "sourceCommit": "095405bcf773cbb3415eb6db9ce7f049f1a1a948",
+  "sha256": "84d7cbe2b141e28be9a3e89931696ea0b001c9a7f860b9996ac24be1e03154be",
   "executable": "opt/Maroni/@maronidesktop",
+  "actionsRunId": "50207856092",
+  "actionsArtifactName": "maroni-linux-amd64-095405bcf773cbb3415eb6db9ce7f049f1a1a948",
   "qualifiesPublished": false,
   "relayHosts": [
     "beacon-node-1.octez.io",

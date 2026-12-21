@@ -86,7 +86,7 @@ test('Umami released desktop permission, signing and disconnect',async ({},info)
       return result
     }
     // Wait for the wallet dialog, but stop as soon as the dApp reports that the request already ended.
-    async function awaitWalletDialog(operation:'permission'|'sign',dialog:Locator,text:string){
+    async function awaitWalletDialog(operation:'permission'|'sign',dialog:Locator,text:string|RegExp){
       const pending=sequence+1
       let watching=true
       const shown=Promise.all([
@@ -156,13 +156,14 @@ test('Umami released desktop permission, signing and disconnect',async ({},info)
       await invoke('account');expect((await completed('account','passed')).value).toEqual(identity)
     })
     const signedRequests:{id:string;signature:string;requestedPayload:string;signingType:unknown}[]=[]
+    const signDialogTitle=/Sign Payload Request|Umami lifecycle test\/dApp Pairing Request/
     async function approveSigning() {
-      const dialog=umamiDialog(wallet.page,'Umami lifecycle test/dApp Pairing Request')
+      const dialog=umamiDialog(wallet.page,signDialogTitle)
       await expect(dialog).toBeHidden()
       const signed=await paced(async()=>{
         await log.during('signing-popup',async()=>{
           await invoke('sign')
-          await awaitWalletDialog('sign',dialog,'Umami lifecycle test/dApp Pairing Request')
+          await awaitWalletDialog('sign',dialog,signDialogTitle)
           await writeFile(info.outputPath('signing-ui.txt'),await dialog.ariaSnapshot())
         })
         await log.during('signing-unlock',async()=>{
@@ -201,12 +202,12 @@ test('Umami released desktop permission, signing and disconnect',async ({},info)
     })
     await recorder.run('signing rejected; wallet revokes connection as declared',async()=>{
       log.enter('signing-rejection')
-      const dialog=umamiDialog(wallet.page,'Umami lifecycle test/dApp Pairing Request')
+      const dialog=umamiDialog(wallet.page,signDialogTitle)
       await paced(()=>log.during('signing-popup',async()=>{
         await expect(dialog).toBeHidden()
         await invoke('sign')
         await activeSession.reject('sign',{
-          awaitDialog:(current:Locator)=>awaitWalletDialog('sign',current,'Umami lifecycle test/dApp Pairing Request')
+          awaitDialog:(current:Locator)=>awaitWalletDialog('sign',current,signDialogTitle)
         })
         await completed('sign','rejected','ABORTED_ERROR')
         await expect(dialog).toBeHidden()

@@ -4,7 +4,7 @@ const communicationClient = '/node_modules/@ecadlabs/beacon-transport-walletconn
 const signClientImport = /^import Client from '@walletconnect\/sign-client';\r?\n/m
 const initialization = /(async initSignClientWithTimeout\([^)]*\) \{[^{}]*?\btry \{)(\r?\n)( +)/
 const dappClient = '/node_modules/@ecadlabs/beacon-dapp/dist/esm/dapp-client/DAppClient.js'
-const pairingInfo = /^( +)const p2pPeerInfo = ((?:new Promise|attempt\.information)\([^\r\n]*\r?\n[\s\S]*?^\1\}\))(;\r?\n\1const walletConnectPeerInfo = createLazyPromise\()/m
+const pairingInfo = /^( +)const p2pPeerInfo = ((?:new Promise|attempt\.information)\([^\r\n]*\r?\n[\s\S]*?^\1\}\))(;\r?\n\1const (?:walletConnectPeerInfo = createLazyPromise|postmessagePeerInfo = attempt\.information)\()/m
 
 export function lazyBeaconTransports(): Plugin {
   return {

@@ -14,7 +14,7 @@ const tezos = new TezosToolkit('https://prod.tcinfra.net/rpc/mainnet')
 tezos.setWalletProvider(wallet)
 
 const api = createRequestsApi({
-  requestPermissions: () => wallet.requestPermissions(),
+  requestPermissions: async () => { await wallet.requestPermissions() },
   async activeAccount() {
     const account = await wallet.client.getActiveAccount()
     return account ? { address: account.address, network: tezosNetwork(account).type } : null

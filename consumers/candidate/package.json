@@ -30,6 +30,12 @@
     "umami:fork": "node scripts/run-adapter.ts umami-fork",
     "umami:tezbox": "node scripts/run-adapter.ts umami-tezbox",
     "umami:fork:tezbox": "node scripts/run-adapter.ts umami-fork-tezbox",
+    "maroni:acquire": "python3 scripts/umami_artifact.py --maroni --acquire",
+    "maroni:verify": "node scripts/umami-artifact.mjs --maroni",
+    "maroni:lifecycle": "node scripts/run-adapter.ts maroni",
+    "maroni:tezbox": "node scripts/run-adapter.ts maroni-tezbox",
+    "sdk:acquire": "node scripts/remote-sdk.ts --acquire",
+    "sdk:verify": "node scripts/remote-sdk.ts",
     "verify:umami": "node formal/verify-umami.ts",
     "verify:umami-cleanup": "node scripts/verify-umami-cleanup.ts",
     "shadownet:preflight": "node scripts/shadownet-preflight.ts",
@@ -40,10 +46,10 @@
     "temple:requests": "node scripts/run-temple.ts requests"
   },
   "dependencies": {
-    "@ecadlabs/beacon-dapp": "4.9.0-ecad-beta.0",
-    "@ecadlabs/beacon-types": "4.9.0-ecad-beta.0",
-    "@taquito/beacon-wallet": "25.2.0-beta1",
-    "@taquito/taquito": "25.2.0-beta1",
+    "@ecadlabs/beacon-dapp": "4.9.0-ecad",
+    "@ecadlabs/beacon-types": "4.9.0-ecad",
+    "@taquito/beacon-wallet": "25.2.0",
+    "@taquito/taquito": "25.2.0",
     "buffer": "6.0.3"
   },
   "devDependencies": {

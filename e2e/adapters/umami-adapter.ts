@@ -59,13 +59,13 @@ export const umamiAdapter: WalletAdapter<UmamiLaunchOptions, UmamiAdapterSession
     walletHandle.protect(mnemonic, password)
 
     async function handle(action: WalletAction, approve: boolean, options?: UmamiActionOptions) {
-      const dialog = umamiDialog(walletHandle.page, action === 'permission' ? 'Permission Request' : /\/dApp Pairing Request$/)
+      const dialog = umamiDialog(walletHandle.page, action === 'permission' ? 'Permission Request' : /Sign Payload Request|\/dApp Pairing Request$/)
       await options?.awaitDialog?.(dialog)
       await options?.onDialogVisible?.(dialog)
       if (action === 'permission') {
         await expect(dialog).toContainText(options?.expectedText ?? 'Umami lifecycle test')
         if (approve) {
-          await dialog.getByRole('textbox', { name: 'address', exact: true }).fill(address)
+          await dialog.getByRole('textbox', { name: /^(?:address|Select Account)$/ }).fill(address)
           await expect(dialog.getByTestId('selected-address-tile-' + address)).toBeVisible()
           await dialog.getByRole('button', { name: 'Allow', exact: true }).click()
         } else {

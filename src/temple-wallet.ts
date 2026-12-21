@@ -45,7 +45,11 @@ export function createP2PWallet(
     eventHandlers: {
       [BeaconEvent.PAIR_INIT]: { handler: data => p2pPairing.prepare(data.p2pPeerInfo) },
       ...(onAcknowledgement ? {
-        [BeaconEvent.ACKNOWLEDGE_RECEIVED]: { handler: ({ message }) => onAcknowledgement(message.id) }
+        [BeaconEvent.ACKNOWLEDGE_RECEIVED]: {
+          handler: data => {
+            if ('message' in data && data.message) onAcknowledgement(data.message.id)
+          }
+        }
       } : {})
     }
   })

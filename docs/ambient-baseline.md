@@ -76,3 +76,10 @@ and hosted Kukai do not use this policy.
   banner fetches this file for display and ignores failed responses. The report recorded
   both verified signatures and zero protocol, dApp, or wallet request-handling
   findings. [Announcement banner source](https://github.com/dvkam/maroni/blob/6ca3ee0ffb6461732fcb4167ff89580789c45430/apps/desktop/src/components/AnnouncementBanner.tsx#L21-L35) · [Debian workflow run](https://github.com/dvkam/maroni/actions/runs/47922142183)
+- Maroni 095405b clean observation. Run `maroni-lifecycle-DUTZau` completed all
+  three attempts on the `remote` lane with the Maroni `0.1.0` package from
+  source `095405bcf773cbb3415eb6db9ce7f049f1a1a948` (archive SHA-256
+  `84d7cbe2b141e28be9a3e89931696ea0b001c9a7f860b9996ac24be1e03154be`). All
+  attempts passed with clean dApp and wallet health and zero protocol, dApp,
+  wallet request-handling, or ambient findings, so the baseline uses an empty
+  rules list. [Debian workflow run](https://github.com/dvkam/maroni/actions/runs/50207856092)

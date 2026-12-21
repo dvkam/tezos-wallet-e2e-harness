@@ -53,7 +53,13 @@ test('Vite emits sidecars and both previews negotiate compressed assets and reva
         const chunks = Object.values(bundle).filter(chunk => chunk.type === 'chunk')
         const signClientPath = '/node_modules/@walletconnect/sign-client/'
         const signClientChunks = chunks.filter(chunk => Object.keys(chunk.modules).some(id => id.includes(signClientPath)))
-        assert(signClientChunks.some(chunk => chunk.isDynamicEntry), 'The real SignClient must have an async entry')
+        assert(signClientChunks.length > 0, 'Expected SignClient chunk in bundle')
+        const dynamicChunks = new Set(chunks.filter(chunk => chunk.isDynamicEntry).map(chunk => chunk.fileName))
+        for (const name of dynamicChunks) {
+          const chunk = bundle[name]
+          if (chunk?.type === 'chunk') for (const imported of chunk.imports) dynamicChunks.add(imported)
+        }
+        assert(signClientChunks.some(chunk => dynamicChunks.has(chunk.fileName)), 'The real SignClient must have an async entry')
         const coldChunks = new Set(chunks.filter(chunk => chunk.isEntry).map(chunk => chunk.fileName))
         for (const name of coldChunks) {
           const chunk = bundle[name]

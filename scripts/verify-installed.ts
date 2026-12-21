@@ -4,7 +4,8 @@ import path from 'node:path'
 import { createRequire } from 'node:module'
 import { z } from 'zod'
 import { validateGraph, validateBrowserVersion } from './consumer-graph.ts'
-import { laneVersions, sha256 } from './consumer-workspace.ts'
+import { isRemoteLane, laneVersions, sha256, type ConsumerLane } from './consumer-workspace.ts'
+import { beaconTarballName, loadRemoteSdkConfig, validateRemoteGraph } from './remote-sdk.ts'
 
 const [lane, destination, browser] = process.argv.slice(2)
 if (!lane || !Object.hasOwn(laneVersions, lane) || !destination) throw new Error('Expected lane and report destination')
@@ -18,8 +19,22 @@ const expectedDirect = {
   '@ecadlabs/beacon-dapp': versions.beacon, '@ecadlabs/beacon-types': versions.beacon,
   '@taquito/beacon-wallet': versions.taquito, '@taquito/taquito': versions.taquito
 }
-for (const [name, version] of Object.entries(expectedDirect)) {
-  if (manifest.dependencies[name] !== version) throw new Error('Manifest does not match lane: ' + name)
+const remoteLane = isRemoteLane(lane as ConsumerLane)
+const remoteConfig = remoteLane ? loadRemoteSdkConfig() : undefined
+if (remoteConfig) {
+  const expectedSpecifiers = {
+    '@ecadlabs/beacon-dapp': `file:.remote-sdk/${beaconTarballName('beacon-dapp', remoteConfig.beacon.version)}`,
+    '@ecadlabs/beacon-types': `file:.remote-sdk/${beaconTarballName('beacon-types', remoteConfig.beacon.version)}`,
+    '@taquito/beacon-wallet': `${remoteConfig.taquito.registry}/@taquito/beacon-wallet@${remoteConfig.taquito.shortCommit}`,
+    '@taquito/taquito': `${remoteConfig.taquito.registry}/@taquito/taquito@${remoteConfig.taquito.shortCommit}`
+  }
+  for (const [name, spec] of Object.entries(expectedSpecifiers)) {
+    if (manifest.dependencies[name] !== spec) throw new Error('Remote manifest does not match pinned SDK: ' + name)
+  }
+} else {
+  for (const [name, version] of Object.entries(expectedDirect)) {
+    if (manifest.dependencies[name] !== version) throw new Error('Manifest does not match lane: ' + name)
+  }
 }
 const inventory: { path: string; name: string; version: string }[] = []
 async function walk(directory: string, optional = false): Promise<void> {
@@ -40,7 +55,9 @@ async function walk(directory: string, optional = false): Promise<void> {
   }
 }
 await walk('node_modules')
-const installed = validateGraph(JSON.parse(lockBytes.toString()), inventory)
+const installed = remoteConfig
+  ? validateRemoteGraph(JSON.parse(lockBytes.toString()), inventory, remoteConfig)
+  : validateGraph(JSON.parse(lockBytes.toString()), inventory)
 for (const [name, version] of Object.entries(expectedDirect)) {
   if (!installed.some(pkg => pkg.path === 'node_modules/' + name && pkg.version === version)) throw new Error('Direct package not installed: ' + name)
 }
