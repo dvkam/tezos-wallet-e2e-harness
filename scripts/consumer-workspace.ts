@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import path from 'node:path'
 import { tmpdir } from 'node:os'
 import { ensureDiskSpace } from './disk-space.mjs'
-import { beaconTarballName, loadRemoteSdkConfig, remoteSdkDir, verifyRemoteSdk } from './remote-sdk.ts'
+import { beaconTarballName, loadRemoteSdkConfig, remoteSdkDir, taquitoTarballName, verifyRemoteSdk } from './remote-sdk.ts'
 
 export const laneVersions = {
   stable: { beacon: '4.8.5-ecad', taquito: '25.1.1' },
@@ -90,6 +90,10 @@ export async function prepareWorkspace({ sourceRoot, lane, reportDirectory, extr
       const sdkDestination = path.join(workspace, '.remote-sdk')
       await mkdir(sdkDestination, { recursive: true })
       const sdkSource = remoteSdkDir(config)
+      for (const pkg of config.taquito.packages) {
+        const filename = taquitoTarballName(pkg, config.taquito.version)
+        await cp(path.join(sdkSource, filename), path.join(sdkDestination, filename))
+      }
       for (const pkg of config.beacon.packages) {
         const filename = beaconTarballName(pkg, config.beacon.version)
         await cp(path.join(sdkSource, filename), path.join(sdkDestination, filename))
