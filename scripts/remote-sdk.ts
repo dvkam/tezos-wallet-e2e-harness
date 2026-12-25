@@ -340,7 +340,7 @@ export function validateRemoteGraph(value: unknown, inventory: unknown, config =
 const buildOutput: StdioOptions = ['ignore', 2, 2]
 
 // The caller's git variables, config, templates and hooks could change what gets checked out or stamped.
-function buildEnv(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
+export function buildEnv(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
   const inherited = Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_'))
   return { ...Object.fromEntries(inherited), GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', ...extra }
 }

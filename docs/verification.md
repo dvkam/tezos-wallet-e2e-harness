@@ -85,7 +85,7 @@ All real-wallet commands default to `--lane stable`. Pass `-- --lane candidate`,
 | Command | Scope | Prerequisites |
 | --- | --- | --- |
 | `npm run consumer:check -- --lane <lane>` | Isolated install, graph attestation, build, `npm test`, `verify:publication`, `verify:adapters`, `verify:umami` | Node `24.22.1`, Python 3 |
-| `npm run sdk:acquire && npm run sdk:verify` | Build the `remote` lane's SDK packages from the pinned commits and check every hash | Git, npm, Python 3 |
+| `npm run sdk:acquire && npm run sdk:verify` | Build the `remote` lane's SDK packages from the pinned commits and check every hash. The build ignores your git config and `GIT_*` variables, including any proxy or certificate set there | Git, npm, Python 3 |
 | `npm run verify:runner` | Temple runner interruption and cleanup control | Node `24.22.1` |
 | `npm run verify:adapter-runner` | Adapter runner interruption and cleanup control | Node `24.22.1` |
 | `npm run verify:umami-cleanup` | Umami process and profile cleanup control | Node `24.22.1` |
@@ -106,7 +106,7 @@ All real-wallet commands default to `--lane stable`. Pass `-- --lane candidate`,
 | `npm run maroni:acquire && npm run maroni:verify` | Download and check the pinned Maroni package | Network access, or `MARONI_DEB` |
 | `xvfb-run -a npm run maroni:lifecycle` | Three fresh-profile diagnostic Maroni attempts through the Umami adapter | Maroni artifact, Chromium, Xvfb |
 | `authbind --deep xvfb-run -a npm run maroni:tezbox` | Diagnostic local Tezbox transfer with Maroni | Maroni artifact, Chromium, Xvfb, Docker, `authbind`, `certutil` |
-| `npm run build && node --test tests/beacon-picker-images.browser.mjs` | On-demand Beacon picker image loading and Matrix P2P readiness check | Chromium |
+| `npm run build && node --test tests/beacon-picker-images.browser.mjs` | On-demand Beacon picker image loading and Matrix P2P readiness check. It does not apply to a `remote` build, which keeps the images inline | Chromium |
 | `npm run build && npm run wire:measure` | Browser-to-preview TCP wire-byte benchmark for `/`, `/sandbox.html`, and `/shadownet.html` | Chromium |
 
 Each runner prints its report directory under `reports/`. That directory holds `result.json`, `installed-graph.json`, `source-files.json`, copied lane manifests, `remote-sdk.json` with the tested commits and hashes on the `remote` lane, `playwright.json`, `artifacts/*/trace.zip`, and raw measurement files such as `measurement.json`, `sandbox.json`, `shadownet.json`, `requests.json`, `picker.json`, or `bounded-transfer.json`. Inspect a trace with `npx playwright show-trace <trace.zip>`.

@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto'
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { assertSourcePackages, assertStamped, beaconTarballName, checkoutCommit, loadRemoteSdkConfig, parseRemoteSdkConfig, repackDeterministic, taquitoTarballName, validateRemoteGraph, verifyRemoteSdk } from '../scripts/remote-sdk.ts'
+import { assertSourcePackages, assertStamped, beaconTarballName, buildEnv, checkoutCommit, loadRemoteSdkConfig, parseRemoteSdkConfig, repackDeterministic, taquitoTarballName, validateRemoteGraph, verifyRemoteSdk } from '../scripts/remote-sdk.ts'
 import { parseRunArgs } from '../scripts/consumer-workspace.ts'
 import { usesSourceBuiltSdk } from '../scripts/lazy-beacon-transports.ts'
 
@@ -204,7 +204,7 @@ test('assertSourcePackages requires the pins to list exactly the public packages
 
 test('a version bump loads while pins are refreshed, and only then', () => {
   const bumped = structuredClone(config)
-  bumped.taquito.version = config.taquito.version.replace(/\d+$/, digits => String(Number(digits) + 1))
+  bumped.taquito.version = config.taquito.version + '-next'
   assert.throws(() => parseRemoteSdkConfig(bumped), /Unexpected tarball key in taquito\.tarballs/)
   assert.equal(parseRemoteSdkConfig(bumped, { allowUnpinned: true }).taquito.version, bumped.taquito.version)
 })
@@ -216,7 +216,8 @@ test('the caller cannot change the checkout through git variables, config, templ
     const repo = path.join(scratch, 'repo')
     mkdirSync(repo)
     writeFileSync(path.join(repo, 'file.txt'), 'pinned\n')
-    const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', ...args], { cwd: repo, encoding: 'utf8' }).trim()
+    // With the caller's git variables, a run inside a hook or rebase would commit to the caller's repository.
+    const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', ...args], { cwd: repo, env: buildEnv(), encoding: 'utf8' }).trim()
     git('init', '--quiet')
     git('add', 'file.txt')
     git('commit', '--quiet', '-m', 'pinned')
