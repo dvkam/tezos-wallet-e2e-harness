@@ -7,6 +7,7 @@ import os
 import re
 from pathlib import Path, PurePosixPath
 import shutil
+import struct
 import subprocess
 import tarfile
 import tempfile
@@ -15,6 +16,13 @@ import urllib.request
 ROOT=Path(__file__).resolve().parent.parent
 WALLETS=('maroni','amami')
 SIZE_LIMIT=512*1024*1024
+ASAR_HEADER_LIMIT=64*1024*1024
+ASAR_ENTRY_LIMIT=64*1024*1024
+# Taquito writes its release into every build as VERSION = { commitHash, version }.
+TAQUITO_VERSION=re.compile(rb'''["']?commitHash["']?:[`"']([0-9a-f]{40})[`"'],["']?version["']?:[`"']([0-9A-Za-z.+-]+)[`"']''')
+# Beacon and octez.connect declare SDK_VERSION next to NOTIFICATION_ORACLE_URL in their constants module.
+BEACON_SDK_VERSION=re.compile(rb'''=[`"']([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.]+)?)[`"'],[\w$]+=[`"']https://beacon-notification-oracle''')
+RELAY_HOST=re.compile(rb'beacon-node-[0-9]+(?:\.[a-z0-9-]+)+')
 
 def load_config(wallet, manifest=None):
     if wallet not in WALLETS: raise ValueError('Unknown desktop wallet: '+str(wallet))
@@ -32,6 +40,7 @@ def load_config(wallet, manifest=None):
         not text('executable',r'opt/'+config['name']+r'/[@a-zA-Z0-9_-]+') or
         config.get('deepLinkScheme')!=wallet or
         not valid_release_url(config) or
+        not valid_embedded_sdk(config.get('embeddedSdk')) or
         not isinstance(relays,list) or not relays or
         any(not isinstance(host,str) or not re.fullmatch(r'[a-z0-9-]+(?:\.[a-z0-9-]+)+',host) or
             host=='papers.tech' or host.endswith('.papers.tech') for host in relays) or len(set(relays))!=len(relays)):
@@ -45,6 +54,67 @@ def valid_release_url(config):
     repository=re.fullmatch(r'(https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/tree/[a-f0-9]+',source)
     return repository is not None and re.fullmatch(
         re.escape(repository.group(1))+r'/releases/download/[A-Za-z0-9._-]+/'+re.escape(archive),url) is not None
+
+def valid_embedded_sdk(value):
+    if not isinstance(value,dict) or set(value)!={'taquito','beacon'}: return False
+    taquito,beacon=value['taquito'],value['beacon']
+    version=r'[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.]+)?'
+    return (isinstance(taquito,dict) and set(taquito)=={'version','commit'} and
+            isinstance(taquito['version'],str) and re.fullmatch(version,taquito['version']) is not None and
+            isinstance(taquito['commit'],str) and re.fullmatch(r'[a-f0-9]{40}',taquito['commit']) is not None and
+            isinstance(beacon,dict) and set(beacon)=={'package','version'} and
+            isinstance(beacon['package'],str) and re.fullmatch(r'@[a-z0-9-]+/[a-z0-9.-]+',beacon['package']) is not None and
+            isinstance(beacon['version'],str) and re.fullmatch(version,beacon['version']) is not None)
+
+def asar_entries(archive: Path):
+    """List the files packed inside an Electron asar archive as (path, offset, size)."""
+    with archive.open('rb') as stream:
+        sizes=stream.read(16)
+        if len(sizes)!=16: raise ValueError('Truncated asar header')
+        _,header_size,_,json_size=struct.unpack('<IIII',sizes)
+        if json_size>header_size or header_size>ASAR_HEADER_LIMIT: raise ValueError('Unexpected asar header size')
+        header=json.loads(stream.read(json_size).decode())
+    base=8+header_size
+    def walk(node,prefix):
+        for name,child in node.get('files',{}).items():
+            if not name or '/' in name or name in ('.','..'): raise ValueError('Unsafe asar entry name')
+            if 'files' in child: yield from walk(child,prefix+name+'/')
+            elif 'offset' in child and not child.get('unpacked'): yield prefix+name,base+int(child['offset']),int(child['size'])
+    return list(walk(header,''))
+
+def embedded_sdk(archive: Path, config: dict):
+    """Read the Taquito and Beacon releases and the relay hosts out of the packaged app and compare them with the pin."""
+    name=config['name'];pinned=config['embeddedSdk'];package=pinned['beacon']['package']
+    manifest_path='node_modules/'+package+'/package.json'
+    declared=('"'+package+'":').encode()
+    taquito=set();beacon=set();relays=set();evidence=set()
+    if archive.is_symlink() or not archive.is_file(): raise ValueError(name+' app archive is missing')
+    with archive.open('rb') as stream:
+        for path,offset,size in asar_entries(archive):
+            bundled=path.startswith('build/') and path.endswith('.js')
+            if not bundled and path!=manifest_path: continue
+            if size>ASAR_ENTRY_LIMIT: raise ValueError('Unexpectedly large '+name+' app file: '+path)
+            stream.seek(offset);data=stream.read(size)
+            if len(data)!=size: raise ValueError('Truncated '+name+' app file: '+path)
+            if path==manifest_path:
+                manifest=json.loads(data.decode())
+                if manifest.get('name')!=package or manifest.get('version')!=pinned['beacon']['version']:
+                    raise ValueError(name+' packages '+package+' '+str(manifest.get('version'))+', not the pinned '+pinned['beacon']['version'])
+                evidence.add('packaged-manifest')
+                continue
+            taquito.update((version.decode(),commit.decode()) for commit,version in TAQUITO_VERSION.findall(data))
+            beacon.update(version.decode() for version in BEACON_SDK_VERSION.findall(data))
+            relays.update(host.decode() for host in RELAY_HOST.findall(data))
+            for quote in (b'`',b'"',b"'"):
+                if declared+quote+pinned['beacon']['version'].encode()+quote in data: evidence.add('bundled-app-manifest')
+    if taquito!={(pinned['taquito']['version'],pinned['taquito']['commit'])}:
+        raise ValueError(name+' embeds Taquito '+json.dumps(sorted(taquito))+', not exactly the pinned release')
+    if beacon!={pinned['beacon']['version']}:
+        raise ValueError(name+' embeds Beacon SDK '+json.dumps(sorted(beacon))+', not exactly the pinned release')
+    if not evidence: raise ValueError(name+' does not show that its Beacon SDK is '+package)
+    if relays!=set(config['relayHosts']):
+        raise ValueError(name+' embeds relay hosts '+json.dumps(sorted(relays))+', not the pinned list')
+    return {'taquito':dict(pinned['taquito']),'beacon':dict(pinned['beacon'])}
 
 def digest(stream):
     value=hashlib.sha256()
@@ -111,8 +181,10 @@ def verify(archive:Path,directory:Path,config:dict):
     executable=directory/config['executable']
     if executable.is_symlink() or not executable.is_file() or not os.access(executable,os.X_OK):
         raise ValueError('Pinned '+name+' executable is missing or not executable')
+    # The app archive was just compared with the Debian archive, so this reads the pinned bytes.
+    sdk=embedded_sdk(executable.parent/'resources/app.asar',config)
     return {'name':name,'version':config['version'],'sourceCommit':config['sourceCommit'],'source':config['source'],
-            'archiveSha256':config['sha256'],'executable':config['executable'],'relayHosts':config['relayHosts'],
+            'archiveSha256':config['sha256'],'executable':config['executable'],'embeddedSdk':sdk,'relayHosts':config['relayHosts'],
             'extractedFileCount':len(expected),'extractedTreeSha256':tree,'extractedFilesMatchArchive':True,
             'executableSha256':file_digest(executable)}
 

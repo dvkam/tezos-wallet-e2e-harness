@@ -18,6 +18,40 @@ The Amami repository uses SHA-256 Git object names, so its commit has 64 hexadec
 
 GitHub reports the Amami release as not immutable. The pin therefore trusts the SHA-256, not the URL. GitHub's own digest for the asset is the same value.
 
+## Embedded Taquito and Beacon releases
+
+The consumer lane picks the dApp's Taquito and Beacon packages. The wallet side is whatever the packaged app was built with, so each pin records it under `embeddedSdk` and every verification reads it back out of the package.
+
+| | Maroni | Amami |
+| --- | --- | --- |
+| Taquito | `25.2.0`, commit `e965b3c280d7cba0ab4556b64026719882514956` | `25.2.0`, commit `e965b3c280d7cba0ab4556b64026719882514956` |
+| Beacon SDK | `@ecadlabs/beacon-wallet` `4.9.0-ecad` | `@tezos-x/octez.connect-wallet` `5.0.6` |
+| Relay hosts in the bundle | `beacon-node-1.octez.io` to `beacon-node-8.octez.io` | the same eight |
+
+That Taquito commit is the `v25.2.0` tag.
+
+`scripts/desktop_artifact.py` reads `resources/app.asar` from the extracted tree, after it has compared that tree with the Debian archive, and scans every `build/**/*.js` file in it for three things:
+
+- Taquito's generated `VERSION = { commitHash, version }` object
+- the Beacon `SDK_VERSION` constant, which sits next to `NOTIFICATION_ORACLE_URL` in the SDK's constants module
+- every `beacon-node-<n>.<domain>` host name
+
+Verification fails unless the bundle holds exactly one Taquito release, exactly one Beacon SDK release and exactly the pinned relay hosts, all equal to the pin. A second copy of either SDK at another version fails it. The package name is checked too. Amami ships `node_modules/@tezos-x/octez.connect-wallet/package.json` inside the archive, and its version must match. Maroni ships only the bundle, which carries the app manifest's `"@ecadlabs/beacon-wallet": "4.9.0-ecad"` entry.
+
+The verified values are part of the artifact record in `result.json` and every `measurement.json`. The verdict's artifact schema requires them to equal the pin, so evidence from a build with other SDKs cannot qualify a row.
+
+The check runs before and after every wallet run and at every wallet launch. It reads the constants the SDKs compile in. It does not prove that no other code path bypasses them.
+
+## Where the bytes come from
+
+Each pin names a release asset in `url`. The pin check accepts only a download URL of a release in the repository the pin names as its source, ending in the pinned archive name. `<wallet>:acquire` looks for the archive in this order:
+
+1. `MARONI_DEB` or `AMAMI_DEB`, a local copy.
+2. `.artifacts/<wallet>/<archive SHA-256>/<archive>`, from an earlier acquire.
+3. The `url`. The download is kept only when its SHA-256 equals the pin.
+
+Maroni's asset is in the `test-build-095405b` prerelease of `dvkam/maroni`. Two CI builds of commit `095405b` produced different archives (`84d7cbe2…` and `4c7643e3…`), so a rebuild cannot stand in for the pinned bytes: the pin is the archive digest, and a new archive needs a new pin and a new ambient baseline review.
+
 ## How the harness reaches a packaged build
 
 Both builds set `webPreferences.devTools: false`. Amami also flips the Electron fuses that turn off `--inspect` and `ELECTRON_RUN_AS_NODE`. Neither setting stops Chromium's own remote debugging switch. Started with a fresh `--user-data-dir` and `--remote-debugging-port=0`, each build prints `DevTools listening on ws://127.0.0.1:<port>/…` and lists its renderer page (`app://assets/index.html`). The driver reads the port from that line and attaches over CDP. It does not patch either wallet.

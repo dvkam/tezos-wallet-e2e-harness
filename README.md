@@ -150,6 +150,8 @@ Maroni (`dvkam/maroni`) and Amami (`melon-dog/amami`) are desktop wallets. One a
 
    Both commands download the release asset the pin names in `url` and keep it only when its SHA-256 equals the pin. Set `MARONI_DEB` or `AMAMI_DEB` to use a local copy of the pinned archive instead. A rebuild of the same commit has different bytes and does not match the pin.
 
+   The check also reads the Taquito and Beacon releases built into the packaged app and compares them with the pin: Taquito `25.2.0` in both, `@ecadlabs/beacon-wallet` `4.9.0-ecad` in Maroni and `@tezos-x/octez.connect-wallet` `5.0.6` in Amami.
+
 2. Run the three-attempt lifecycle. Pass `--repeats N` for another attempt count:
 
    ```sh
@@ -160,7 +162,7 @@ Maroni (`dvkam/maroni`) and Amami (`melon-dog/amami`) are desktop wallets. One a
 
    Each attempt imports the public test account, rejects and grants permission, signs, disconnects, rejects a signing request and recovers. A passing attempt must reach one of the relay hosts in the pin and must not contact `papers.tech`.
 
-   The consumer lane selects the dApp-side Taquito and Beacon packages only. The wallet side is whatever the pinned package embeds.
+   The consumer lane selects the dApp-side Taquito and Beacon packages only. The wallet side is what the pinned package embeds, as verified above.
 
    The adapter drives the wallet through role, label and test ID locators over CDP. dApp pages are driven through `window.dappApi`.
 

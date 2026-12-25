@@ -30,9 +30,15 @@ const rejectionSchema = z.strictObject({
   operation: z.strictObject({ errorCode: z.literal('ABORTED_ERROR'), connection: z.literal('kept') }),
   source: z.string().startsWith('https://github.com/')
 })
+// The SDK releases built into the packaged wallet. scripts/desktop_artifact.py reads them out of the app archive.
+const embeddedSdkSchema = z.strictObject({
+  taquito: z.strictObject({ version: z.string().min(1), commit: z.string().regex(/^[a-f0-9]{40}$/) }),
+  beacon: z.strictObject({ package: z.string().min(1), version: z.string().min(1) })
+})
 const pinSchema = z.object({
   name: z.string(), package: z.string(), version: z.string(), sourceCommit: z.string(), source: z.string(),
   sha256: z.string(), archive: z.string(), executable: z.string(), deepLinkScheme: z.string(),
+  embeddedSdk: embeddedSdkSchema,
   rejection: rejectionSchema,
   relayHosts: z.array(z.string()).min(1)
 })
@@ -58,6 +64,9 @@ function artifactSchema(pin: DesktopPin) {
     source: z.literal(pin.source),
     archiveSha256: z.literal(pin.sha256),
     executable: z.literal(pin.executable),
+    embeddedSdk: embeddedSdkSchema.refine(sdk => sdk.taquito.version === pin.embeddedSdk.taquito.version &&
+      sdk.taquito.commit === pin.embeddedSdk.taquito.commit && sdk.beacon.package === pin.embeddedSdk.beacon.package &&
+      sdk.beacon.version === pin.embeddedSdk.beacon.version),
     relayHosts: z.array(z.string()).refine(hosts => hosts.length === pin.relayHosts.length &&
       hosts.every((host, index) => host === pin.relayHosts[index])),
     extractedFileCount: z.number().int().positive(),
