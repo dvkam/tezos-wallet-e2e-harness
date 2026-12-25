@@ -127,7 +127,9 @@ export function createTezboxProxy(upstreamPort: number, wallet: 'temple' | 'kuka
   }
 }
 
-export async function startTezbox(options: { wallet?: 'kukai' | 'umami'; port?: number; runId?: string } = {}) {
+export async function startTezbox(options: {
+  wallet?: 'kukai' | 'umami' | 'chain'; port?: number; runId?: string; lifetimeSeconds?: number
+} = {}) {
   await docker('info', '--format', '{{.ServerVersion}}').catch(error => {
     throw new Error('Start Docker before running the Temple sandbox tests', { cause: error })
   })
@@ -137,6 +139,11 @@ export async function startTezbox(options: { wallet?: 'kukai' | 'umami'; port?: 
     throw new Error('Pull the pinned Tezbox image first. See the README.', { cause: error })
   })
   const name = (options.wallet ?? 'temple') + '-e2e-' + runId
+  // Tezbox stops itself after this many seconds. The SDK chain suite needs longer than a wallet run.
+  const lifetimeSeconds = options.lifetimeSeconds ?? 480
+  if (!Number.isInteger(lifetimeSeconds) || lifetimeSeconds < 60 || lifetimeSeconds > 7200) {
+    throw new Error('Tezbox lifetime must be 60 to 7200 seconds')
+  }
   const label = 'tezos-wallet-e2e.run=' + runId
   let proxy: ReturnType<typeof createTezboxProxy>['proxy'] | undefined
   let container: string | undefined
@@ -155,7 +162,7 @@ export async function startTezbox(options: { wallet?: 'kukai' | 'umami'; port?: 
   }
   try {
     const started = await docker('run', '--detach', '--pull=never', '--name', name,
-      '--label', label, '--publish', '127.0.0.1::8732', image, '--timeout=480s', 'U')
+      '--label', label, '--publish', '127.0.0.1::8732', image, '--timeout=' + lifetimeSeconds + 's', 'U')
     const ownedContainer = started.stdout.trim()
     container = ownedContainer
     const mapping = (await docker('port', container, '8732/tcp')).stdout.trim()
@@ -193,7 +200,7 @@ export async function startTezbox(options: { wallet?: 'kukai' | 'umami'; port?: 
       const verified = await docker('exec', container, 'octez-client', '--endpoint', 'http://127.0.0.1:8732', 'rpc', 'get', path)
       if (JSON.parse(verified.stdout) !== expected) throw new Error('Container and published RPC disagree at ' + path)
     }
-    const { proxy: server, calls, allowWalletInjection } = createTezboxProxy(upstreamPort, options.wallet)
+    const { proxy: server, calls, allowWalletInjection } = createTezboxProxy(upstreamPort, options.wallet === 'chain' ? undefined : options.wallet)
     proxy = server
     await new Promise<void>((resolve, reject) => {
       server.once('error', reject)
@@ -206,8 +213,14 @@ export async function startTezbox(options: { wallet?: 'kukai' | 'umami'; port?: 
       await docker('exec', ownedContainer, 'octez-client', '--endpoint', 'http://127.0.0.1:8732',
         '--wait', 'none', 'transfer', '5', 'from', 'alice', 'to', address, '--burn-cap', '1')
     }
+    // Runs one command in the sandbox container, for example octez-client as an independent oracle.
+    async function exec(command: readonly string[], timeout = 60_000) {
+      const { stdout } = await promisify(execFile)('docker', ['exec', ownedContainer, ...command],
+        { timeout, maxBuffer: 64 * 1024 * 1024 })
+      return stdout
+    }
     return {
-      origin, upstream: base, calls, rpc, close, fund, image,
+      origin, upstream: base, calls, rpc, close, fund, image, exec, container: name,
       async logs() {
         const { stdout, stderr } = await docker('logs', '--tail', '120', ownedContainer)
         return stdout + stderr
