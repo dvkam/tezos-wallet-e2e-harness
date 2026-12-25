@@ -7,6 +7,7 @@ import type { kukaiVerdict } from './kukai-verdict.ts'
 import type { templeLifecycleReport } from './lifecycle-verdict.ts'
 import type { pickerVerdict } from './picker-verdict.ts'
 import type { requestsVerdict } from './requests-verdict.ts'
+import type { RunProcess } from './run-mutex.ts'
 import type { sandboxVerdict } from './sandbox-verdict.ts'
 import type { shadownetVerdict } from './shadownet-verdict.ts'
 import type { umamiVerdict } from './umami-verdict.ts'
@@ -86,6 +87,7 @@ export type RunReport = {
   serverCleanupError?: string
   walletCleanupError?: string
   sandboxCleanupError?: string
+  survivingProcesses?: RunProcess[]
   browserCleanupError?: string
   cleanupError?: string
 } & { [Status in RunStatus]: { status: Status } }[RunStatus]

@@ -6,6 +6,10 @@ import { fileURLToPath } from 'node:url'
 
 // One real-wallet run at a time on a machine. Such runs share public relays, RPC endpoints and
 // wallet services, so a second run can make the first one fail for reasons no report explains.
+// Tezbox runs are no exception. Only their chain is local: Temple still calls its own services and
+// public RPC endpoints, and the other wallets pair over the public Beacon relays.
+export const needsRunLock = (target: string) => target !== 'check'
+
 export type RunLockHolder = {
   runId: string
   target: string
@@ -33,12 +37,14 @@ export function describeProcess(pid: number): RunProcess {
   return { pid, command, ...(ageSeconds === undefined ? {} : { ageSeconds }) }
 }
 const age = (seconds: number | undefined) => seconds === undefined ? '' : ', up ' + (seconds < 120 ? seconds + ' s' : Math.round(seconds / 60) + ' min')
-const named = (item: RunProcess) => 'pid ' + item.pid + ' (' + (item.command || 'command unknown') + age(item.ageSeconds) + ')'
+export const describeRunProcess = (item: RunProcess) => 'pid ' + item.pid + ' (' + (item.command || 'command unknown') + age(item.ageSeconds) + ')'
 
-// Every process the runner starts carries its run ID in the environment. Those that outlive
-// the runner still carry it: a browser, a desktop wallet, a preview server.
-export function runProcesses(runId: string): RunProcess[] {
-  const needle = Buffer.from('WALLET_RUN_ID=' + runId + '\0')
+// Every process the runner starts carries its run ID in the environment, also when it outlives the
+// runner. Chromium and Electron overwrite the memory that /proc shows as their environment, so a
+// browser or a desktop wallet is found by its profile directory instead, which lies in the report.
+export function runProcesses(run: Pick<RunLockHolder, 'runId' | 'directory'>): RunProcess[] {
+  const needle = Buffer.from('WALLET_RUN_ID=' + run.runId + '\0')
+  const profiles = path.join(run.directory, 'profiles') + path.sep
   const found: RunProcess[] = []
   let names: string[]
   try { names = readdirSync('/proc') } catch { return found }
@@ -46,7 +52,8 @@ export function runProcesses(runId: string): RunProcess[] {
     if (!/^\d+$/.test(name) || Number(name) === process.pid) continue
     try {
       const environment = readFileSync('/proc/' + name + '/environ')
-      if (Buffer.concat([environment, Buffer.from('\0')]).includes(needle)) found.push(describeProcess(Number(name)))
+      if (Buffer.concat([environment, Buffer.from('\0')]).includes(needle) ||
+        readFileSync('/proc/' + name + '/cmdline', 'utf8').includes(profiles)) found.push(describeProcess(Number(name)))
     } catch { /* gone, or not ours to read */ }
   }
   return found
@@ -56,7 +63,7 @@ export class RunLockHeld extends Error {
   holder: RunLockHolder
   constructor(file: string, holder: RunLockHolder) {
     super('Another real-wallet run holds the run lock: ' + holder.target + ' --lane ' + holder.lane + ', run ' + holder.runId +
-      ', ' + named(describeProcess(holder.pid)) + ', started ' + holder.startedAt + ', report ' + holder.directory +
+      ', ' + describeRunProcess(describeProcess(holder.pid)) + ', started ' + holder.startedAt + ', report ' + holder.directory +
       '. Wait for it to finish or stop it. Lock file: ' + file)
     this.name = 'RunLockHeld'
     this.holder = holder
@@ -71,16 +78,17 @@ export class RunLockOrphaned extends Error {
   constructor(file: string, holder: RunLockHolder, processes: RunProcess[]) {
     super('The run lock belongs to run ' + holder.runId + ' (' + holder.target + ' --lane ' + holder.lane + ', report ' + holder.directory +
       '). Its runner, pid ' + holder.pid + ', is gone, but ' + processes.length + ' of its processes still ' +
-      (processes.length === 1 ? 'runs' : 'run') + ': ' + processes.map(named).join('; ') + '. Stop them, then start again. Lock file: ' + file)
+      (processes.length === 1 ? 'runs' : 'run') + ': ' + processes.map(describeRunProcess).join('; ') + '. Stop them, then start again. Lock file: ' + file)
     this.name = 'RunLockOrphaned'
     this.holder = holder
     this.processes = processes
   }
 }
 
+// Not TMPDIR on Linux: two shells with different values would each get a lock of their own.
 export const defaultRunLock = () => process.env.WALLET_RUN_LOCK
   ? path.resolve(process.env.WALLET_RUN_LOCK)
-  : path.join(os.tmpdir(), 'tezos-wallet-e2e-harness-' + os.userInfo().uid, 'real-wallet.lock')
+  : path.join(process.platform === 'linux' ? '/tmp' : os.tmpdir(), 'tezos-wallet-e2e-harness-' + os.userInfo().uid, 'real-wallet.lock')
 
 const hasCode = (error: unknown, code: string) => error instanceof Error && 'code' in error && error.code === code
 
@@ -133,7 +141,7 @@ function link(staged: string, target: string) {
 // A live holder keeps the lock. So does a dead one whose processes are still running.
 function refuse(file: string, holder: RunLockHolder) {
   if (alive(holder)) throw new RunLockHeld(file, holder)
-  const left = runProcesses(holder.runId)
+  const left = runProcesses(holder)
   if (left.length) throw new RunLockOrphaned(file, holder, left)
 }
 
@@ -193,8 +201,8 @@ if (isMainModule()) {
   try {
     const holder = read(file)
     console.log(JSON.stringify(holder === undefined ? { file, state: 'free' } : {
-      file, state: alive(holder) ? 'held' : runProcesses(holder.runId).length ? 'orphaned' : 'stale',
-      holder, runner: alive(holder) ? describeProcess(holder.pid) : null, processes: runProcesses(holder.runId)
+      file, state: alive(holder) ? 'held' : runProcesses(holder).length ? 'orphaned' : 'stale',
+      holder, runner: alive(holder) ? describeProcess(holder.pid) : null, processes: runProcesses(holder)
     }, null, 2))
   } catch (error) {
     console.error(String(error))

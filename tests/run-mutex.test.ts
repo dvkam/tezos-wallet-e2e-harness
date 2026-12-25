@@ -5,7 +5,7 @@ import { once } from 'node:events'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { acquireRunLock, RunLockHeld, RunLockOrphaned, runProcesses, type RunLockHolder } from '../scripts/run-mutex.ts'
+import { acquireRunLock, defaultRunLock, needsRunLock, RunLockHeld, RunLockOrphaned, runProcesses, type RunLockHolder } from '../scripts/run-mutex.ts'
 
 const run = (runId: string, target = 'lifecycle') =>
   ({ runId, target, lane: 'candidate', startedAt: '2026-12-25T08:00:00.000Z', directory: '/reports/temple-' + target + '-' + runId })
@@ -74,7 +74,7 @@ test('a dead runner whose processes still run keeps the lock, and they are named
     await once(orphan.stdout!, 'data')
     acquireRunLock(file, run('probe')).release()
     const stale = deadHolder(file)
-    assert.deepEqual(runProcesses('dead-run').map(item => item.pid), [orphan.pid])
+    assert.deepEqual(runProcesses(stale).map(item => item.pid), [orphan.pid])
     assert.throws(() => acquireRunLock(file, run('next')), (error: unknown) => {
       assert.ok(error instanceof RunLockOrphaned)
       assert.deepEqual(error.processes.map(item => item.pid), [orphan.pid])
@@ -93,6 +93,51 @@ test('a dead runner whose processes still run keeps the lock, and they are named
   } finally {
     try { process.kill(-orphan.pid!, 'SIGKILL') } catch { /* already gone */ }
     rmSync(directory, { recursive: true, force: true })
+  }
+})
+
+test('a surviving wallet that hides its environment is found by its profile directory', async () => {
+  const directory = mkdtempSync(path.join(tmpdir(), 'run-mutex-profile-'))
+  const file = path.join(directory, 'real-wallet.lock')
+  // Chromium and Electron leave no readable environment. Their command line names the profile.
+  const start = (argument: string) => spawn(process.execPath, ['-e', "console.log('ready'); setInterval(() => {}, 1000)", '--', argument],
+    { detached: true, stdio: ['ignore', 'pipe', 'ignore'], env: {} })
+  const wallet = start('--user-data-dir=' + run('dead-run').directory + '/profiles/umami-x/browser')
+  // Someone who reads the report of the dead run does not hold its lock.
+  const reader = start(run('dead-run').directory + '/run.log')
+  try {
+    await Promise.all([once(wallet.stdout!, 'data'), once(reader.stdout!, 'data')])
+    acquireRunLock(file, run('probe')).release()
+    const stale = deadHolder(file)
+    assert.throws(() => acquireRunLock(file, run('next')), (error: unknown) =>
+      error instanceof RunLockOrphaned && error.processes.length === 1 && error.processes[0]!.pid === wallet.pid)
+    process.kill(-wallet.pid!, 'SIGKILL')
+    await once(wallet, 'close')
+    const next = acquireRunLock(file, run('next'))
+    assert.deepEqual(next.replaced, stale)
+    next.release()
+  } finally {
+    for (const child of [wallet, reader]) try { process.kill(-child.pid!, 'SIGKILL') } catch { /* already gone */ }
+    rmSync(directory, { recursive: true, force: true })
+  }
+})
+
+test('every run with a real wallet takes the lock, and the lock does not follow TMPDIR', () => {
+  assert.equal(needsRunLock('check'), false)
+  // The chain of a Tezbox run is local. The services and relays its wallet uses are not.
+  for (const target of ['lifecycle', 'network', 'transfer', 'shadownet-control', 'kukai-tezbox', 'maroni', 'maroni-tezbox']) {
+    assert.equal(needsRunLock(target), true, target)
+  }
+  const saved = { TMPDIR: process.env.TMPDIR, WALLET_RUN_LOCK: process.env.WALLET_RUN_LOCK }
+  try {
+    delete process.env.WALLET_RUN_LOCK
+    const usual = defaultRunLock()
+    process.env.TMPDIR = '/somewhere/else'
+    if (process.platform === 'linux') assert.equal(defaultRunLock(), usual)
+    process.env.WALLET_RUN_LOCK = '/chosen/lock'
+    assert.equal(defaultRunLock(), '/chosen/lock')
+  } finally {
+    for (const [name, value] of Object.entries(saved)) if (value === undefined) delete process.env[name]; else process.env[name] = value
   }
 })
 

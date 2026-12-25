@@ -135,7 +135,7 @@ GitHub Actions in `.github/workflows/harness-checks.yml` runs `consumer:check` a
 
 ## One real-wallet run at a time
 
-Runs that use public relays, RPC endpoints or wallet services take a machine-wide run lock: every Temple mode except `check`, `network`, `transfer` and `shadownet-control`, and the Kukai, Umami and Maroni lifecycle and hosted runs. Checks and Tezbox runs use only local services and do not take it.
+Every run with a real wallet takes a machine-wide run lock. Only `check` does not. Tezbox runs take it too, because only their chain is local: Temple still calls its own services and public RPC endpoints, and Kukai, Umami and Maroni pair over the public Beacon relays.
 
 A second run does not wait. It fails at once with status `failed` and names the holder:
 
@@ -143,7 +143,9 @@ A second run does not wait. It fails at once with status `failed` and names the 
 RunLockHeld: Another real-wallet run holds the run lock: temple lifecycle --lane candidate, run 3f6c…, pid 4242 (node scripts/run-temple.ts lifecycle --lane candidate, up 4 min), started 2026-12-25T08:00:00.000Z, report /…/reports/temple-lifecycle-AbCdEf. Wait for it to finish or stop it. Lock file: /tmp/tezos-wallet-e2e-harness-1000/real-wallet.lock
 ```
 
-The lock file holds the run ID, target, lane, start time, report directory, PID and the kernel start time of the holder. A run that finds the lock of a dead process, or of a PID that now belongs to another process, takes it over and notes that in `run.log`. It does not take over while processes of the dead run are still alive. Every process the runner starts carries `WALLET_RUN_ID`, so a browser, a desktop wallet or a preview server that outlived its runner is found by that ID. The new run then fails with `RunLockOrphaned` and names each survivor with its PID, command and age. `node scripts/run-mutex.ts` prints the holder and any such processes at any time. An unreadable lock is never taken over. Remove it by hand only if no wallet run is active. Set `WALLET_RUN_LOCK` to use another lock file.
+The lock file holds the run ID, target, lane, start time, report directory, PID and the kernel start time of the holder. A run that finds the lock of a dead process, or of a PID that now belongs to another process, takes it over and notes that in `run.log`. It does not take over while processes of the dead run are still alive. Every process the runner starts carries `WALLET_RUN_ID`, so a preview server that outlived its runner is found by that ID. A browser or a desktop wallet hides its environment and is found by its profile directory in the report. The new run then fails with `RunLockOrphaned` and names each survivor with its PID, command and age. `node scripts/run-mutex.ts` prints the holder and any such processes at any time. An unreadable lock is never taken over. Remove it by hand only if no wallet run is active. Each user of the machine has one lock. Set `WALLET_RUN_LOCK` to use another file, for example to share one between users.
+
+A run that ends while one of its processes is still running lists it in `survivingProcesses` in `result.json` and prints it.
 
 Ports: the runner serves the built app on a free port. A Playwright run started without the runner now does the same. The Tezbox proxy and the published Tezbox RPC port are free ports too. Two fixed ports remain. The Kukai Tezbox variant has `http://127.0.0.1:18732` compiled into the wallet build, so that port is part of the variant's identity. The Umami and Maroni Tezbox proxy needs port 443 because the wallet's network form takes no port.
 

@@ -4,7 +4,7 @@
   "sourceSha256": {
     "scripts/verdict-core.ts": "d070f48c4697e1885d9b9b1ae83724a4ed9ac3d6e78e087b238da05b72a4a5ff",
     "scripts/kukai-verdict.ts": "675370014a35d38b09706a3786107874a7892c79269855f5ad76cafbb144d092",
-    "scripts/run-wallet.ts": "9634cf90569b1c6591ebd2781fd45681ea4cb8e5f59de084f3c755a559d3611c",
+    "scripts/run-wallet.ts": "bc040d1ea947dfce52dc21140af0c77326df38267c565bf86a5e05e6ea7a4bc2",
     "scripts/run-adapter.ts": "b8b09e23dccd16cd6c1ad866168f752cd5b8d182fe1406a334c70e0023b0149a",
     "e2e/kukai.spec.ts": "8d2b8f11802cbadc69d2b619d9175901180e708dc787a3fe6cb1892e9d1aa468",
     "formal/AdapterPublication.tla": "7cca5faa42a4a5f5e926c5e45db9833aec9403f2d7b04e4263f4beb59a0ead41",

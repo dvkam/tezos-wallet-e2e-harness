@@ -85,6 +85,8 @@ try {
   if (stage === 'tezbox') assert.ok(containersBefore.length > 0, 'Expected an owned Tezbox container at interruption')
   assert.equal(await exists(path.join(directory, 'profiles')), true)
   assert.equal(await exists(progress.temporaryWorkspace), true)
+  const holder = () => readFile(defaultRunLock(), 'utf8').then(JSON.parse, () => undefined)
+  assert.equal((await holder())?.runId, progress.runId, 'The run does not hold the run lock')
 
   const interruptedAt = Date.now()
   runner.kill(signal)
@@ -112,8 +114,8 @@ try {
   assert.equal(containersAfter, '', 'Owned containers survived the interruption')
   assert.equal(await exists(path.join(directory, 'profiles')), false, 'The profile root survived')
   assert.equal(await exists(progress.temporaryWorkspace), false, 'The temporary workspace survived')
-  const lock = await readFile(defaultRunLock(), 'utf8').then(JSON.parse, () => undefined)
-  assert.notEqual(lock?.runId, report.runId, 'The run lock is still held')
+  assert.equal(report.survivingProcesses, undefined)
+  assert.notEqual((await holder())?.runId, report.runId, 'The run lock is still held')
 
   console.log(JSON.stringify({
     stage, signal, runner: kind + ' ' + runnerArgs.join(' '), report: directory, runId: report.runId,
