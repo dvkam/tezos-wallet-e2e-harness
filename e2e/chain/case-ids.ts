@@ -43,5 +43,15 @@ export const chainCaseIds = [
   'confirmation.contract-api',
   'confirmation.wallet-api',
   'node.outage-during-confirmation',
-  'node.restart-during-confirmation'
+  'node.restart-during-confirmation',
+  'offline.forge-vs-node',
+  'offline.forge-edge',
+  'offline.depth-limits',
+  'offline.pack-vs-node',
+  'offline.pack-edge',
+  'offline.hex',
+  'offline.validation',
+  'offline.signer-keys',
+  'offline.micheline-parser',
+  'offline.michelson-encoder'
 ] as const

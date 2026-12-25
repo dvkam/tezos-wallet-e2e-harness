@@ -4,6 +4,7 @@ import { confirmationCases } from './confirmation.ts'
 import { dataCases } from './data.ts'
 import { estimationCases } from './estimation.ts'
 import { failureCases } from './failures.ts'
+import { offlineCases } from './offline.ts'
 import { orderingCases } from './ordering.ts'
 import { rpcCases } from './rpc.ts'
 import { signerCases } from './signers.ts'
@@ -17,5 +18,6 @@ export const chainCases: ChainCase[] = [
   ...dataCases,
   ...signerCases,
   ...rpcCases,
-  ...confirmationCases
+  ...confirmationCases,
+  ...offlineCases
 ]
