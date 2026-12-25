@@ -1,6 +1,9 @@
 // Runs the Beacon patch checks against the packages of one lane.
 //   node scripts/run-beacon.ts acquire                      build or verify the pinned remote packages
 //   node scripts/run-beacon.ts regression --lane <lane>     install the lane, run every check, judge
+//   node scripts/run-beacon.ts interop --dapp <lane> --wallet <lane> [--upgrade-from <lane>]
+//                                                            pair a dApp of one lane with a wallet of another
+//   node scripts/run-beacon.ts public-smoke                 one pairing and signature over the public Matrix relays
 // Options for regression: --only <id,id> runs a subset (the verdict is then incomplete),
 // --no-mutations skips the mutation controls of the remote lane (also incomplete).
 // SIGINT, SIGTERM and SIGHUP end a run with status `interrupted`: check processes and peers are
@@ -13,11 +16,12 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { catalogue } from '../e2e/beacon/catalogue.ts'
 import { mutations, type Mutation } from '../e2e/beacon/mutations.ts'
-import { runChecks, stopChecks, type CheckResult } from '../e2e/beacon/run-checks.ts'
+import { interopSpecs } from '../e2e/beacon/checks/interop.ts'
+import { interopScenarioIds, runChecks, runInterop, runPublicSmoke, stopChecks, type CheckResult } from '../e2e/beacon/run-checks.ts'
 import {
   acquireRemotePackages, beaconLanes, compareWithConsumerPin, installLane, isBeaconLane, loadRemotePin, type BeaconLane
 } from '../e2e/beacon/support/lanes.ts'
-import { beaconExitCode, beaconVerdict, knownToFail, type BeaconMutationResult } from './beacon-verdict.ts'
+import { beaconExitCode, beaconInteropVerdict, beaconVerdict, knownToFail, type BeaconMutationResult } from './beacon-verdict.ts'
 import { ensureDiskSpace } from './disk-space.mjs'
 import { loadRemoteSdkConfig } from './remote-sdk.ts'
 
@@ -26,7 +30,22 @@ const sourceRoot = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
 export function parseBeaconArgs(argv: readonly string[]) {
   const [mode, ...rest] = argv
   if (mode === 'acquire' && rest.length === 0) return { mode: 'acquire' as const }
-  if (mode !== 'regression') throw new Error('Use: run-beacon.ts acquire | regression --lane stable|candidate|remote|historical [--only id,id] [--no-mutations]')
+  if (mode === 'public-smoke' && rest.length === 0) return { mode: 'public-smoke' as const }
+  if (mode === 'interop') {
+    const lanes: Partial<Record<'--dapp' | '--wallet' | '--upgrade-from', BeaconLane>> = {}
+    let only: string[] | undefined
+    for (let index = 0; index < rest.length; index += 2) {
+      const [option, value] = [rest[index], rest[index + 1]]
+      if ((option === '--dapp' || option === '--wallet' || option === '--upgrade-from') && value && isBeaconLane(value)) lanes[option] = value
+      else if (option === '--only' && value) only = value.split(',')
+      else throw new Error('Unknown or incomplete option: ' + option)
+    }
+    if (!lanes['--dapp'] || !lanes['--wallet']) throw new Error('Use --dapp <lane> --wallet <lane> [--upgrade-from <lane>]')
+    const unknown = (only ?? []).filter(id => !interopScenarioIds.includes(id))
+    if (unknown.length) throw new Error('Unknown scenario: ' + unknown.join(', '))
+    return { mode: 'interop' as const, dapp: lanes['--dapp'], wallet: lanes['--wallet'], upgradeFrom: lanes['--upgrade-from'], only }
+  }
+  if (mode !== 'regression') throw new Error('Use: run-beacon.ts acquire | regression --lane stable|candidate|remote|historical [--only id,id] [--no-mutations] | interop --dapp <lane> --wallet <lane> [--upgrade-from <lane>] | public-smoke')
   let lane: BeaconLane | undefined
   let only: string[] | undefined
   let noMutations = false
@@ -154,6 +173,39 @@ export async function runReported(prefix: string, fields: Record<string, unknown
   return report
 }
 
+const describe = (result: CheckResult) => result.status.padEnd(14) + ' ' + result.id + ' (' + result.durationMs + ' ms) ' + result.detail +
+  (result.peerErrors?.length ? ' | uncaught in a peer: ' + result.peerErrors.join(' | ') : '')
+/** Hosts outside this machine that peers tried to reach, by number of checks. Refused, and listed so it is seen. */
+function refusedByHost(results: readonly CheckResult[]) {
+  const refusedHosts: Record<string, number> = {}
+  for (const result of results) for (const host of result.refusedHosts ?? []) refusedHosts[host] = (refusedHosts[host] ?? 0) + 1
+  return refusedHosts
+}
+
+async function runInteropPair(args: { dapp: BeaconLane; wallet: BeaconLane; upgradeFrom?: BeaconLane; only?: string[] }) {
+  const lanes = { dapp: args.dapp, wallet: args.wallet, ...(args.upgradeFrom ? { upgradeFrom: args.upgradeFrom } : {}) }
+  const report = await runReported('beacon-interop-' + args.dapp + '-dapp-' + args.wallet + '-wallet', { suite: 'beacon-interop', dapp: args.dapp, wallet: args.wallet, upgradeFrom: args.upgradeFrom ?? null }, async ({ directory, workRoot, signal, report, save }) => {
+    await ensureDiskSpace([workRoot, directory])
+    const installed = new Map<BeaconLane, Awaited<ReturnType<typeof installLane>>>()
+    for (const lane of new Set([args.dapp, args.wallet, ...(args.upgradeFrom ? [args.upgradeFrom] : [])])) installed.set(lane, await installLane(lane, workRoot, signal))
+    report.installed = Object.fromEntries([...installed].map(([lane, entry]) => [lane, { lockSha256: entry.lockSha256, beacon: entry.beacon }]))
+    await save()
+    const results = await runInterop({
+      lanes: { dapp: installed.get(args.dapp)!.directory, wallet: installed.get(args.wallet)!.directory, ...(args.upgradeFrom ? { previous: installed.get(args.upgradeFrom)!.directory } : {}) },
+      ...(args.only ? { ids: args.only } : {}),
+      onResult: result => console.log(describe(result))
+    })
+    await writeFile(path.join(directory, 'scenarios.json'), JSON.stringify(results, null, 2) + '\n')
+    const verdict = beaconInteropVerdict({ lanes, specs: interopSpecs, results })
+    Object.assign(report, { reasons: verdict.reasons, sameAsRelease: verdict.sameAsRelease, counts: verdict.counts, refusedHosts: refusedByHost(results), scenarios: verdict.scenarios })
+    return verdict.status
+  })
+  const exitCode = beaconExitCode(String(report.status))
+  console.log(JSON.stringify({ status: report.status, ...lanes, counts: report.counts, reasons: report.reasons, sameAsRelease: report.sameAsRelease, refusedHosts: report.refusedHosts, error: report.error }, null, 2))
+  console.log(report.status + ', exit ' + exitCode)
+  return exitCode
+}
+
 export async function runBeacon(argv: readonly string[]) {
   process.chdir(sourceRoot)
   const args = parseBeaconArgs(argv)
@@ -161,6 +213,20 @@ export async function runBeacon(argv: readonly string[]) {
   if (args.mode === 'acquire') {
     console.log(await acquireRemotePackages(pin, line => console.log(line)))
     return 0
+  }
+  if (args.mode === 'interop') return runInteropPair(args)
+  if (args.mode === 'public-smoke') {
+    const report = await runReported('beacon-public-smoke', { suite: 'beacon-public-smoke', lane: 'remote', commit: pin.commit }, async ({ workRoot, signal, report }) => {
+      const installed = await installLane('remote', workRoot, signal)
+      const result = await runPublicSmoke(installed.directory)
+      report.result = result
+      return result.status === 'pass' && !result.peerErrors?.length ? 'beacon-public-smoke-passed' : 'beacon-public-smoke-failed'
+    })
+    const result = report.result as CheckResult | undefined
+    const exitCode = beaconExitCode(String(report.status))
+    console.log(JSON.stringify({ status: report.status, detail: result?.detail, observed: result?.observed, peerErrors: result?.peerErrors, durationMs: result?.durationMs, error: report.error }, null, 2))
+    console.log(report.status + ', exit ' + exitCode)
+    return exitCode
   }
   const { lane } = args
   const report = await runReported('beacon-regression-' + lane, { suite: 'beacon-regression', lane, beaconVersion: beaconLanes[lane] }, async ({ directory, workRoot, signal, report, save }) => {
@@ -176,8 +242,7 @@ export async function runBeacon(argv: readonly string[]) {
     const installed = await installLane(lane, workRoot, signal)
     report.installed = { packages: installed.packages, manifestSha256: installed.manifestSha256, lockSha256: installed.lockSha256, beacon: installed.beacon }
     await save()
-    const log = (result: CheckResult) => console.log(result.status.padEnd(14) + ' ' + result.id + ' (' + result.durationMs + ' ms) ' + result.detail +
-      (result.peerErrors?.length ? ' | uncaught in a peer: ' + result.peerErrors.join(' | ') : ''))
+    const log = (result: CheckResult) => console.log(describe(result))
     const lanes = { dapp: installed.directory, wallet: installed.directory }
     const results = await runChecks({ lanes, ...(args.only ? { ids: args.only } : {}), onResult: log })
     await writeFile(path.join(directory, 'checks.json'), JSON.stringify(results, null, 2) + '\n')
@@ -195,10 +260,7 @@ export async function runBeacon(argv: readonly string[]) {
       provenanceProblems,
       developmentOptions: [...(args.only ? ['--only'] : []), ...(args.noMutations ? ['--no-mutations'] : [])]
     })
-    // What the peers tried to reach outside this machine, by number of checks. Refused, and listed so it is seen.
-    const refusedHosts: Record<string, number> = {}
-    for (const result of results) for (const host of result.refusedHosts ?? []) refusedHosts[host] = (refusedHosts[host] ?? 0) + 1
-    Object.assign(report, { reasons: verdict.reasons, knownFailures: verdict.knownFailures, counts: verdict.counts, mutants: verdict.mutants, refusedHosts, checks: verdict.checks })
+    Object.assign(report, { reasons: verdict.reasons, knownFailures: verdict.knownFailures, counts: verdict.counts, mutants: verdict.mutants, refusedHosts: refusedByHost(results), checks: verdict.checks })
     return verdict.status
   })
   const exitCode = beaconExitCode(String(report.status))

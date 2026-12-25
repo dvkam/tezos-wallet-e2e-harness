@@ -295,7 +295,7 @@ test('a regression outranks failed controls, and incomplete outranks both', () =
 test('only a run that came out as recorded exits 0', () => {
   assert.equal(beaconExitCode('beacon-checks-as-expected'), 0)
   assert.equal(beaconExitCode('beacon-known-failures'), 0)
-  for (const status of ['beacon-regression', 'beacon-controls-failed', 'beacon-expectation-drift', 'beacon-incomplete', 'interrupted', 'failed', 'running', '', 'beacon-interop-passed']) {
+  for (const status of ['beacon-regression', 'beacon-controls-failed', 'beacon-expectation-drift', 'beacon-incomplete', 'interrupted', 'failed', 'running', '', 'beacon-interop-failed']) {
     assert.equal(beaconExitCode(status), 1, status)
   }
 })
