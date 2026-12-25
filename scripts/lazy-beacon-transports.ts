@@ -45,6 +45,8 @@ export function lazySignClient(code: string): string {
     fail(file, "the line `import Client from '@walletconnect/sign-client';`", listed(mentions, 'no import of @walletconnect/sign-client'))
   }
   const withoutImport = code.replace(signClientImport, '')
+  const eager = lines(withoutImport, /^(?:import|export)\b.*['"]@walletconnect\/sign-client['"]/)
+  if (eager.length) fail(file, 'one static import of @walletconnect/sign-client', 'another that would still load it with the page (' + listed(eager, '') + ')')
   const uses = lines(withoutImport, /\bClient\b/)
   const count = withoutImport.match(/\bClient\b/g)?.length ?? 0
   if (count !== 1) fail(file, 'exactly one use of `Client` besides its import (the Client.init call)', count + ' uses (' + listed(uses, 'none') + ')')
@@ -55,10 +57,11 @@ export function lazySignClient(code: string): string {
     const method = lines(withoutImport, /\binitSignClientWithTimeout\(/)
     fail(file, 'a method `async initSignClientWithTimeout(...) {` that reaches `try {` before any other block', listed(method, 'no initSignClientWithTimeout'))
   }
-  if (use.index < start.index) fail(file, '`Client.init(` inside initSignClientWithTimeout', 'it before that method (' + listed(uses, 'none') + ')')
-  const result = withoutImport.replace(initialization, '$1$2$3' + lazySignClientImport + '$2$3')
-  if (result.split(lazySignClientImport).length !== 2 || signClientImport.test(result)) fail(file, 'one dynamic import after the edit', 'another result')
-  return result
+  // The dynamic import declares `Client` for this try block only, so the call must be in it.
+  const blockStart = start.index + start[0].length
+  const blockEnd = withoutImport.indexOf('\n' + /( *)try \{$/.exec(start[1]!)![1] + '}', blockStart)
+  if (use.index < blockStart || use.index > blockEnd) fail(file, '`Client.init(` inside the first try block of initSignClientWithTimeout', 'it outside that block (' + listed(uses, 'none') + ')')
+  return withoutImport.replace(initialization, '$1$2$3' + lazySignClientImport + '$2$3')
 }
 
 /** Wrap the Matrix pairing data in createLazyPromise, so reading it starts the connection. */
@@ -75,9 +78,7 @@ export function lazyPairingInfo(code: string): string {
     fail(file, 'the p2pPeerInfo statement to end with `})` at its own indentation and to be followed by `const walletConnectPeerInfo = createLazyPromise(` or `const postmessagePeerInfo = attempt.information(`', listed(next, 'neither declaration'))
   }
   if (!pairing[2]!.includes('await p2pTransport.connect()')) fail(file, '`await p2pTransport.connect()` inside the p2pPeerInfo initializer', 'an initializer without it (' + declarations[0] + ')')
-  const result = code.replace(pairingInfo, '$1const p2pPeerInfo = createLazyPromise(() => $2)$3')
-  if (result.length !== code.length + 'createLazyPromise(() => )'.length) fail(file, 'one wrapped statement after the edit', 'another result')
-  return result
+  return code.replace(pairingInfo, '$1const p2pPeerInfo = createLazyPromise(() => $2)$3')
 }
 
 const normalise = (id: string) => id.split('?')[0]!.replaceAll('\\', '/')

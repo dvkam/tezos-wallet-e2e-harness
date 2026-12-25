@@ -63,6 +63,8 @@ test('a changed sign-client import is reported with what is there instead', () =
   const gone = signClient.replace(/^import Client from '@walletconnect\/sign-client';\r?\n/m, '')
   assert.equal(message(() => lazySignClient(gone)), prefix(file) + "the line `import Client from '@walletconnect/sign-client';`, found no import of @walletconnect/sign-client" + suffix)
   const alreadyLazy = lazySignClient(signClient)
+  const secondImport = signClient.replace("import Client from '@walletconnect/sign-client';", "$&\nimport { version } from '@walletconnect/sign-client';")
+  assert.match(message(() => lazySignClient(secondImport)), /expected one static import of @walletconnect\/sign-client, found another that would still load it with the page \(line \d+: import \{ version \}/)
   assert.match(message(() => lazySignClient(alreadyLazy)), /found a dynamic import, so Beacon already loads sign-client lazily and this edit is no longer needed \(line \d+: const \{ default: Client \} = await import/)
 })
 
@@ -78,6 +80,23 @@ test('a moved or restructured initSignClientWithTimeout is reported', () => {
   assert.match(message(() => lazySignClient(renamed)), /expected a method `async initSignClientWithTimeout\(\.\.\.\) \{` that reaches `try \{` before any other block, found (line \d+: .*initSignClientWithTimeout\(|no initSignClientWithTimeout)/)
   const blockFirst = signClient.replace(/(async initSignClientWithTimeout\([^)]*\) \{)/, '$1\n        if (relayUrl) { relayUrl = String(relayUrl); }')
   assert.match(message(() => lazySignClient(blockFirst)), /that reaches `try \{` before any other block, found line \d+: .*initSignClientWithTimeout\(/)
+})
+
+test('a Client.init call outside the block that gets the dynamic import is reported', () => {
+  // `Client` only exists in the first try block after the edit. Anywhere else the call would throw a ReferenceError at run time.
+  const method = /^( +)async initSignClientWithTimeout\([^)]*\) \{\r?\n/m
+  const without = signClient.replace(/\bClient\.init\(/, 'this.startClient(')
+  const outside = /expected `Client\.init\(` inside the first try block of initSignClientWithTimeout, found it outside that block \(line \d+: .*Client\.init\(/
+  const places = {
+    'an earlier method': without.replace(method, '$1async startClient(options) {\n$1    return Client.init(options);\n$1}\n$&'),
+    'the same method before the block': without.replace(method, '$&$1    const early = Client.init();\n'),
+    'the finally block': without.replace(/(async initSignClientWithTimeout[\s\S]*?\bfinally \{\r?\n)/, '$1Client.init();\n'),
+    'a later method': without.replace(/^( +)async getSignClient\(\) \{/m, '$1async startClient(options) {\n$1    return Client.init(options);\n$1}\n$&')
+  }
+  for (const [place, code] of Object.entries(places)) {
+    assert.equal(code.match(/\bClient\.init\(/g)?.length, 1, place)
+    assert.match(message(() => lazySignClient(code)), outside, place)
+  }
 })
 
 test('a changed pairing statement is reported with what is there instead', () => {
@@ -116,6 +135,10 @@ test('the plugin stops the build on a refused edit and on a Beacon build that sk
   plugin.buildEnd.call(context, new Error('another build error wins'))
   assert.deepEqual(plugin.transform.call(context, dappClient, '/app' + dappClientFile), { code: lazyPairingInfo(dappClient), map: null })
   plugin.buildEnd.call(context)
+  // A second build with the same plugin starts from nothing.
+  plugin.buildStart.call(context)
+  plugin.transform.call(context, dappClient, '/app' + dappClientFile)
+  assert.throws(() => plugin.buildEnd.call(context), /never loaded @ecadlabs\/beacon-transport-walletconnect/)
 
   const moved = hooks()
   assert.equal(moved.transform.call(context, 'export {}', '/app/node_modules/@ecadlabs/beacon-dapp/dist/esm/client/DAppClient.js'), undefined)
