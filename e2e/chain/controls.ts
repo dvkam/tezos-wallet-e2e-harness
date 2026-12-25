@@ -26,7 +26,9 @@ export const controls: Record<string, Control> = {
       find: "throw new TezosOperationError(errors, 'Error occurred during validation simulation of operation', opResponse);",
       replace: 'void errors;'
     }],
-    mustFail: ['batch.failing-item', 'failwith.payloads']
+    // A batch always estimates first, and the estimate rejects a failing item on its own. Only a single
+    // call with explicit limits relies on the preapply answer, so batch.failing-item cannot witness this.
+    mustFail: ['failwith.payloads']
   },
   'gas-buffer-negative': {
     about: 'Gas estimates come out 500 units below what the operation consumes',
