@@ -10,12 +10,13 @@ import type { requestsVerdict } from './requests-verdict.ts'
 import type { RunProcess } from './run-mutex.ts'
 import type { sandboxVerdict } from './sandbox-verdict.ts'
 import type { shadownetVerdict } from './shadownet-verdict.ts'
-import type { umamiVerdict } from './umami-verdict.ts'
-import type { umamiTezboxVerdict } from './umami-tezbox-verdict.ts'
+import type { DesktopWalletName } from '../lib/desktop-wallets.ts'
+import type { desktopVerdict } from './desktop-verdict.ts'
+import type { desktopTezboxVerdict } from './desktop-tezbox-verdict.ts'
 import type { WireResult } from './wire-budget.ts'
 
-type LifecycleVerdict = ReturnType<typeof templeLifecycleReport | typeof kukaiVerdict | typeof kukaiHostedVerdict | typeof umamiVerdict>
-type EvidenceVerdict = ReturnType<typeof boundedTransferVerdict | typeof kukaiTezboxVerdict | typeof umamiTezboxVerdict | typeof pickerVerdict | typeof requestsVerdict | typeof sandboxVerdict | typeof shadownetVerdict>
+type LifecycleVerdict = ReturnType<typeof templeLifecycleReport | typeof kukaiVerdict | typeof kukaiHostedVerdict | typeof desktopVerdict>
+type EvidenceVerdict = ReturnType<typeof boundedTransferVerdict | typeof kukaiTezboxVerdict | typeof desktopTezboxVerdict | typeof pickerVerdict | typeof requestsVerdict | typeof sandboxVerdict | typeof shadownetVerdict>
 export type RunStatus = 'running' | 'interrupted' | 'failed' | 'harness-checks-passed'
   | (LifecycleVerdict | EvidenceVerdict)['status']
 
@@ -46,10 +47,9 @@ export type RunReport = {
   node: string
   os: { type: string; release: string; architecture: string }
   scope?: string
-  distribution?: 'hosted' | 'tezbox-source-variant' | 'forked-linux-deb'
+  distribution?: 'hosted' | 'tezbox-source-variant'
   qualifiesPinned?: false
-  qualifiesPublished?: false
-  wallet?: 'kukai' | 'umami' | { directory: string; name?: string; distribution?: 'store-installed'; sha256?: string }
+  wallet?: 'kukai' | DesktopWalletName | { directory: string; name?: string; distribution?: 'store-installed'; sha256?: string }
   sandboxRun?: string
   stage?: string
   harnessCommit?: string
@@ -71,7 +71,7 @@ export type RunReport = {
   boundedTransfer?: ReturnType<typeof boundedTransferVerdict>
   picker?: ReturnType<typeof pickerVerdict>
   sandbox?: ReturnType<typeof sandboxVerdict>
-  transfer?: ReturnType<typeof kukaiTezboxVerdict | typeof umamiTezboxVerdict>
+  transfer?: ReturnType<typeof kukaiTezboxVerdict | typeof desktopTezboxVerdict>
   browserCleanup?: number[]
   sandboxCleanup?: string[]
   measurementReadErrors?: string[]

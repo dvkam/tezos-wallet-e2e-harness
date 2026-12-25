@@ -1,19 +1,19 @@
 import { createHash } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { z } from 'zod'
-import umami from '../fixtures/umami.json' with { type: 'json' }
+import { desktopWalletLabels, desktopWalletNames } from '../lib/desktop-wallets.ts'
 import { sandboxChain } from '../src/sandbox-chain.ts'
 import { kukaiMeasurement, kukaiVerdict } from './kukai-verdict.ts'
 import { lifecycleVerdict } from './lifecycle-verdict.ts'
 import { requestsVerdict } from './requests-verdict.ts'
 import { sandboxVerdict } from './sandbox-verdict.ts'
 import { shadownetVerdict } from './shadownet-verdict.ts'
-import { publishedUmamiArtifactSchema, umamiMeasurementSchema, umamiVerdict } from './umami-verdict.ts'
+import { desktopArtifactSchemas, desktopMeasurementSchema, desktopPins, desktopVerdict } from './desktop-verdict.ts'
 
 const line = z.string().trim().min(1).max(500)
 const digest = z.string().regex(/^[a-f0-9]{64}$/)
 const lane = z.enum(['stable', 'candidate'])
-export const adapterWallet = z.enum(['kukai', 'umami'])
+export const adapterWallet = z.enum(['kukai', ...desktopWalletNames])
 const kukaiSourceCommit = kukaiMeasurement.shape.artifact.shape.sourceCommit
 const target = z.object({
   id: z.string().regex(/^[a-z0-9-]{1,60}$/),
@@ -59,13 +59,13 @@ export function releaseRows(plan: ReleasePlan) {
       }
     })
     const adapters = adapterWallet.options.flatMap(wallet => {
-      const kukai = wallet === 'kukai'
+      const pin = wallet === 'kukai' ? undefined : desktopPins[wallet]
       const inputs = {
         ...common, sourceSha256: plan.adapterSourceSha256[wallet], browser: target.chromium,
-        wallet: kukai
-          ? { name: 'Kukai', sourceCommit: kukaiSourceCommit.value, filesSha256: target.kukaiFilesSha256 }
-          : { name: umami.name, version: umami.version, sourceCommit: umami.sourceCommit, archiveSha256: umami.sha256 },
-        distribution: kukai ? 'production-source-build' : 'pinned-linux-amd64-deb'
+        wallet: pin
+          ? { name: pin.name, version: pin.version, sourceCommit: pin.sourceCommit, archiveSha256: pin.sha256 }
+          : { name: 'Kukai', sourceCommit: kukaiSourceCommit.value, filesSha256: target.kukaiFilesSha256 },
+        distribution: pin ? 'pinned-linux-amd64-deb' : 'production-source-build'
       }
       return (['lifecycle', 'transfer', 'shadownet-transfer'] as const).map(mode => ({
         id: [target.id, lane, wallet, mode].join('/'), lane, wallet, mode,
@@ -107,7 +107,7 @@ const runnerResult = runnerInputs.extend({
 const adapterResult = runnerInputs.extend({
   wallet: adapterWallet, stage: z.literal('lifecycle'), distribution: z.undefined().optional(),
   walletOrigin: z.string().regex(/^http:\/\/127\.0\.0\.1:\d+$/).optional(),
-  qualifiesPinned: z.undefined().optional(), qualifiesPublished: z.undefined().optional(), sandboxRun: z.undefined().optional(),
+  qualifiesPinned: z.undefined().optional(), sandboxRun: z.undefined().optional(),
   attempts: z.array(z.unknown()).length(3), artifact: z.unknown(), artifactAfter: z.unknown()
 })
 const kukaiVerification = kukaiMeasurement.shape.artifact.extend({
@@ -232,16 +232,17 @@ function workflowEvidence(row: Extract<Row, { wallet: 'temple' }>, result: z.inf
 
 function adapterEvidence(row: Exclude<Row, { wallet: 'temple' }>, result: z.infer<typeof adapterResult>, loaded: Loaded) {
   const raw = z.array(z.unknown()).length(3).parse(loaded.artifact)
-  const kukai = row.wallet === 'kukai'
-  const verdict = kukai ? kukaiVerdict(raw, result.stats) : umamiVerdict(raw, result.stats)
+  const wallet = row.wallet
+  const verdict = wallet === 'kukai' ? kukaiVerdict(raw, result.stats) : desktopVerdict(wallet, raw, result.stats)
   const consistent = isDeepStrictEqual(sortLifecycleAttempts(raw), sortLifecycleAttempts(result.attempts)) &&
     isDeepStrictEqual(normalizeLifecycleVerdict(verdict), normalizeLifecycleVerdict(result.lifecycle))
   const stableArtifact = isDeepStrictEqual(result.artifact, result.artifactAfter)
   let provenance: boolean
-  if (kukai) {
+  if (wallet === 'kukai') {
     const before = kukaiVerification.safeParse(result.artifact)
     const manifests = loaded.kukaiManifests
-    provenance = !!result.walletOrigin && stableArtifact && before.success && before.data.filesSha256 === row.inputs.wallet.filesSha256 &&
+    provenance = !!result.walletOrigin && stableArtifact && before.success &&
+      'filesSha256' in row.inputs.wallet && before.data.filesSha256 === row.inputs.wallet.filesSha256 &&
       manifests?.length === raw.length && raw.every((value, index) => {
         const attempt = kukaiReleaseAttempt.safeParse(value)
         const saved = manifests[index]!
@@ -252,11 +253,11 @@ function adapterEvidence(row: Exclude<Row, { wallet: 'temple' }>, result: z.infe
           createHash('sha256').update(JSON.stringify(manifest.data.files)).digest('hex') === before.data.filesSha256
       })
   } else {
-    const before = publishedUmamiArtifactSchema.safeParse(result.artifact)
+    const before = desktopArtifactSchemas[wallet].safeParse(result.artifact)
     provenance = !result.walletOrigin && stableArtifact && before.success && row.inputs.os.type === 'Linux' && row.inputs.os.architecture === 'x64' &&
       raw.every(value => {
-        const attempt = umamiMeasurementSchema.safeParse(value)
-        return attempt.success && attempt.data.qualifiesPublished === undefined && attempt.data.distribution === undefined &&
+        const attempt = desktopMeasurementSchema.safeParse(value)
+        return attempt.success && attempt.data.wallet === wallet &&
           isDeepStrictEqual(attempt.data.artifact, before.data) &&
           !!attempt.data.consumerBrowserVersion && row.inputs.browser.endsWith(' ' + attempt.data.consumerBrowserVersion)
       })
@@ -315,7 +316,7 @@ export function releaseVerdict(plan: ReleasePlan, evidence: ReleaseEvidence[], l
         ? row.mode === 'transfer'
           ? 'The Kukai Tezbox source variant does not qualify the pinned production build (#21)'
           : 'No bounded Shadownet runner for pinned Kukai (#21)'
-        : 'No qualified transfer runner for the pinned Umami release (#22)'
+        : 'No qualified transfer runner for the pinned ' + desktopWalletLabels[row.wallet] + ' build (#22)'
       return { ...recorded, status: 'blocked', reasons: [reason] }
     }
     if (row.mode === 'store-signing' || row.mode === 'shadownet-transfer') {

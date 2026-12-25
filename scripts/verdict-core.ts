@@ -1,9 +1,10 @@
 import { z } from 'zod'
 import fixture from '../fixtures/account.json' with { type: 'json' }
 import { deriveAddress, verifySignature } from '../lib/oracle.ts'
+import type { DesktopWalletName } from '../lib/desktop-wallets.ts'
 import { blockingClasses, classifyCapturedFindings, classifyLifecycleFindings, describeBlockingClass, hasBlockingWalletFindings } from './ambient-findings.ts'
 
-export type WalletName = 'temple' | 'kukai' | 'umami'
+export type WalletName = 'temple' | 'kukai' | DesktopWalletName
 
 // Older measurements carry no timing. A recorded timing must be well formed.
 const stepTiming = { startedAt: z.iso.datetime().optional(), durationMs: z.number().int().min(0).optional() }

@@ -15,7 +15,7 @@ import { onboard } from './kukai-onboard'
 import { observeSandboxHealth, requestOrigin } from './sandbox-health'
 import { startTezbox } from './tezbox'
 import { verifyRecipientDelta } from './tezbox-transfer'
-import { createRequestPacer } from './umami/pacing'
+import { createRequestPacer } from './desktop/pacing'
 
 const receipt = z.object({
   hash: z.string(),

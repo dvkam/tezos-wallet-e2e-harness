@@ -14,10 +14,10 @@ test('requires a valid extension ID for the custom picker', () => {
 })
 
 test('accepts the supported P2P wallet pickers only', () => {
-  for (const wallet of ['kukai', 'umami']) {
+  for (const wallet of ['kukai', 'maroni', 'amami']) {
     assert.deepEqual(parseConsumerConfig(new URLSearchParams({ picker: 'p2p', wallet })), { picker: 'p2p', wallet })
   }
-  for (const value of ['picker=p2p', 'picker=p2p&wallet=temple']) {
+  for (const value of ['picker=p2p', 'picker=p2p&wallet=temple', 'picker=p2p&wallet=umami']) {
     assert.throws(() => parseConsumerConfig(new URLSearchParams(value)))
   }
 })

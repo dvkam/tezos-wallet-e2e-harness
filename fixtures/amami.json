@@ -1,0 +1,22 @@
+{
+  "name": "Amami",
+  "package": "amami",
+  "version": "0.20.0",
+  "sourceCommit": "c2ac5a6817e36d2132005b148a8d3a9342bc1c6583433733550209846d261a83",
+  "source": "https://github.com/melon-dog/amami/tree/c2ac5a6817e36d2132005b148a8d3a9342bc1c6583433733550209846d261a83",
+  "url": "https://github.com/melon-dog/amami/releases/download/v0.20.0/amami_0.20.0_amd64.deb",
+  "sha256": "c4d86537efeefebfb684954d4a1f63361ec4188e66b239d43706bcf1ccefa5ef",
+  "archive": "amami_0.20.0_amd64.deb",
+  "executable": "opt/Amami/amami",
+  "deepLinkScheme": "amami",
+  "relayHosts": [
+    "beacon-node-1.octez.io",
+    "beacon-node-2.octez.io",
+    "beacon-node-3.octez.io",
+    "beacon-node-4.octez.io",
+    "beacon-node-5.octez.io",
+    "beacon-node-6.octez.io",
+    "beacon-node-7.octez.io",
+    "beacon-node-8.octez.io"
+  ]
+}

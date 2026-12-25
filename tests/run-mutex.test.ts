@@ -102,7 +102,7 @@ test('a surviving wallet that hides its environment is found by its profile dire
   // Chromium and Electron leave no readable environment. Their command line names the profile.
   const start = (argument: string) => spawn(process.execPath, ['-e', "console.log('ready'); setInterval(() => {}, 1000)", '--', argument],
     { detached: true, stdio: ['ignore', 'pipe', 'ignore'], env: {} })
-  const wallet = start('--user-data-dir=' + run('dead-run').directory + '/profiles/umami-x/browser')
+  const wallet = start('--user-data-dir=' + run('dead-run').directory + '/profiles/maroni-x/browser')
   // Someone who reads the report of the dead run does not hold its lock.
   const reader = start(run('dead-run').directory + '/run.log')
   try {

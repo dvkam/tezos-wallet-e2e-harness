@@ -9,6 +9,6 @@ const sdkRewrites = usesSourceBuiltSdk() ? [] : [lazyBeaconTransports(), externa
 export default defineConfig({
   plugins: [...sdkRewrites, precompressedAssets()],
   build: {
-    rolldownOptions: { input: ['index.html', 'sandbox.html', 'shadownet.html', 'requests.html', 'kukai-tezbox.html', 'umami-tezbox.html'] }
+    rolldownOptions: { input: ['index.html', 'sandbox.html', 'shadownet.html', 'requests.html', 'kukai-tezbox.html', 'desktop-tezbox.html'] }
   }
 })

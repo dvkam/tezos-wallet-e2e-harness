@@ -32,6 +32,6 @@
     "scripts/*.ts",
     "formal/*.ts",
     "playwright.kukai.config.ts",
-    "playwright.umami.config.ts"
+    "playwright.desktop.config.ts"
   ]
 }

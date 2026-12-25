@@ -9,6 +9,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 import { kukaiHostedOrigin } from '../lib/kukai-hosted-origin.mjs'
 import { kukaiTezboxKind } from '../lib/kukai-tezbox.mjs'
+import { desktopWalletNames } from '../lib/desktop-wallets.ts'
 import { cleanupOwnedBrowsers } from './adapter-cleanup.ts'
 import { publishAdapterResult } from './adapter-publication.ts'
 import { parseRepeatCount, parseRunArgs, prepareWorkspace, sha256, type ConsumerLane } from './consumer-workspace.ts'
@@ -20,8 +21,9 @@ import { acquireRunLock, defaultRunLock, describeRunProcess, needsRunLock, runPr
 import { runReportSchemaVersion, type RunReport, type RunStage, type RunStatus } from './run-report.ts'
 
 const sourceRoot = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
-const adapterTargets = ['kukai', 'kukai-hosted', 'kukai-tezbox', 'umami', 'umami-fork', 'umami-tezbox', 'umami-fork-tezbox', 'maroni', 'maroni-tezbox'] as const
-type AdapterTarget = (typeof adapterTargets)[number]
+const desktopTezboxTarget = (wallet: string) => wallet + '-tezbox'
+const adapterTargets: readonly string[] = ['kukai', 'kukai-hosted', 'kukai-tezbox',
+  ...desktopWalletNames, ...desktopWalletNames.map(desktopTezboxTarget)]
 
 const bounded = {
   config: 'bounded-transfer',
@@ -56,7 +58,7 @@ function parseWalletArgs(argv: readonly string[]): {
       rest.push(argv[i]!)
     }
   }
-  if ((adapterTargets as readonly string[]).includes(target)) {
+  if (adapterTargets.includes(target)) {
     const { lane } = parseRunArgs(['lifecycle', ...rest])
     return { kind: 'adapter', target, lane, repeatsOverride }
   }
@@ -69,14 +71,16 @@ export async function runWallet(argv: readonly string[]) {
   process.chdir(sourceRoot)
   const { kind, target, lane, repeatsOverride } = parseWalletArgs(argv)
   const isAdapter = kind === 'adapter'
-  const adapter = isAdapter ? (target as AdapterTarget) : undefined
+  const adapter = isAdapter ? target : undefined
   const kukaiTezbox = adapter === 'kukai-tezbox'
-  const umamiTezbox = adapter === 'umami-tezbox' || adapter === 'umami-fork-tezbox' || adapter === 'maroni-tezbox'
-  const forkedUmami = adapter === 'umami-fork' || adapter === 'umami-fork-tezbox' || adapter === 'maroni' || adapter === 'maroni-tezbox'
+  const desktopWallet = desktopWalletNames.find(name => adapter === name || adapter === desktopTezboxTarget(name))
+  const desktopTezbox = desktopWallet !== undefined && adapter === desktopTezboxTarget(desktopWallet)
   const hosted = adapter === 'kukai-hosted'
-  const tezbox = kukaiTezbox || umamiTezbox
+  const tezbox = kukaiTezbox || desktopTezbox
   const mode = isAdapter ? (tezbox ? 'transfer' : 'lifecycle') : target
-  const adapterWallet = adapter ? (adapter.startsWith('umami') || adapter.startsWith('maroni') ? 'umami' : 'kukai') : undefined
+  const adapterWallet = adapter ? (desktopWallet ?? 'kukai') : undefined
+  // Every desktop wallet shares one Playwright config, cleanup and verdict family.
+  const adapterFamily = desktopWallet ? 'desktop' : 'kukai'
   const storePicker = !isAdapter && mode === 'picker' && Boolean(process.env.TEMPLE_STORE_CHROME)
   const sandboxRun = tezbox || (!isAdapter && (mode === 'network' || mode === 'transfer' || mode === 'shadownet-control'))
     ? randomUUID()
@@ -134,10 +138,6 @@ export async function runWallet(argv: readonly string[]) {
     report.distribution = kukaiTezboxKind
     report.qualifiesPinned = false
   }
-  if (forkedUmami) {
-    report.distribution = 'forked-linux-deb'
-    report.qualifiesPublished = false
-  }
   if (sandboxRun) report.sandboxRun = sandboxRun
   say('Report directory: ' + directory)
   log.note('run ' + report.runId + ': ' + target + ' --lane ' + lane)
@@ -166,6 +166,9 @@ export async function runWallet(argv: readonly string[]) {
   process.on('SIGINT', interrupt)
   process.on('SIGTERM', interrupt)
 
+  // A local copy of the pinned archive, such as MARONI_DEB. Its digest is still checked against the pin.
+  const desktopArchiveVariable = (desktopWallet ?? '').toUpperCase() + '_DEB'
+  const desktopArchiveOverride = desktopWallet ? process.env[desktopArchiveVariable] : undefined
   const childEnv = (): NodeJS.ProcessEnv => ({
     ...process.env,
     ...(temporaryDirectory ? { TMPDIR: temporaryDirectory } : {}),
@@ -188,12 +191,11 @@ export async function runWallet(argv: readonly string[]) {
       : '',
     KUKAI_WALLET_ORIGIN: report.walletOrigin ?? '',
     KUKAI_DISTRIBUTION: hosted ? 'hosted' : kukaiTezbox ? kukaiTezboxKind : 'pinned',
-    UMAMI_DISTRIBUTION: forkedUmami ? 'forked-linux-deb' : '',
-    ...(forkedUmami && process.env.UMAMI_FORK_DEB ? { UMAMI_FORK_DEB: path.resolve(process.env.UMAMI_FORK_DEB) } : {}),
-    ...(forkedUmami && process.env.MARONI_DEB ? { MARONI_DEB: path.resolve(process.env.MARONI_DEB) } : {}),
+    DESKTOP_WALLET: desktopWallet ?? '',
+    ...(desktopArchiveOverride ? { [desktopArchiveVariable]: path.resolve(desktopArchiveOverride) } : {}),
     ...(sandboxRun && !isAdapter ? { TEMPLE_SANDBOX_RUN_ID: sandboxRun } : {}),
     ...(kukaiTezbox ? { KUKAI_TEZBOX_ARTIFACT_ROOT: variantRoot, KUKAI_TEZBOX_RUN_ID: sandboxRun } : {}),
-    UMAMI_TEZBOX_RUN_ID: umamiTezbox ? sandboxRun : '',
+    DESKTOP_TEZBOX_RUN_ID: desktopTezbox ? sandboxRun : '',
   })
 
   async function run(stage: string, command: string, args: string[]) {
@@ -265,7 +267,7 @@ export async function runWallet(argv: readonly string[]) {
     // A stop at the time limit names itself. It must not read as a failed artifact verification.
     const { stdout } = await execFileTimed(
       process.execPath,
-      [path.join(sourceRoot, 'scripts', adapterWallet + '-artifact.mjs'), ...(kukaiTezbox ? ['--tezbox'] : adapter?.startsWith('maroni') ? ['--maroni'] : forkedUmami ? ['--fork'] : [])],
+      [path.join(sourceRoot, 'scripts', adapterFamily + '-artifact.mjs'), ...(kukaiTezbox ? ['--tezbox'] : desktopWallet ? ['--wallet', desktopWallet] : [])],
       { env: childEnv(), maxBuffer: 4 * 1024 * 1024, timeout: 30_000 }
     )
     return JSON.parse(stdout)
@@ -304,11 +306,10 @@ export async function runWallet(argv: readonly string[]) {
     if (isAdapter) {
       if (!hosted) report.artifact = await verifyAdapterArtifact()
       if (kukaiTezbox) writeFileSync(path.join(directory, 'variant-artifact.json'), await readFile(path.join(variantRoot, 'artifact.json')))
-      if (forkedUmami) writeFileSync(path.join(directory, 'variant-artifact.json'), JSON.stringify(report.artifact, null, 2))
     }
 
     const extraRootFiles = isAdapter
-      ? ['playwright.' + adapterWallet + '.config.ts']
+      ? ['playwright.' + adapterFamily + '.config.ts']
       : mode === 'picker' ? ['playwright.picker.config.ts']
         : evidenceMode === bounded ? ['playwright.bounded-transfer.config.ts'] : []
     const prepared = await prepareWorkspace({ sourceRoot, lane, reportDirectory: directory, extraRootFiles })
@@ -339,7 +340,7 @@ export async function runWallet(argv: readonly string[]) {
       await run('deterministic checks', 'npm', ['test'])
       await run('bounded verification', 'npm', ['run', 'verify:publication'])
       await run('bounded adapter verification', 'npm', ['run', 'verify:adapters'])
-      await run('bounded Umami verdict verification', 'npm', ['run', 'verify:umami'])
+      await run('bounded desktop wallet verdict verification', 'npm', ['run', 'verify:desktop'])
       report.status = 'harness-checks-passed'
       report.stage = 'check'
     } else if (!isAdapter && mode === 'wire') {
@@ -362,17 +363,17 @@ export async function runWallet(argv: readonly string[]) {
       if (adapterWallet === 'kukai' && !hosted) report.walletOrigin = await startServer('scripts/kukai-serve.mjs', sourceRoot)
       try {
         sandboxAttempted = tezbox
-        await run(mode, 'node_modules/.bin/playwright', ['test', '--config=playwright.' + adapterWallet + '.config.ts'])
+        await run(mode, 'node_modules/.bin/playwright', ['test', '--config=playwright.' + adapterFamily + '.config.ts'])
       } catch (error) {
         report.workflowError = String(error)
       }
       report.attempts = await collectMeasurements(adapterWallet + '-')
       const { stats }: { stats: unknown } = JSON.parse(await readFile(path.join(directory, 'playwright.json'), 'utf8'))
       report.stats = stats
-      const verdictURL = pathToFileURL(path.join(workspace, 'scripts', (umamiTezbox ? 'umami-tezbox' : forkedUmami ? 'umami' : adapter) + '-verdict.ts')).href
-      if (umamiTezbox && sandboxRun) {
-        const module: typeof import('./umami-tezbox-verdict.ts') = await import(verdictURL)
-        report.transfer = module.umamiTezboxVerdict(report.attempts, stats, sandboxRun, report.artifact)
+      const verdictURL = pathToFileURL(path.join(workspace, 'scripts', (desktopTezbox ? 'desktop-tezbox' : desktopWallet ? 'desktop' : adapter) + '-verdict.ts')).href
+      if (desktopWallet && desktopTezbox && sandboxRun) {
+        const module: typeof import('./desktop-tezbox-verdict.ts') = await import(verdictURL)
+        report.transfer = module.desktopTezboxVerdict(desktopWallet, report.attempts, stats, sandboxRun, report.artifact)
       } else if (kukaiTezbox && sandboxRun) {
         const module: typeof import('./kukai-tezbox-verdict.ts') = await import(verdictURL)
         report.transfer = module.kukaiTezboxVerdict(report.attempts, stats, sandboxRun)
@@ -382,9 +383,11 @@ export async function runWallet(argv: readonly string[]) {
       } else if (adapterWallet === 'kukai') {
         const module: typeof import('./kukai-verdict.ts') = await import(verdictURL)
         report.lifecycle = module.kukaiVerdict(report.attempts, stats, repeats)
+      } else if (desktopWallet) {
+        const module: typeof import('./desktop-verdict.ts') = await import(verdictURL)
+        report.lifecycle = module.desktopVerdict(desktopWallet, report.attempts, stats, repeats)
       } else {
-        const module: typeof import('./umami-verdict.ts') = await import(verdictURL)
-        report.lifecycle = module.umamiVerdict(report.attempts, stats, repeats)
+        throw new Error('No verdict for adapter target ' + adapter)
       }
       if (adapterWallet && report.lifecycle && 'findings' in report.lifecycle) {
         report.summary = summarizeAttempts(adapterWallet, report.attempts, report.lifecycle.findings)
@@ -509,9 +512,9 @@ export async function runWallet(argv: readonly string[]) {
         report.status = 'failed'
       }
     }
-    if (adapterWallet === 'umami' && workspace) {
+    if (desktopWallet && workspace) {
       try {
-        await promisify(execFile)(process.execPath, [path.join(workspace, 'scripts/umami-cleanup.ts'), directory, profiles])
+        await promisify(execFile)(process.execPath, [path.join(workspace, 'scripts/desktop-cleanup.ts'), directory, profiles])
       } catch (error) {
         report.walletCleanupError = String(error)
         report.status = 'failed'

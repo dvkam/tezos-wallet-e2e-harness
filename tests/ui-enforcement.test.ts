@@ -8,7 +8,7 @@ import { kukaiTezboxActions } from '../src/kukai-tezbox-ui.ts'
 import { requestsActions } from '../src/requests-ui.ts'
 import { sandboxActions } from '../src/sandbox-ui.ts'
 import { shadownetActions } from '../src/shadownet-ui.ts'
-import { umamiTezboxActions } from '../src/umami-tezbox-ui.ts'
+import { desktopTezboxActions } from '../src/desktop-tezbox-ui.ts'
 
 const actionsByPage: Readonly<Record<string, readonly string[]>> = {
   'index.html': mainnetActions,
@@ -16,7 +16,7 @@ const actionsByPage: Readonly<Record<string, readonly string[]>> = {
   'requests.html': requestsActions,
   'sandbox.html': sandboxActions,
   'shadownet.html': shadownetActions,
-  'umami-tezbox.html': umamiTezboxActions
+  'desktop-tezbox.html': desktopTezboxActions
 }
 
 const inspectHtml = `
@@ -144,8 +144,8 @@ test('the DOM binder is the only source of event listeners and only invokes the 
   assert.deepEqual(listeners, ['src/ui-binding.ts'])
 })
 
-test('the Umami lifecycle drives the dApp API, not dApp DOM controls', () => {
-  const filename = 'e2e/umami/umami.spec.ts'
+test('the desktop wallet lifecycle drives the dApp API, not dApp DOM controls', () => {
+  const filename = 'e2e/desktop/lifecycle.ts'
   const source = ts.createSourceFile(filename, readFileSync(filename, 'utf8'), ts.ScriptTarget.Latest, true)
   const allowed = new Set(['evaluate', 'waitForFunction', 'waitForTimeout', 'goto', 'reload', 'screenshot'])
   function visit(node: ts.Node) {
@@ -197,6 +197,6 @@ function assertApiDriver(filename: string) {
   assert.ok(invoked.has('invoke') && invoked.has('getState'), 'expect to drive and observe the dApp through its API')
 }
 
-for (const filename of ['e2e/kukai.spec.ts', 'e2e/kukai-tezbox.spec.ts', 'e2e/umami/umami-tezbox.spec.ts']) {
+for (const filename of ['e2e/kukai.spec.ts', 'e2e/kukai-tezbox.spec.ts', 'e2e/desktop/tezbox-transfer.ts']) {
   test(filename + ' drives the harness page only through window.dappApi', () => assertApiDriver(filename))
 }

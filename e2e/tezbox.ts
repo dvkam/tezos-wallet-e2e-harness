@@ -3,6 +3,7 @@ import { createServer, request as httpRequest } from 'node:http'
 import { setTimeout } from 'node:timers/promises'
 import { promisify } from 'node:util'
 import { z } from 'zod'
+import { desktopWalletNames, type DesktopWalletName } from '../lib/desktop-wallets.ts'
 import { sandboxChain } from '../src/sandbox-chain.ts'
 
 const docker = (...args: string[]) => promisify(execFile)('docker', args, { timeout: 30_000 })
@@ -10,21 +11,22 @@ const image = 'ghcr.io/tez-capital/tezbox:tezos-v25.2@sha256:02896feb500cd5383bb
 const chainIdPath = '/chains/main/chain_id'
 const genesisPath = '/chains/main/blocks/0/hash'
 const injectionPath = '/injection/operation'
+const clientPrefix = new RegExp('^/(temple|kukai|' + desktopWalletNames.join('|') + '|dapp)(?=/|\\?|$)')
 
 type RpcCall = {
-  client: 'temple' | 'kukai' | 'umami' | 'dapp' | 'unknown'
+  client: 'temple' | 'kukai' | DesktopWalletName | 'dapp' | 'unknown'
   method: string
   path: string
   status: number
 }
 
-export function createTezboxProxy(upstreamPort: number, wallet: 'temple' | 'kukai' | 'umami' = 'temple') {
+export function createTezboxProxy(upstreamPort: number, wallet: 'temple' | 'kukai' | DesktopWalletName = 'temple') {
   const calls: RpcCall[] = []
   let injection: 'closed' | 'armed' | 'spent' = 'closed'
   let walletOrigin: string | undefined
   const proxy = createServer((incoming, outgoing) => {
     const url = incoming.url ?? ''
-    const prefix = /^\/(temple|kukai|umami|dapp)(?=\/|\?|$)/.exec(url)?.[0] ?? ''
+    const prefix = clientPrefix.exec(url)?.[0] ?? ''
     const client = prefix === '/' + wallet ? wallet : prefix === '/dapp' ? 'dapp' : 'unknown'
     const rpcPath = url.slice(prefix.length)
     const path = rpcPath.split('?')[0] || '/'
@@ -127,7 +129,7 @@ export function createTezboxProxy(upstreamPort: number, wallet: 'temple' | 'kuka
   }
 }
 
-export async function startTezbox(options: { wallet?: 'kukai' | 'umami'; port?: number; runId?: string } = {}) {
+export async function startTezbox(options: { wallet?: 'kukai' | DesktopWalletName; port?: number; runId?: string } = {}) {
   await docker('info', '--format', '{{.ServerVersion}}').catch(error => {
     throw new Error('Start Docker before running the Temple sandbox tests', { cause: error })
   })
