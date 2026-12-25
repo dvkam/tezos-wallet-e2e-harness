@@ -22,6 +22,7 @@ export function completeAttempts(wallet:DesktopWalletName='maroni'){
   ].map(([operation,status,id])=>({operation,status,requestId:id,responseId:id})),
   signingTypeContract:{expected:'micheline',observed:'micheline'},
   disconnectContract:{status:'passed',accountAfterReload:null},
+  permissionRejectionContract:{status:'passed',observedAccount:null,code:'NOT_GRANTED_ERROR'},
   signingRejectionContract:{status:'passed',observedAccount:null,code:'ABORTED_ERROR'},
   recoveryAfterSigningRejection:{status:'passed',account:{...identity},secondSignatureVerified:true},
   secretScan:{status:'passed'},

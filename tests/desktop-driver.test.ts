@@ -13,6 +13,15 @@ test('a Maroni signing dialog counts only when it names the test dApp', () => {
   }
 })
 
+test('an Amami signing dialog counts only when it names the test dApp', () => {
+  const requester = desktopSignRequester('amami')
+  assert.match('Close Signature request Review what this app wants you to sign. Amami lifecycle test Payload to sign', requester)
+  for (const text of ['Signature request Review what this app wants you to sign.', 'Signature request Another dApp Payload to sign',
+    'Signature request Maroni lifecycle test Payload to sign']) {
+    assert.doesNotMatch(text, requester)
+  }
+})
+
 test('reads the CDP port Chromium chose only once its announcement is complete', () => {
   const noise = '[1234:ERROR:bus.cc] Failed to connect to the bus\n'
   assert.equal(devtoolsEndpoint(noise), undefined)

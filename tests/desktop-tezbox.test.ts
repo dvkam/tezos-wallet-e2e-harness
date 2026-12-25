@@ -54,6 +54,7 @@ test('the Maroni Tezbox verdict binds wallet identity, relays, RPC evidence and 
     [{ walletEndpoints: [...sample.walletEndpoints, 'https://relay.papers.tech/_matrix/client'] }, relay],
     [{ walletEndpoints: [] }, relay],
     [{ network: { ...sample.network, rpcUrl: desktopTezboxRpc('amami') } }, 'Wallet or permission network is not the Maroni Tezbox RPC'],
+    [{ rejection: { ...sample.rejection, code: 'NOT_GRANTED_ERROR' } }, 'Rejection outcome differs from the behaviour declared in the maroni pin'],
     [{ requests: sample.requests.map(request => ({ ...request, requestId: '0', responseId: '0' })) }, 'Beacon requests were not uniquely correlated'],
     [{ rpc: sample.rpc.map(call => ({ ...call, client: call.client === 'maroni' ? 'amami' : call.client })) }, 'Missing successful wallet or dApp Tezbox RPC'],
     [{ rpc: [...sample.rpc, sample.rpc[3]] }, transfer],

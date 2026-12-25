@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { desktopWalletNames } from '../lib/desktop-wallets.ts'
-import { desktopVerdict } from '../scripts/desktop-verdict.ts'
+import { desktopPins, desktopVerdict } from '../scripts/desktop-verdict.ts'
 import { completeAttempts, passedStats, pinnedArtifact } from './desktop-fixture.ts'
 
 test('three incomplete desktop wallet attempts remain diagnostic failures with their stages', () => {
@@ -80,6 +80,34 @@ test('evidence is bound to the wallet it names and to that wallet\'s pinned arti
   assert.equal(desktopVerdict('maroni', legacy, passedStats).status, 'diagnostic-failed')
   const fork = completeAttempts().map(attempt => ({ ...attempt, artifact: { ...attempt.artifact, distribution: 'forked-linux-deb', qualifiesPublished: false } }))
   assert.equal(desktopVerdict('maroni', fork, passedStats).status, 'diagnostic-failed')
+})
+test('rejection outcomes must match the behaviour each pin declares from its source', () => {
+  const reason = (wallet: string) => 'Rejection outcome differs from the behaviour declared in the ' + wallet + ' pin'
+  for (const wallet of desktopWalletNames) {
+    const { rejection, sourceCommit } = desktopPins[wallet]
+    assert.deepEqual([rejection.permission, rejection.signing, rejection.operation], [
+      { errorCode: 'NOT_GRANTED_ERROR' },
+      { errorCode: 'ABORTED_ERROR', connection: 'revoked' },
+      { errorCode: 'ABORTED_ERROR', connection: 'kept' }
+    ])
+    assert.ok(rejection.source.includes('/blob/' + sourceCommit + '/'), 'The declaration must cite the pinned source')
+    for (const change of [
+      (attempt: ReturnType<typeof completeAttempts>[number]) => { attempt.signingRejectionContract.code = 'NOT_GRANTED_ERROR' },
+      (attempt: ReturnType<typeof completeAttempts>[number]) => { attempt.permissionRejectionContract.code = 'ABORTED_ERROR' },
+      (attempt: ReturnType<typeof completeAttempts>[number]) => { delete (attempt as Partial<typeof attempt>).permissionRejectionContract }
+    ]) {
+      const attempts = completeAttempts(wallet)
+      change(attempts[2]!)
+      const result = desktopVerdict(wallet, attempts, passedStats)
+      assert.equal(result.status, 'diagnostic-failed')
+      assert.ok(result.reasons.includes(reason(wallet)))
+    }
+    // A wallet that kept the connection after a rejected signature would leave an account behind.
+    const kept = completeAttempts(wallet).map(attempt => ({
+      ...attempt, signingRejectionContract: { ...attempt.signingRejectionContract, observedAccount: { address: 'tz1' } }
+    }))
+    assert.equal(desktopVerdict(wallet, kept, passedStats).status, 'diagnostic-failed')
+  }
 })
 test('each attempt must reach a declared relay and no retired papers.tech relay', () => {
   const reason = 'Missing declared relay evidence or observed a retired papers.tech wallet relay'

@@ -9,6 +9,20 @@
   "archive": "amami_0.20.0_amd64.deb",
   "executable": "opt/Amami/amami",
   "deepLinkScheme": "amami",
+  "rejection": {
+    "permission": {
+      "errorCode": "NOT_GRANTED_ERROR"
+    },
+    "signing": {
+      "errorCode": "ABORTED_ERROR",
+      "connection": "revoked"
+    },
+    "operation": {
+      "errorCode": "ABORTED_ERROR",
+      "connection": "kept"
+    },
+    "source": "https://github.com/melon-dog/amami/blob/c2ac5a6817e36d2132005b148a8d3a9342bc1c6583433733550209846d261a83/src/utils/beacon/useHandleBeaconMessage.tsx#L137-L174"
+  },
   "relayHosts": [
     "beacon-node-1.octez.io",
     "beacon-node-2.octez.io",

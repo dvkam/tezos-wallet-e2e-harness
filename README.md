@@ -150,11 +150,12 @@ Maroni (`dvkam/maroni`) and Amami (`melon-dog/amami`) are desktop wallets. One a
 
    Both commands download the release asset the pin names in `url` and keep it only when its SHA-256 equals the pin. Set `MARONI_DEB` or `AMAMI_DEB` to use a local copy of the pinned archive instead. A rebuild of the same commit has different bytes and does not match the pin.
 
-2. Run the three-attempt Maroni lifecycle. Pass `--repeats N` for another attempt count:
+2. Run the three-attempt lifecycle. Pass `--repeats N` for another attempt count:
 
    ```sh
    xvfb-run -a npm run maroni:lifecycle -- --lane candidate
    xvfb-run -a npm run maroni:lifecycle -- --lane remote
+   xvfb-run -a npm run amami:lifecycle -- --lane candidate
    ```
 
    Each attempt imports the public test account, rejects and grants permission, signs, disconnects, rejects a signing request and recovers. A passing attempt must reach one of the relay hosts in the pin and must not contact `papers.tech`.
@@ -163,9 +164,9 @@ Maroni (`dvkam/maroni`) and Amami (`melon-dog/amami`) are desktop wallets. One a
 
    The adapter drives the wallet through role, label and test ID locators over CDP. dApp pages are driven through `window.dappApi`.
 
-3. `amami:lifecycle` and `amami:tezbox` exist as targets, but no UI profile drives Amami yet. They fail at launch until that profile lands.
+   Each pin declares what its wallet does when a request dialog is closed. The run checks the real wallet against that declaration. See [the desktop wallet notes](docs/desktop-wallets.md) for both wallets' screens, pairing, rejection behaviour and findings.
 
-4. For Tezbox, pull the pinned image in the [Temple instructions](#temple). Install OpenSSL 3, `libnss3-tools`, and `authbind`. If port 443 needs elevation and no `authbind` rule exists for it, grant your test account permission once. Run the test as your account, not as root.
+3. For Tezbox, pull the pinned image in the [Temple instructions](#temple). Install OpenSSL 3, `libnss3-tools`, and `authbind`. If port 443 needs elevation and no `authbind` rule exists for it, grant your test account permission once. Run the test as your account, not as root.
 
    ```sh
    test ! -e /etc/authbind/byport/443 && sudo install -o "$(id -un)" -m 500 /dev/null /etc/authbind/byport/443
@@ -223,3 +224,4 @@ It installs the lane, builds it, measures the three routes and writes `wire.json
 - [Temple request types](docs/request-types.md) covers RAW sign, forged-genesis OPERATION sign, and rejected operation checks.
 - [Bounded Shadownet transfer](docs/bounded-shadownet-transfer.md) covers local controls, live transfer opt-in, and read-only reconciliation.
 - [Kukai notes](docs/kukai.md) covers source build reproducibility, pinned lifecycle findings, hosted checks, and the local Tezbox variant.
+- [Desktop wallet notes](docs/desktop-wallets.md) covers the Maroni and Amami pins, UI profiles, pairing, rejection behaviour, and findings.
