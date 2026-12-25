@@ -10,6 +10,9 @@ export const fixture = z.object({
   address: z.string(), payload: z.string()
 }).parse(JSON.parse(await readFile('fixtures/account.json', 'utf8')))
 
+// How long a Temple page may take to open, render or answer. Playwright's assertion default is 5 s.
+export const walletWait = 20_000
+
 export function templeProfile() {
   return mkdtemp(path.join(process.env.TEMPLE_PROFILE_ROOT ?? tmpdir(), 'temple-'))
 }
@@ -21,18 +24,18 @@ export async function launchTemple(profile: string) {
     headless: false,
     args: ['--disable-extensions-except=' + extension, '--load-extension=' + extension]
   })
-  context.setDefaultTimeout(20_000)
+  context.setDefaultTimeout(walletWait)
   return context
 }
 
 export async function onboard(context: BrowserContext, mnemonic = fixture.mnemonic): Promise<Page> {
   // A loaded host can take longer than the five second default to open the welcome page.
-  await expect.poll(() => context.pages().some(p => p.url().startsWith('chrome-extension:')), { timeout: 20_000 }).toBe(true)
+  await expect.poll(() => context.pages().some(p => p.url().startsWith('chrome-extension:')), { timeout: walletWait }).toBe(true)
   const page = context.pages().find(p => p.url().startsWith('chrome-extension:'))
   if (!page) throw new Error('Temple did not open onboarding')
   await page.getByTestId('Welcome/Import Existing Wallet button').click()
   const inputs = page.getByTestId('Import Seed Form/Word Input')
-  await expect(inputs).toHaveCount(12)
+  await expect(inputs).toHaveCount(12, { timeout: walletWait })
   for (const [index, word] of mnemonic.split(' ').entries()) await inputs.nth(index).fill(word)
   await page.getByTestId('Import Seed Form/Next Button').click()
   const password = 'Temple-Test-1!' + randomBytes(12).toString('hex')

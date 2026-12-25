@@ -2,7 +2,7 @@ import { expect, type BrowserContext } from '@playwright/test'
 import { rm } from 'node:fs/promises'
 import { clickUntilClosed } from '../confirm-click.ts'
 import { observeExternalEndpoints, observeSandboxHealth } from '../sandbox-health.ts'
-import { fixture, launchTemple, onboard as onboardTemple, templeProfile } from '../temple-browser.ts'
+import { fixture, launchTemple, onboard as onboardTemple, templeProfile, walletWait } from '../temple-browser.ts'
 import { lifecycleSteps } from '../../scripts/lifecycle-verdict.ts'
 import type { WalletAction, WalletActionOptions, WalletAdapter, WalletAdapterSession } from '../wallet-adapter.ts'
 
@@ -44,7 +44,7 @@ export const templeAdapter: WalletAdapter<TempleLaunchOptions, TempleAdapterSess
     async function confirm(action: WalletAction, approve: boolean, options?: WalletActionOptions) {
       const popup = context.waitForEvent('page', { predicate: page => page.url().includes('/confirm.html') })
       const [confirmation] = await Promise.all([popup, options?.trigger ? options.trigger() : Promise.resolve()])
-      await expect(confirmation.locator('body')).toContainText(options?.expectedText ?? 'Temple stable baseline', { timeout: 20_000 })
+      await expect(confirmation.locator('body')).toContainText(options?.expectedText ?? 'Temple stable baseline', { timeout: walletWait })
       const id = action === 'permission'
         ? 'ConfirmPage/ConnectAction/' + (approve ? 'ConnectButton' : 'CancelButton')
         : 'ConfirmPage/SignAction/' + (approve ? 'SignButton' : 'RejectButton')

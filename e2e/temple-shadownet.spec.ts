@@ -1,7 +1,7 @@
 import { test, expect, type BrowserContext } from '@playwright/test'
 import { rm, writeFile } from 'node:fs/promises'
 import { z } from 'zod'
-import { captureFailure, fixture, launchTemple, onboard, templeProfile, traceStep } from './temple-browser'
+import { captureFailure, fixture, launchTemple, onboard, templeProfile, traceStep, walletWait } from './temple-browser'
 import { clickUntilClosed } from './confirm-click'
 import { observeSandboxHealth, requestOrigin } from './sandbox-health'
 import { proveShadownet, shadownet, NetworkProofError } from '../lib/shadownet'
@@ -71,10 +71,10 @@ test('Temple and the dApp query Shadownet without sending an operation', async (
             await app.getByRole('button', { name: 'Connect installed Temple' }).click()
           })()
         ])
-        try { await expect(confirmation.locator('body')).toContainText('Temple Shadownet preflight') }
+        try { await expect(confirmation.locator('body')).toContainText('Temple Shadownet preflight', { timeout: walletWait }) }
         finally { confirmationRenderMs = Date.now() - readinessStarted }
         await clickUntilClosed(confirmation, 'ConfirmPage/ConnectAction/ConnectButton')
-        await expect(app.locator('#result')).toContainText('"status":"passed"')
+        await expect(app.locator('#result')).toContainText('"status":"passed"', { timeout: walletWait })
         expect(JSON.parse(await app.locator('#result').innerText())).toMatchObject({
           status: 'passed', address: fixture.address,
           network: { type: 'custom', name: 'Shadownet read-only', rpcUrl: endpoints.temple }
