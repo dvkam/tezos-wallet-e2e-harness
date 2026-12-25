@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
+import { crc32, deflateRawSync } from 'node:zlib'
 import { createBundle, scanEvidence, SecretsFound, verifyBundle, zipEntries } from '../scripts/evidence-bundle.ts'
 
 const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
@@ -89,7 +90,7 @@ test('a secret anywhere in the run stops the bundle and is never printed', () =>
       assert.deepEqual(scanEvidence(directory.run, secrets), expected, name)
       assert.throws(() => createBundle(directory.run, directory.out, secrets), (error: unknown) => {
         assert.ok(error instanceof SecretsFound, name)
-        assert.ok(error.message.startsWith('Secret scan failed. No bundle was written. '), name)
+        assert.ok(error.message.startsWith('Secret scan failed. '), name)
         assert.equal(error.message.includes(mnemonic) || error.message.includes(key), false, name)
         return true
       })
@@ -100,6 +101,199 @@ test('a secret anywhere in the run stops the bundle and is never printed', () =>
   const clean = runDirectory({ 'run.log': 'tz1VQA4RP4fLjEEMW2FR4pE9kAg5abb5h5GL edpku4US3ZykcZifjzSGFCmFr3zRgCKndE82estE4irj4d5oqDNDvf ' +
     'edsigu4QgRjMBRfXuoMVfXDpM8uoQcBaNnjRzeAwpbNCAsKjBKkMrFu6WLud8dATuCmffABZJdT8VvnNbUFWtR2bVuty9mSPN7k "-----BEGIN PRIVATE KEY-----" edskip' })
   try { assert.deepEqual(scanEvidence(clean.run, ['']), []) } finally { clean.cleanup() }
+})
+
+// A ZIP file built by hand, so a test can leave parts out. `listed` picks the entries its directory names.
+function zip(entries: [name: string, content: string | Buffer][], { listed = entries.map((_, index) => index), descriptor = false } = {}) {
+  const locals: Buffer[] = []
+  const directory: Buffer[] = []
+  let offset = 0
+  for (const [index, [name, content]] of entries.entries()) {
+    const data = Buffer.from(content)
+    const body = deflateRawSync(data)
+    const fields = Buffer.alloc(26)
+    fields.writeUInt16LE(20, 0)
+    fields.writeUInt16LE(descriptor ? 8 : 0, 2)
+    fields.writeUInt16LE(8, 4)
+    const sizes = Buffer.alloc(12)
+    sizes.writeUInt32LE(crc32(data), 0)
+    sizes.writeUInt32LE(body.length, 4)
+    sizes.writeUInt32LE(data.length, 8)
+    if (!descriptor) sizes.copy(fields, 10)
+    fields.writeUInt16LE(Buffer.byteLength(name), 22)
+    const local = Buffer.concat([Buffer.from('PK\x03\x04', 'latin1'), fields, Buffer.from(name), body, ...(descriptor ? [Buffer.from('PK\x07\x08', 'latin1'), sizes] : [])])
+    if (listed.includes(index)) {
+      const entry = Buffer.alloc(46)
+      entry.write('PK\x01\x02', 0, 'latin1')
+      fields.copy(entry, 6)
+      sizes.copy(entry, 16)
+      entry.writeUInt32LE(offset, 42)
+      directory.push(Buffer.concat([entry, Buffer.from(name)]))
+    }
+    locals.push(local)
+    offset += local.length
+  }
+  const central = Buffer.concat(directory)
+  const end = Buffer.alloc(22)
+  end.write('PK\x05\x06', 0, 'latin1')
+  end.writeUInt16LE(directory.length, 8)
+  end.writeUInt16LE(directory.length, 10)
+  end.writeUInt32LE(central.length, 12)
+  end.writeUInt32LE(offset, 16)
+  return { file: Buffer.concat([...locals, central, end]), directoryAt: offset }
+}
+// Shaped like secrets, but made up.
+const shapes: [pattern: string, value: string][] = [
+  ['tezos-secret-key', 'edsk' + '3'.repeat(50)], ['tezos-secret-key', 'edsk' + '3'.repeat(94)], ['tezos-encrypted-secret-key', 'edesk' + '3'.repeat(83)],
+  ['github-token', 'ghp_' + 'A'.repeat(36)], ['github-token', 'github_pat_' + 'A'.repeat(82)], ['npm-token', 'npm_' + 'A'.repeat(36)],
+  ['aws-access-key', 'AKIA' + 'A'.repeat(16)], ['slack-token', 'xoxb-' + '1'.repeat(24)], ['bearer-token', 'Bearer ' + 'a1'.repeat(20)]
+]
+
+test('every secret shape is found wherever a trace can write it', () => {
+  const contexts: [name: string, write: (value: string) => string][] = [
+    ['plain text', value => 'value ' + value + '\n'],
+    ['JSON string', value => JSON.stringify({ value })],
+    ['after a line break in a JSON string', value => JSON.stringify({ text: 'first line\n' + value })],
+    ['trace header', value => JSON.stringify({ headers: [{ name: 'authorization', value }] })],
+    ['URL', value => 'https://example.test/?q=' + encodeURIComponent(JSON.stringify({ value }))],
+    ['after an underscore', value => 'secret_' + value]
+  ]
+  for (const [pattern, value] of shapes) for (const [name, write] of contexts) {
+    const directory = runDirectory({ 'run.log': write(value) })
+    try { assert.deepEqual(scanEvidence(directory.run), [{ file: 'run.log', pattern }], pattern + ', ' + name) } finally { directory.cleanup() }
+  }
+  const body = 'b3BlbnNzaC1rZXktdjEA'.repeat(5)
+  for (const block of ['-----BEGIN PGP PRIVATE KEY BLOCK-----\nVersion: Test 1.0\n\n' + body, '-----BEGIN RSA PRIVATE KEY-----\r\nProc-Type: 4,ENCRYPTED\r\n\r\n' + body]) {
+    const directory = runDirectory({ 'run.log': block, 'copy.json': JSON.stringify({ block }) })
+    try { assert.deepEqual(scanEvidence(directory.run).map(finding => [finding.file, finding.pattern]), [['copy.json', 'private-key-block'], ['run.log', 'private-key-block']]) } finally { directory.cleanup() }
+  }
+  // A supplied value is also found as JSON and as a URL write it.
+  const password = 'made "up" pass word'
+  for (const text of [JSON.stringify({ password }), 'p=' + encodeURIComponent(password), 'p=' + encodeURIComponent(password).replaceAll('%20', '+')]) {
+    const directory = runDirectory({ 'run.log': text })
+    try { assert.deepEqual(scanEvidence(directory.run, [password]), [{ file: 'run.log', pattern: 'supplied-secret' }], text) } finally { directory.cleanup() }
+  }
+  // Part of a longer word, such as base64 data, is not a key.
+  const data = runDirectory({ 'run.log': 'data:font/woff2;base64,AAAA' + shapes[0]![1] })
+  try { assert.deepEqual(scanEvidence(data.run), []) } finally { data.cleanup() }
+})
+
+test('the relay session of a Beacon peer is counted and every other bearer token refused', () => {
+  const session = (user: string, suffix = 'abcdefghijKLMNOPqrst_0AbC12') => 'syt_' + Buffer.from(user).toString('base64').replace(/=+$/, '') + '_' + suffix
+  const header = (value: string) => JSON.stringify({ name: 'authorization', value: 'Bearer ' + value }) + '\n'
+  const [first, second] = [session('0123456789abcdef'.repeat(4)), session('f'.repeat(64))]
+  const relayed = runDirectory({ 'run.log': header(first) }, { 'trace.network': header(first) + header(second) + header(first) })
+  try {
+    assert.deepEqual(scanEvidence(relayed.run), [])
+    assert.equal(verifyBundle(createBundle(relayed.run, relayed.out).bundle).secretScan.beaconSessions, 2)
+  } finally { relayed.cleanup() }
+  // A person's Matrix session, a longer value and another token next to an allowed one.
+  for (const text of [header(session('someone')), header(session('Z'.repeat(64))), header(first + 'x'), header(first) + header('a1'.repeat(20))]) {
+    const directory = runDirectory({ 'run.log': text })
+    try { assert.deepEqual(scanEvidence(directory.run), [{ file: 'run.log', pattern: 'bearer-token' }], text) } finally { directory.cleanup() }
+  }
+})
+
+test('a secret in a path is found and the path is not printed', () => {
+  const token = shapes[3]![1]
+  const directory = runDirectory({ ['notes-' + token + '.txt']: 'clean' })
+  try {
+    const [finding, ...others] = scanEvidence(directory.run)
+    assert.deepEqual([finding!.pattern, others.length], ['github-token', 0])
+    assert.throws(() => createBundle(directory.run, directory.out), (error: unknown) => error instanceof SecretsFound && !error.message.includes(token))
+  } finally { directory.cleanup() }
+})
+
+test('a ZIP file that cannot be read in full stops the bundle', () => {
+  const secret = shapes[0]![1]
+  const good = zip([['a.txt', 'alpha'], ['b.txt', secret]])
+  assert.deepEqual(zipEntries(good.file).map(entry => entry.data.toString()), ['alpha', secret])
+  assert.deepEqual(zipEntries(zip([['a.txt', 'alpha'], ['b.txt', 'beta']], { descriptor: true }).file).map(entry => entry.data.toString()), ['alpha', 'beta'])
+  const wrongSum = zip([['a.txt', 'alpha']])
+  wrongSum.file.writeUInt32LE(1, wrongSum.directoryAt + 16)
+  const encrypted = zip([['a.txt', 'alpha']])
+  encrypted.file.writeUInt16LE(1, encrypted.directoryAt + 8)
+  const broken: [name: string, file: Buffer, expected: RegExp][] = [
+    // What a trace writer that was killed leaves behind.
+    ['no directory', good.file.subarray(0, good.directoryAt), /Incomplete ZIP file/],
+    ['an entry its directory leaves out', zip([['a.txt', 'alpha'], ['b.txt', secret]], { listed: [0] }).file, /Unlisted data/],
+    ['a first entry its directory leaves out', zip([['b.txt', secret], ['a.txt', 'alpha']], { listed: [1] }).file, /Unlisted data/],
+    ['data before it', Buffer.concat([Buffer.from('junk'), good.file]), /ZIP/],
+    ['data after it', Buffer.concat([good.file, Buffer.from('junk')]), /Incomplete ZIP file, or data after its end/],
+    ['a wrong checksum', wrongSum.file, /Damaged ZIP entry 1/],
+    ['an encrypted entry', encrypted.file, /Encrypted ZIP entry 1/]
+  ]
+  for (const [name, file, expected] of broken) for (const target of ['trace.zip', 'trace.bin']) {
+    const directory = runDirectory()
+    try {
+      writeFileSync(path.join(directory.run, target), file)
+      assert.throws(() => createBundle(directory.run, directory.out), expected, name + ' in ' + target)
+      assert.equal(existsSync(directory.out), false, name + ': something was written')
+    } finally { directory.cleanup() }
+  }
+  const nested = runDirectory()
+  try {
+    writeFileSync(path.join(nested.run, 'outer.zip'), zip([['inner.zip', good.file]]).file)
+    assert.deepEqual(scanEvidence(nested.run), [{ file: 'outer.zip', entry: 'inner.zip > b.txt', pattern: 'tezos-secret-key' }])
+  } finally { nested.cleanup() }
+})
+
+test('the command never repeats what it reads from standard input', () => {
+  const { run, root, cleanup } = runDirectory()
+  const mnemonic = 'legal winner thank year wave sausage worth useful legal winner thank yellow'
+  const create = (input: string, out: string) => spawnSync(process.execPath, ['scripts/evidence-bundle.ts', 'create', run, '--out', out], { input, encoding: 'utf8' })
+  try {
+    for (const input of [mnemonic, '["' + mnemonic, JSON.stringify({ mnemonic })]) {
+      const refused = create(input, path.join(root, 'out'))
+      assert.deepEqual([refused.status, refused.stdout, refused.stderr], [2, '', 'Error: Expected a JSON array of secret strings on standard input\n'])
+    }
+    const inside = create('', path.join(run, 'bundles'))
+    assert.equal(inside.status, 2)
+    assert.match(inside.stderr, /outside the run directory/)
+    const created = create(JSON.stringify([mnemonic]), path.join(root, 'out'))
+    assert.equal(created.status, 0, created.stderr)
+    const verified = spawnSync(process.execPath, ['scripts/evidence-bundle.ts', 'verify', JSON.parse(created.stdout).bundle], { encoding: 'utf8' })
+    assert.equal(verified.status, 0, verified.stderr)
+    writeFileSync(path.join(run, 'run.log'), mnemonic)
+    const leaked = create(JSON.stringify([mnemonic]), path.join(root, 'other'))
+    assert.deepEqual([leaked.status, leaked.stderr.trim()], [1, 'Secret scan failed. supplied-secret in run.log'])
+  } finally { cleanup() }
+})
+
+test('verify looks at the content and not only at what the manifest claims', () => {
+  const { run, out, cleanup } = runDirectory()
+  try {
+    const original = readFileSync(createBundle(run, out).bundle)
+    // Change bytes of equal length and every hash that covers them.
+    const forge = (from: string, to: string, file: string) => {
+      assert.equal(from.length, to.length)
+      let bytes = Buffer.from(original)
+      const content = spawnSync('tar', ['-xOf', '-', file], { input: original }).stdout
+      const changed = Buffer.from(content.toString('latin1').replace(from, to), 'latin1')
+      assert.notDeepEqual(changed, content)
+      bytes = Buffer.from(bytes.toString('latin1').replace(content.toString('latin1'), changed.toString('latin1')).replace(sha256(content), sha256(changed)), 'latin1')
+      const forged = path.join(out, sha256(bytes) + '.tar')
+      writeFileSync(forged, bytes)
+      return forged
+    }
+    assert.throws(() => verifyBundle(forge('"status":"workflow-passed-with-wallet-findings"', '"status":"workflow-passed-with-wallet-finding5"', 'result.json')), /names another run than result\.json/)
+    writeFileSync(path.join(run, 'notes.txt'), 'x'.repeat(60))
+    const second = readFileSync(createBundle(run, out).bundle)
+    const secret = ('edsk' + '3'.repeat(50)).padEnd(60, ' ')
+    const bytes = Buffer.from(second.toString('latin1').replace('x'.repeat(60), secret).replace(sha256(Buffer.from('x'.repeat(60))), sha256(Buffer.from(secret))), 'latin1')
+    const forged = path.join(out, sha256(bytes) + '.tar')
+    writeFileSync(forged, bytes)
+    assert.throws(() => verifyBundle(forged), (error: unknown) => error instanceof SecretsFound && /tezos-secret-key in notes\.txt/.test(error.message))
+    // A second manifest.json would replace the checked one when the archive is extracted.
+    writeFileSync(path.join(run, 'manifesT.json'), '{}')
+    const twice = Buffer.from(readFileSync(createBundle(run, out).bundle).toString('latin1').replaceAll('manifesT.json', 'manifest.json'), 'latin1')
+    const header = twice.lastIndexOf('manifest.json')
+    twice.write('        ', header + 148)
+    twice.write(twice.subarray(header, header + 512).reduce((sum, byte) => sum + byte, 0).toString(8).padStart(6, '0') + '\0 ', header + 148)
+    const doubled = path.join(out, sha256(twice) + '.tar')
+    writeFileSync(doubled, twice)
+    assert.throws(() => verifyBundle(doubled), /second manifest\.json/)
+  } finally { cleanup() }
 })
 
 test('verify refuses a renamed, altered, extended or reordered archive', () => {
@@ -155,6 +349,6 @@ test('the ZIP reader returns stored and deflated entries', () => {
   try {
     const entries = zipEntries(readFileSync(path.join(run, 'artifacts/temple-attempt-0/trace.zip')))
     assert.deepEqual(entries?.map(entry => [entry.name, entry.data.toString()]), [['a.txt', 'alpha'], ['dir/b.txt', 'beta'.repeat(1000)]])
-    assert.equal(zipEntries(Buffer.from('not a zip')), undefined)
+    assert.throws(() => zipEntries(Buffer.from('not a zip')), /Incomplete ZIP file/)
   } finally { cleanup() }
 })

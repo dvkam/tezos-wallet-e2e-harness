@@ -117,11 +117,17 @@ jq -c '[.mnemonic]' fixtures/account.json | node scripts/evidence-bundle.ts crea
 node scripts/evidence-bundle.ts verify bundles/<sha256>.tar
 ```
 
-`create` scans first. Pass every secret the run could have seen as a JSON array on standard input, never as arguments. The scan looks for those exact bytes and for the shapes of Tezos secret keys, private key blocks, GitHub, npm, AWS and Slack tokens and bearer headers, in every file and in every entry of a ZIP file such as a Playwright trace. It does not read text in images. If anything matches, the command exits `1`, names the file, the ZIP entry and the pattern, never the value, and writes nothing.
+`create` scans first. Pass every secret the run could have seen as a JSON array on standard input, never as arguments. The scan looks for those values, also as JSON and URLs write them, and for the shapes of Tezos secret keys, private key blocks, GitHub, npm, AWS and Slack tokens and bearer tokens. It covers every path, every file and every entry of a ZIP file such as a Playwright trace, also when ZIP files are nested. If anything matches, the command exits `1`, names the file, the ZIP entry and the pattern, never the value, and writes nothing.
 
-The bundle is a plain tar file named after the SHA-256 of its bytes. It starts with `manifest.json`, which lists the path, SHA-256 and size of every file, the run identity from `result.json` and the scan that passed. Entries follow in byte order of their paths with fixed metadata, so the same run directory always gives the same bundle. The run directory must hold only regular files.
+A ZIP file must be complete. One that was cut off, such as the trace of a killed run, or that holds data its directory does not list, cannot be scanned in full. The command then exits `2` and writes nothing.
 
-`verify` recomputes the digest from the name, reads the tar, checks every file against the manifest, refuses extra, missing or reordered entries and rebuilds the archive to confirm its canonical form. It exits `0` only if all of that holds. Nothing is uploaded by either command.
+One bearer token is allowed: the session of a Beacon peer at its Matrix relay, which every trace of a relayed run holds. It belongs to an identity that Beacon creates for the run. `secretScan.beaconSessions` in the manifest counts them.
+
+The scan does not find text in images, encoded copies such as base64, gzip or UTF-16, a value split over lines, `Basic` credentials or cookies. Wallet traces hold cookies and `Basic` headers of the wallet's own services. Look at a bundle before you hand it to someone else.
+
+The bundle is a plain tar file named after the SHA-256 of its bytes. It starts with `manifest.json`, which lists the path, SHA-256 and size of every file, the run identity from `result.json` and the scan that passed. Entries are sorted by path and have fixed metadata, so the same run directory always gives the same bundle. The run directory must hold only regular files, and the bundle must be written outside it.
+
+`verify` recomputes the digest from the name, reads the tar, checks every file against the manifest, refuses extra, missing or reordered entries, compares the run identity with `result.json`, looks for the secret shapes again and rebuilds the archive to confirm its canonical form. It exits `0` only if all of that holds. That proves the archive is whole and consistent, not who made it: compare the digest with one you got from the author. Nothing is uploaded by either command.
 
 ## Retain and inspect evidence
 
