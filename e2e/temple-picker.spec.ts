@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { readFile, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { captureFailure, fixture, launchTemple, onboard, templeProfile, traceStep } from './temple-browser'
+import { clickUntilClosed } from './confirm-click'
 import { driveDefaultPicker } from './default-picker-flow'
 import { observeSandboxHealth } from './sandbox-health'
 
@@ -96,7 +97,7 @@ test('Temple pairs through the visible default picker and signs exact bytes', as
           ])
           await expect(confirmation.locator('body')).toContainText('Temple stable baseline', { timeout: 30_000 })
           const id = operation === 'permission' ? 'ConnectAction/ConnectButton' : 'SignAction/SignButton'
-          await Promise.all([confirmation.waitForEvent('close'), confirmation.getByTestId('ConfirmPage/' + id).click()])
+          await clickUntilClosed(confirmation, 'ConfirmPage/' + id)
         })
       }
     })

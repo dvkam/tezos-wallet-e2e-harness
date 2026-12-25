@@ -6,6 +6,7 @@ import { verifySignature } from '../lib/oracle.ts'
 import { requestPayloads } from '../src/request-payloads.ts'
 import { templeRawSignedBytes } from '../lib/temple-raw.ts'
 import { captureFailure, fixture, launchTemple, onboard, templeProfile, traceStep } from './temple-browser'
+import { clickUntilClosed } from './confirm-click'
 
 const completion = z.object({
   operation: z.string(), sequence: z.number(), status: z.enum(['pending', 'passed', 'rejected']),
@@ -56,7 +57,7 @@ test('Temple handles raw and operation signing and a rejected operation request'
       const [confirmation] = await Promise.all([popup, app.locator('#' + id).click()])
       await expect(confirmation.locator('body')).toContainText('Temple request types', { timeout: 30_000 })
       if (before) await before(confirmation)
-      await Promise.all([confirmation.waitForEvent('close'), confirmation.getByTestId(button).click()])
+      await clickUntilClosed(confirmation, button)
       return settled(id)
     }
 
@@ -65,7 +66,7 @@ test('Temple handles raw and operation signing and a rejected operation request'
       await app.locator('#permission').click()
       await app.getByRole('button', { name: 'Connect installed Temple' }).click()
       const confirmation = await popup
-      await Promise.all([confirmation.waitForEvent('close'), confirmation.getByTestId('ConfirmPage/ConnectAction/ConnectButton').click()])
+      await clickUntilClosed(confirmation, 'ConfirmPage/ConnectAction/ConnectButton')
       const result = await settled('permission')
       expect(result.status).toBe('passed')
       expect(result.value).toEqual({ address: fixture.address, network: 'mainnet' })

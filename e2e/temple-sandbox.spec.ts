@@ -2,6 +2,7 @@ import { test, expect, type BrowserContext } from '@playwright/test'
 import { rm, writeFile } from 'node:fs/promises'
 import { z } from 'zod'
 import { captureFailure, fixture, launchTemple, onboard, templeProfile, traceStep } from './temple-browser'
+import { clickUntilClosed } from './confirm-click'
 import { startTezbox } from './tezbox'
 import { verifyRecipientDelta } from './tezbox-transfer'
 import { verifyAppliedTransfer } from '../lib/bounded-transfer'
@@ -68,10 +69,7 @@ test(mode === 'network' ? 'Temple approves the custom Tezbox network' : 'Temple 
           })()
         ])
         await expect(confirmation.locator('body')).toContainText('Temple Tezbox test')
-        await Promise.all([
-          confirmation.waitForEvent('close'),
-          confirmation.getByTestId('ConfirmPage/ConnectAction/ConnectButton').click()
-        ])
+        await clickUntilClosed(confirmation, 'ConfirmPage/ConnectAction/ConnectButton')
         await expect(app.locator('#result')).toContainText('"status":"passed"')
         const response = z.object({
           status: z.literal('passed'), address: z.string(), publicKey: z.string(),
@@ -119,14 +117,11 @@ test(mode === 'network' ? 'Temple approves the custom Tezbox network' : 'Temple 
               app.getByRole('button', { name: 'Send sandbox transfer' }).click()
             ])
             await expect(confirmation.locator('body')).toContainText('Temple Tezbox test')
-            const approve = confirmation.getByTestId('ConfirmPage/ConfirmOperationsAction/ConfirmButton')
-            await expect(approve).toBeEnabled()
+            const approve = 'ConfirmPage/ConfirmOperationsAction/ConfirmButton'
+            await expect(confirmation.getByTestId(approve)).toBeEnabled()
             expect(tezbox.calls.filter(call => call.path === '/injection/operation')).toEqual([])
             tezbox.allowWalletInjection()
-            await Promise.all([
-              confirmation.waitForEvent('close'),
-              approve.click()
-            ])
+            await clickUntilClosed(confirmation, approve)
           })()
         ])
         expect(injection.status(), 'Temple injection response').toBe(200)

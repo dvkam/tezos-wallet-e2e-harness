@@ -1,5 +1,6 @@
 import { expect, type BrowserContext } from '@playwright/test'
 import { rm } from 'node:fs/promises'
+import { clickUntilClosed } from '../confirm-click.ts'
 import { observeExternalEndpoints, observeSandboxHealth } from '../sandbox-health.ts'
 import { fixture, launchTemple, onboard as onboardTemple, templeProfile } from '../temple-browser.ts'
 import { lifecycleSteps } from '../../scripts/lifecycle-verdict.ts'
@@ -47,7 +48,7 @@ export const templeAdapter: WalletAdapter<TempleLaunchOptions, TempleAdapterSess
       const id = action === 'permission'
         ? 'ConfirmPage/ConnectAction/' + (approve ? 'ConnectButton' : 'CancelButton')
         : 'ConfirmPage/SignAction/' + (approve ? 'SignButton' : 'RejectButton')
-      await Promise.all([confirmation.waitForEvent('close'), confirmation.getByTestId(id).click()])
+      await clickUntilClosed(confirmation, id)
     }
 
     return {

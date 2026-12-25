@@ -7,6 +7,7 @@ import { z } from 'zod'
 import bs58check from 'bs58check'
 import nacl from 'tweetnacl'
 import { captureFailure, fixture, launchTemple, onboard, templeProfile, traceStep } from './temple-browser'
+import { clickUntilClosed } from './confirm-click'
 import { observeSandboxHealth, requestOrigin } from './sandbox-health'
 import { startTezbox } from './tezbox'
 import { startReadOnlyGateway } from './shadownet-gateway'
@@ -138,14 +139,14 @@ test('Temple requests one bounded transfer and independently reconciles it', asy
         approvePermission: (trigger, attach) => traceStep(running, 'Approve custom chain permission', async () => {
           const [prompt] = await Promise.all([popup(), trigger().then(attach)])
           await expect(prompt.locator('body')).toContainText('Temple Shadownet preflight', { timeout: 30_000 })
-          await Promise.all([prompt.waitForEvent('close'), prompt.getByTestId('ConfirmPage/ConnectAction/ConnectButton').click()])
+          await clickUntilClosed(prompt, 'ConfirmPage/ConnectAction/ConnectButton')
         }),
         approveTransfer: (trigger, beforeApproval) => traceStep(running, 'Approve exactly one bounded transfer', async () => {
           const [prompt] = await Promise.all([popup(), trigger()])
-          const approve = prompt.getByTestId('ConfirmPage/ConfirmOperationsAction/ConfirmButton')
-          await expect(approve).toBeEnabled({ timeout: 30_000 })
+          const approve = 'ConfirmPage/ConfirmOperationsAction/ConfirmButton'
+          await expect(prompt.getByTestId(approve)).toBeEnabled({ timeout: 30_000 })
           await beforeApproval()
-          await Promise.all([prompt.waitForEvent('close'), approve.click()])
+          await clickUntilClosed(prompt, approve)
         })
       }, { address: plan.source, network: { type: 'custom', name: 'Bounded transfer', rpcUrl: proxy.endpoints.temple } },
       chainObserved, async () => {
