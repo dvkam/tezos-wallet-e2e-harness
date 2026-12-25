@@ -1,7 +1,7 @@
 import { test, expect, type BrowserContext } from '@playwright/test'
 import { rm, writeFile } from 'node:fs/promises'
 import { z } from 'zod'
-import { captureFailure, fixture, launchTemple, onboard, templeProfile, traceStep } from './temple-browser'
+import { captureFailure, fixture, launchTemple, onboard, templeProfile, traceStep, walletWait } from './temple-browser'
 import { clickUntilClosed } from './confirm-click'
 import { startTezbox } from './tezbox'
 import { verifyRecipientDelta } from './tezbox-transfer'
@@ -68,9 +68,9 @@ test(mode === 'network' ? 'Temple approves the custom Tezbox network' : 'Temple 
             await app.getByRole('button', { name: 'Connect installed Temple' }).click()
           })()
         ])
-        await expect(confirmation.locator('body')).toContainText('Temple Tezbox test')
+        await expect(confirmation.locator('body')).toContainText('Temple Tezbox test', { timeout: walletWait })
         await clickUntilClosed(confirmation, 'ConfirmPage/ConnectAction/ConnectButton')
-        await expect(app.locator('#result')).toContainText('"status":"passed"')
+        await expect(app.locator('#result')).toContainText('"status":"passed"', { timeout: walletWait })
         const response = z.object({
           status: z.literal('passed'), address: z.string(), publicKey: z.string(),
           network: z.object({ type: z.literal('custom'), name: z.string(), rpcUrl: z.string() }),
@@ -116,9 +116,9 @@ test(mode === 'network' ? 'Temple approves the custom Tezbox network' : 'Temple 
               browser.waitForEvent('page', { predicate: page => page.url().startsWith(extensionOrigin + '/confirm.html') }),
               app.getByRole('button', { name: 'Send sandbox transfer' }).click()
             ])
-            await expect(confirmation.locator('body')).toContainText('Temple Tezbox test')
+            await expect(confirmation.locator('body')).toContainText('Temple Tezbox test', { timeout: walletWait })
             const approve = 'ConfirmPage/ConfirmOperationsAction/ConfirmButton'
-            await expect(confirmation.getByTestId(approve)).toBeEnabled()
+            await expect(confirmation.getByTestId(approve)).toBeEnabled({ timeout: walletWait })
             expect(tezbox.calls.filter(call => call.path === '/injection/operation')).toEqual([])
             tezbox.allowWalletInjection()
             await clickUntilClosed(confirmation, approve)
@@ -126,7 +126,7 @@ test(mode === 'network' ? 'Temple approves the custom Tezbox network' : 'Temple 
         ])
         expect(injection.status(), 'Temple injection response').toBe(200)
         const hash = z.string().parse(await injection.json())
-        await expect(app.locator('#result')).toContainText('"operation":"transfer","status":"passed"')
+        await expect(app.locator('#result')).toContainText('"operation":"transfer","status":"passed"', { timeout: walletWait })
         expect(JSON.parse(await app.locator('#result').innerText())).toEqual({ operation: 'transfer', status: 'passed', hash })
         let receipt: z.infer<typeof receiptSchema> | undefined
         await expect.poll(async () => {
