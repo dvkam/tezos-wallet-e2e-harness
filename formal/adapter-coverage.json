@@ -2,9 +2,9 @@
   "cases": 134,
   "killedMutants": 6,
   "sourceSha256": {
-    "scripts/verdict-core.ts": "931d7a92720229b1d029e1b50eb21c580039404f4b0b6a000275af8d76b2d4a7",
+    "scripts/verdict-core.ts": "d070f48c4697e1885d9b9b1ae83724a4ed9ac3d6e78e087b238da05b72a4a5ff",
     "scripts/kukai-verdict.ts": "675370014a35d38b09706a3786107874a7892c79269855f5ad76cafbb144d092",
-    "scripts/run-wallet.ts": "f447b83a26ee0ca97602f2d672f6c7440a58bddfd223026f2e212e6380b22c9c",
+    "scripts/run-wallet.ts": "2bb886a47f44d2e415019ce2a7cf05ff52966551e480d5da4f64df4812ae5b4c",
     "scripts/run-adapter.ts": "b8b09e23dccd16cd6c1ad866168f752cd5b8d182fe1406a334c70e0023b0149a",
     "e2e/kukai.spec.ts": "67c067d6e57afecb3db26e92da8d699081ceedd3657ae2391b5768e19cd45576",
     "formal/AdapterPublication.tla": "7cca5faa42a4a5f5e926c5e45db9833aec9403f2d7b04e4263f4beb59a0ead41",

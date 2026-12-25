@@ -164,7 +164,7 @@ All wallet commands default to the `stable` lane. Append `-- --lane candidate`, 
 
 ## Reports and verdicts
 
-Each runner prints its report directory under `reports/`. That directory contains `result.json`, `installed-graph.json`, `source-files.json`, copied lane manifests, `playwright.json`, raw measurement files, and Playwright traces. Open a trace with `npx playwright show-trace <path-to-trace.zip>`.
+Each runner prints its report directory under `reports/`. That directory contains `result.json`, `run.log`, `installed-graph.json`, `source-files.json`, copied lane manifests, `playwright.json`, raw measurement files, and Playwright traces. `result.json` carries the run ID, start and end times, stage timings and the lifecycle verdict with the reasons that block a clean pass. `run.log` keeps the output of the run. See [the report fields](docs/verification.md). Open a trace with `npx playwright show-trace <path-to-trace.zip>`.
 
 Real-wallet runners exit `0` only on `workflow-passed`. Protocol outcomes and health findings are recorded separately, so an applied transfer or verified signature stays in the report even when wallet, dApp, or contract findings force exit `1`. Pinned Temple, Kukai, and Umami lifecycle runs require a reviewed entry in `fixtures/ambient-baseline.json` for the tested artifact digest. See [the ambient baseline policy](docs/ambient-baseline.md) for the exact service failures that can pass without blocking a run.
 

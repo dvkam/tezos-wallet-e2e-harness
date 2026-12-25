@@ -16,7 +16,29 @@ type EvidenceVerdict = ReturnType<typeof boundedTransferVerdict | typeof kukaiTe
 export type RunStatus = 'running' | 'interrupted' | 'failed' | 'harness-checks-passed'
   | (LifecycleVerdict | EvidenceVerdict)['status']
 
+// Version 1 adds the run identity, times, stage timings and the log file. Earlier reports carry no version.
+export const runReportSchemaVersion = 1
+
+export type RunStage = {
+  stage: string
+  startedAt: string
+  durationMs?: number
+  loadAverage: number
+  outcome: 'running' | 'passed' | 'failed' | 'interrupted'
+  exit?: number | NodeJS.Signals | null
+  outputHeldAfterExit?: true
+}
+
 export type RunReport = {
+  schemaVersion: typeof runReportSchemaVersion
+  runId: string
+  startedAt: string
+  endedAt?: string
+  durationMs?: number
+  log: string
+  // One, five and fifteen minute load averages of the host, so slow steps can be told from a busy machine.
+  host: { cpus: number; loadAverage: { start: number[]; end?: number[] } }
+  stages: RunStage[]
   lane: ConsumerLane
   node: string
   os: { type: string; release: string; architecture: string }
