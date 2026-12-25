@@ -42,6 +42,14 @@ test('an error normalizes to the same text across attempts, colours, numbers and
     'Error: request <uuid> to chrome-extension://<extension>/confirm.html failed for <address>')
 })
 
+test('an HTTP status keeps two failures apart, other numbers do not', () => {
+  const id = (text: string) => normalizeError(text).head
+  assert.notEqual(id('Error: Request failed with status 400'), id('Error: Request failed with status 500'))
+  assert.notEqual(id('Error: HTTP 404 after 12 ms'), id('Error: HTTP 503 after 12 ms'))
+  assert.equal(id('Error: HTTP 404 after 12 ms'), id('Error: HTTP 404 after 340 ms'))
+  assert.equal(id('Error: status 12 of 30'), id('Error: status 9 of 31'))
+})
+
 test('attempts that fail the same way share one fingerprint and group by first failing step', () => {
   const attempts = [
     failedAt(0, 3, disconnectError(6), 29_174), failedAt(1, 3, disconnectError(6), 29_418),

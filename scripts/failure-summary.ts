@@ -60,7 +60,8 @@ function scrub(text: string) {
     .replace(/\b(?:edpk|sppk|p2pk)[1-9A-HJ-NP-Za-km-z]{50}\b/g, '<public key>')
     .replace(/\b(?:0x)?[0-9a-f]{16,}\b/gi, '<hex>')
     .replace(/(127\.0\.0\.1|localhost):\d+/g, '$1:<port>')
-    .replace(/(?<![A-Za-z_<])\d+(?:\.\d+)?/g, '<n>')
+    // An HTTP status says what went wrong. Other numbers are counts, times and ports.
+    .replace(/(\b(?:status(?: code)?|HTTP)[ :=]{1,2}[1-5]\d\d\b)|(?<![A-Za-z_<])\d+(?:\.\d+)?/gi, (_, status?: string) => status ?? '<n>')
     .replace(/\s+/g, ' ')
     .trim()
 }
