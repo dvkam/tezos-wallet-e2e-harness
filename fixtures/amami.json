@@ -9,6 +9,16 @@
   "archive": "amami_0.20.0_amd64.deb",
   "executable": "opt/Amami/amami",
   "deepLinkScheme": "amami",
+  "embeddedSdk": {
+    "taquito": {
+      "version": "25.2.0",
+      "commit": "e965b3c280d7cba0ab4556b64026719882514956"
+    },
+    "beacon": {
+      "package": "@tezos-x/octez.connect-wallet",
+      "version": "5.0.6"
+    }
+  },
   "rejection": {
     "permission": {
       "errorCode": "NOT_GRANTED_ERROR"

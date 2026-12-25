@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { desktopWalletNames } from '../lib/desktop-wallets.ts'
-import { desktopPins, desktopVerdict } from '../scripts/desktop-verdict.ts'
+import { desktopArtifactSchemas, desktopPins, desktopVerdict } from '../scripts/desktop-verdict.ts'
 import { completeAttempts, passedStats, pinnedArtifact } from './desktop-fixture.ts'
 
 test('three incomplete desktop wallet attempts remain diagnostic failures with their stages', () => {
@@ -106,6 +106,32 @@ test('rejection outcomes must match the behaviour each pin declares from its sou
       ...attempt, signingRejectionContract: { ...attempt.signingRejectionContract, observedAccount: { address: 'tz1' } }
     }))
     assert.equal(desktopVerdict(wallet, kept, passedStats).status, 'diagnostic-failed')
+  }
+})
+test('the verified artifact must embed exactly the pinned Taquito and Beacon releases', () => {
+  assert.deepEqual(desktopPins.maroni.embeddedSdk, {
+    taquito: { version: '25.2.0', commit: 'e965b3c280d7cba0ab4556b64026719882514956' },
+    beacon: { package: '@ecadlabs/beacon-wallet', version: '4.9.0-ecad' }
+  })
+  assert.deepEqual(desktopPins.amami.embeddedSdk, {
+    taquito: { version: '25.2.0', commit: 'e965b3c280d7cba0ab4556b64026719882514956' },
+    beacon: { package: '@tezos-x/octez.connect-wallet', version: '5.0.6' }
+  })
+  for (const wallet of desktopWalletNames) {
+    const pinned = pinnedArtifact(wallet)
+    assert.ok(desktopArtifactSchemas[wallet].safeParse(pinned).success)
+    const { embeddedSdk, ...unverified } = pinned
+    for (const artifact of [
+      unverified,
+      { ...pinned, embeddedSdk: { ...embeddedSdk, taquito: { ...embeddedSdk.taquito, version: '25.1.1' } } },
+      { ...pinned, embeddedSdk: { ...embeddedSdk, taquito: { ...embeddedSdk.taquito, commit: 'a'.repeat(40) } } },
+      { ...pinned, embeddedSdk: { ...embeddedSdk, beacon: { ...embeddedSdk.beacon, version: '4.8.5-ecad' } } },
+      { ...pinned, embeddedSdk: { ...embeddedSdk, beacon: { ...embeddedSdk.beacon, package: '@airgap/beacon-wallet' } } }
+    ]) {
+      assert.equal(desktopArtifactSchemas[wallet].safeParse(artifact).success, false)
+      const attempts = completeAttempts(wallet).map(attempt => ({ ...attempt, artifact }))
+      assert.equal(desktopVerdict(wallet, attempts, passedStats).status, 'diagnostic-failed')
+    }
   }
 })
 test('each attempt must reach a declared relay and no retired papers.tech relay', () => {

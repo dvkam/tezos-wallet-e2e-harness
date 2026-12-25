@@ -6,7 +6,7 @@ export const payload='05010000003754657a6f73205369676e6564204d6573736167653a2054
 // The artifact record scripts/desktop_artifact.py reports for the pinned archive, with placeholder tree digests.
 export function pinnedArtifact(wallet:DesktopWalletName){
  const pin=desktopPins[wallet]
- return {name:pin.name,version:pin.version,sourceCommit:pin.sourceCommit,source:pin.source,archiveSha256:pin.sha256,executable:pin.executable,relayHosts:[...pin.relayHosts],extractedFileCount:187,extractedTreeSha256:'1'.repeat(64),executableSha256:'2'.repeat(64),extractedFilesMatchArchive:true}
+ return {name:pin.name,version:pin.version,sourceCommit:pin.sourceCommit,source:pin.source,archiveSha256:pin.sha256,executable:pin.executable,embeddedSdk:structuredClone(pin.embeddedSdk),relayHosts:[...pin.relayHosts],extractedFileCount:187,extractedTreeSha256:'1'.repeat(64),executableSha256:'2'.repeat(64),extractedFilesMatchArchive:true}
 }
 export function completeAttempts(wallet:DesktopWalletName='maroni'){
  return [0,1,2].map(attempt=>({

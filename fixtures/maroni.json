@@ -9,6 +9,16 @@
   "executable": "opt/Maroni/@maronidesktop",
   "deepLinkScheme": "maroni",
   "url": "https://github.com/dvkam/maroni/releases/download/test-build-095405b/maroni_0.1.0_amd64.deb",
+  "embeddedSdk": {
+    "taquito": {
+      "version": "25.2.0",
+      "commit": "e965b3c280d7cba0ab4556b64026719882514956"
+    },
+    "beacon": {
+      "package": "@ecadlabs/beacon-wallet",
+      "version": "4.9.0-ecad"
+    }
+  },
   "rejection": {
     "permission": {
       "errorCode": "NOT_GRANTED_ERROR"
