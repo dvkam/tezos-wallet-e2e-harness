@@ -1,0 +1,29 @@
+{
+  "repo": "https://github.com/ecadlabs/beacon-sdk-taquito-patches",
+  "branch": "taquito-patches",
+  "commit": "ffe3153e7b6464373e8676000582ea74a3f5a86d",
+  "baseTag": "v4.9.0-ecad",
+  "version": "4.9.0-ecad",
+  "packages": [
+    "beacon-core",
+    "beacon-dapp",
+    "beacon-transport-matrix",
+    "beacon-transport-postmessage",
+    "beacon-transport-walletconnect",
+    "beacon-types",
+    "beacon-ui",
+    "beacon-utils",
+    "beacon-wallet"
+  ],
+  "tarballs": {
+    "ecadlabs-beacon-core-4.9.0-ecad.tgz": "sha512-AuME1T89JtkF31m1sJ4On9SkGNOGInX76g7WeXfB4g2P70/Fwz9atENybM9EavatXtztVtJNUIL3imBL7sd1Ww==",
+    "ecadlabs-beacon-dapp-4.9.0-ecad.tgz": "sha512-EECqLoNw82C305yeuZ9p5DCzHv/2CWVVGErTZgLGcv/nG4K5K5ao2DzENzIV9ZPslS8KyId5w/DHFLbIJvZ9wA==",
+    "ecadlabs-beacon-transport-matrix-4.9.0-ecad.tgz": "sha512-ehtfk78fWd71xSzuBcAqCzK9Ux9aIwBxcvQZUFQGW4ZL1S8PcWDPdjKhAY9pI4841dIKGOfkkUy5JKKfUeBCaQ==",
+    "ecadlabs-beacon-transport-postmessage-4.9.0-ecad.tgz": "sha512-aHvrVYsU2sehs4D1VsGZqqvboFJEmRj2NQFqd98qTbTzAARzGX6OWz0F7rV0IzxWX+lVF/0VgYRY31CRHJKRYA==",
+    "ecadlabs-beacon-transport-walletconnect-4.9.0-ecad.tgz": "sha512-Lva+kPsXCR8MZQYdPAQ3b+bALIzsbNDmvu04QFhwWOw7kLPlcdlHG6b3LHVYCrJDAL0WT7o6DAWxmVJxU5l0Xg==",
+    "ecadlabs-beacon-types-4.9.0-ecad.tgz": "sha512-cM+Iia0C91gi9Aslv4S67j3HDekpei9S12coUYYFx64Ty4O60S4BESJ+ZH+1UQOVgH7xE0vqB9hc1pjPjgY5Eg==",
+    "ecadlabs-beacon-ui-4.9.0-ecad.tgz": "sha512-RURxltR1DmHS2hWVsqKPjlgE4wEjeB9XpLbkWr7ljpkbEL7gPCooCCZqBxutF/cczBz+fApF+bNrI7BCaQ7lHg==",
+    "ecadlabs-beacon-utils-4.9.0-ecad.tgz": "sha512-IPWeo+7hB0o+neYWV70/xFIYYyA7sYmYsva4ynCQyQU41Bsgq2vUABdjhzeZidfe4faNPJ1TtemqVqLNBIazWg==",
+    "ecadlabs-beacon-wallet-4.9.0-ecad.tgz": "sha512-UH07j+c9+0sRXJKr5FpOWM2pjJmnOK7CWqPiQoPAG9anfu/zOaqNPUVexSVtBBr1DQfcJwnCm0N5KnOzZflrlQ=="
+  }
+}

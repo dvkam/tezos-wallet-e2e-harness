@@ -148,6 +148,7 @@ async function startDApp() {
   })
 }
 const pairingSources: Record<string, (() => Promise<string>) | undefined> = {}
+const received = new Map<string, Record<string, unknown>>()
 
 async function startWallet() {
   const { WalletClient } = require('@ecadlabs/beacon-wallet')
@@ -159,6 +160,7 @@ async function startWallet() {
   })
   await client.init()
   await client.connect(async (message: Record<string, unknown>, context: unknown) => {
+    received.set(String(message.id), message)
     send({ type: 'event', name: 'request', data: { message: plain(message), context: plain(context) } })
     if (config.respond !== 'manual') {
       const response = defaultResponse(message)
@@ -293,6 +295,19 @@ const handlers: Record<string, (args: Record<string, unknown>) => Promise<unknow
   },
   async respond({ message }) {
     await client.respond(message)
+    return null
+  },
+  /** Wallet: answer requests itself (auto) or leave them to respond and approve (manual). */
+  async setRespond({ mode }) {
+    config.respond = mode === 'manual' ? 'manual' : 'auto'
+    return null
+  },
+  /** Wallet: approve a request it was shown earlier, as the auto mode would have. */
+  async approve({ id }) {
+    const message = received.get(String(id))
+    const response = message && defaultResponse(message)
+    if (!response) throw new Error('No request with ID ' + String(id) + ' can be approved')
+    await client.respond(response)
     return null
   },
   async windowEvent({ type, count }) {
