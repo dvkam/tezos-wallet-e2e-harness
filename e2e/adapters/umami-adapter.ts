@@ -31,6 +31,9 @@ export interface UmamiAdapterSession extends WalletAdapterSession {
   reject(action: WalletAction, options?: UmamiActionOptions): Promise<void>
 }
 
+// Maroni names the requesting dApp in the dialog body, Umami in the title.
+export const umamiSignRequester = /Umami lifecycle test asks you to sign this payload|Umami lifecycle test\/dApp Pairing Request/
+
 export function umamiDialog(page: Page, title: string | RegExp) {
   return page.getByRole('dialog').filter({ has: page.getByText(title, { exact: true }) })
 }
@@ -73,7 +76,7 @@ export const umamiAdapter: WalletAdapter<UmamiLaunchOptions, UmamiAdapterSession
         }
         return
       }
-      await expect(dialog).toContainText(options?.expectedText ?? 'Umami lifecycle test')
+      await expect(dialog).toContainText(options?.expectedText ?? umamiSignRequester)
       if (approve) {
         await options?.onBeforeUnlock?.()
         try {

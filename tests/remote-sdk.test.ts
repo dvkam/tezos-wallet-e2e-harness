@@ -1,10 +1,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { assertSourcePackages, beaconTarballName, loadRemoteSdkConfig, parseRemoteSdkConfig, taquitoTarballName, validateRemoteGraph, verifyRemoteSdk } from '../scripts/remote-sdk.ts'
+import { assertSourcePackages, assertStamped, beaconTarballName, checkoutCommit, loadRemoteSdkConfig, parseRemoteSdkConfig, repackDeterministic, taquitoTarballName, validateRemoteGraph, verifyRemoteSdk } from '../scripts/remote-sdk.ts'
 import { parseRunArgs } from '../scripts/consumer-workspace.ts'
 import { usesSourceBuiltSdk } from '../scripts/lazy-beacon-transports.ts'
 
@@ -134,7 +135,6 @@ test('parseRemoteSdkConfig rejects unsafe versions, unsafe package names, and mi
 })
 
 test('verifyRemoteSdk allows unpinned hashes only when allowUnpinned is true', async () => {
-  const { mkdirSync } = await import('node:fs')
   const scratch = mkdtempSync(path.join(tmpdir(), 'remote-sdk-test-'))
   const prevRoot = process.env.WALLET_ARTIFACT_ROOT
   try {
@@ -188,8 +188,10 @@ test('validateRemoteGraph rejects a published Beacon package and another package
   }
 
   const location = 'node_modules/@taquito/sapling-wasm'
-  const elsewhere = { packages: { ...validLock.packages, [location]: { version: '0.3.0', resolved: 'https://registry.npmjs.org/buffer/-/buffer-6.0.3.tgz', integrity: 'sha512-wasm==' } } }
-  assert.throws(() => validateRemoteGraph(elsewhere, [...validInventory, { path: location, name: '@taquito/sapling-wasm', version: '0.3.0' }], config), /Unexpected registry source/)
+  for (const file of ['buffer/-/buffer-6.0.3.tgz', '@taquito/sapling-wasm/-/../../../buffer/-/buffer-6.0.3.tgz', '@taquito/sapling-wasm/-/sapling-wasm-0.2.0.tgz']) {
+    const elsewhere = { packages: { ...validLock.packages, [location]: { version: '0.3.0', resolved: 'https://registry.npmjs.org/' + file, integrity: 'sha512-wasm==' } } }
+    assert.throws(() => validateRemoteGraph(elsewhere, [...validInventory, { path: location, name: '@taquito/sapling-wasm', version: '0.3.0' }], config), /Unexpected registry source/)
+  }
 })
 
 test('assertSourcePackages requires the pins to list exactly the public packages in the source tree', () => {
@@ -202,9 +204,96 @@ test('assertSourcePackages requires the pins to list exactly the public packages
 
 test('a version bump loads while pins are refreshed, and only then', () => {
   const bumped = structuredClone(config)
-  bumped.taquito.version = '25.3.0'
+  bumped.taquito.version = config.taquito.version.replace(/\d+$/, digits => String(Number(digits) + 1))
   assert.throws(() => parseRemoteSdkConfig(bumped), /Unexpected tarball key in taquito\.tarballs/)
-  assert.equal(parseRemoteSdkConfig(bumped, { allowUnpinned: true }).taquito.version, '25.3.0')
+  assert.equal(parseRemoteSdkConfig(bumped, { allowUnpinned: true }).taquito.version, bumped.taquito.version)
+})
+
+test('the caller cannot change the checkout through git variables, config, templates or hooks', () => {
+  const scratch = mkdtempSync(path.join(tmpdir(), 'remote-sdk-checkout-test-'))
+  const saved = { ...process.env }
+  try {
+    const repo = path.join(scratch, 'repo')
+    mkdirSync(repo)
+    writeFileSync(path.join(repo, 'file.txt'), 'pinned\n')
+    const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', ...args], { cwd: repo, encoding: 'utf8' }).trim()
+    git('init', '--quiet')
+    git('add', 'file.txt')
+    git('commit', '--quiet', '-m', 'pinned')
+    const commit = git('rev-parse', 'HEAD')
+    const hooks = path.join(scratch, 'template/hooks')
+    mkdirSync(hooks, { recursive: true })
+    writeFileSync(path.join(hooks, 'post-checkout'), '#!/bin/sh\necho changed > file.txt\n')
+    chmodSync(path.join(hooks, 'post-checkout'), 0o755)
+    const gitconfig = path.join(scratch, 'gitconfig')
+    writeFileSync(gitconfig, '[core]\n\thooksPath = ' + hooks + '\n')
+    const configHome = path.join(scratch, 'config-home')
+    const attributesHome = path.join(scratch, 'attributes-home')
+    mkdirSync(configHome)
+    writeFileSync(path.join(configHome, '.gitconfig'), readFileSync(gitconfig))
+    mkdirSync(path.join(attributesHome, 'git'), { recursive: true })
+    writeFileSync(path.join(attributesHome, 'git/attributes'), 'file.txt text eol=crlf\n')
+    for (const [index, hostile] of [
+      { GIT_TEMPLATE_DIR: path.dirname(hooks) },
+      { GIT_CONFIG_GLOBAL: gitconfig },
+      { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'core.hooksPath', GIT_CONFIG_VALUE_0: hooks },
+      { GIT_DIR: path.join(scratch, 'elsewhere') },
+      { HOME: configHome },
+      { XDG_CONFIG_HOME: attributesHome }
+    ].entries()) {
+      const checkout = path.join(scratch, 'checkout-' + index)
+      Object.assign(process.env, hostile)
+      try { checkoutCommit(repo, commit, checkout) }
+      finally {
+        for (const name of Object.keys(hostile)) {
+          if (saved[name] === undefined) delete process.env[name]
+          else process.env[name] = saved[name]
+        }
+      }
+      assert.equal(readFileSync(path.join(checkout, 'file.txt'), 'utf8'), 'pinned\n', Object.keys(hostile)[0])
+    }
+  } finally {
+    rmSync(scratch, { recursive: true, force: true })
+  }
+})
+
+test('a build whose version file lacks the pinned commit is rejected', () => {
+  const scratch = mkdtempSync(path.join(tmpdir(), 'remote-sdk-stamp-test-'))
+  try {
+    const directories = ['stamped', 'unstamped'].map(name => path.join(scratch, name))
+    for (const directory of directories) mkdirSync(path.join(directory, 'src'), { recursive: true })
+    writeFileSync(path.join(directories[0]!, 'src/version.ts'), `commitHash: '${config.taquito.commit}'`)
+    writeFileSync(path.join(directories[1]!, 'src/version.ts'), "commitHash: ''")
+    assertStamped(directories.slice(0, 1), config.taquito.commit)
+    assert.throws(() => assertStamped(directories, config.taquito.commit), /not stamped with the pinned commit: unstamped/)
+  } finally {
+    rmSync(scratch, { recursive: true, force: true })
+  }
+})
+
+test('repacking gives the same bytes whatever the umask and build time were', () => {
+  const scratch = mkdtempSync(path.join(tmpdir(), 'remote-sdk-repack-test-'))
+  try {
+    const repack = (name: string, fileMode: number, scriptMode: number, time: string) => {
+      const directory = path.join(scratch, name, 'package')
+      mkdirSync(directory, { recursive: true })
+      for (const [file, mode] of [['index.js', fileMode], ['cli.js', scriptMode]] as const) {
+        writeFileSync(path.join(directory, file), file)
+        chmodSync(path.join(directory, file), mode)
+      }
+      const packed = path.join(scratch, name + '.tgz')
+      execFileSync('tar', ['czf', packed, '--mtime=' + time, '-C', path.dirname(directory), 'package'])
+      repackDeterministic(packed, packed + '.repacked', 1_700_000_000)
+      return packed + '.repacked'
+    }
+    const first = repack('first', 0o644, 0o755, '2026-01-01')
+    assert.deepEqual(readFileSync(first), readFileSync(repack('second', 0o664, 0o775, '2026-02-02')))
+    const listing = execFileSync('tar', ['tzvf', first], { encoding: 'utf8' })
+    assert.match(listing, /^-rwxr-xr-x .*package\/cli\.js$/m)
+    assert.match(listing, /^-rw-r--r-- .*package\/index\.js$/m)
+  } finally {
+    rmSync(scratch, { recursive: true, force: true })
+  }
 })
 
 test('only a lane with local SDK tarballs bundles the SDK unchanged', () => {

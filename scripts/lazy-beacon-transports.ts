@@ -7,7 +7,7 @@ const initialization = /(async initSignClientWithTimeout\([^)]*\) \{[^{}]*?\btry
 const dappClient = '/node_modules/@ecadlabs/beacon-dapp/dist/esm/dapp-client/DAppClient.js'
 const pairingInfo = /^( +)const p2pPeerInfo = ((?:new Promise|attempt\.information)\([^\r\n]*\r?\n[\s\S]*?^\1\}\))(;\r?\n\1const (?:walletConnectPeerInfo = createLazyPromise|postmessagePeerInfo = attempt\.information)\()/m
 
-// The remote lane tests unreleased SDK code, so its pages must bundle that code unchanged.
+// The remote lane tests unreleased SDK code. No plugin in vite.config.ts may rewrite that code.
 export function usesSourceBuiltSdk(manifestFile = 'package.json'): boolean {
   const manifest = JSON.parse(readFileSync(manifestFile, 'utf8')) as { dependencies: Record<string, string> }
   return manifest.dependencies['@ecadlabs/beacon-dapp']?.startsWith('file:') ?? false

@@ -142,7 +142,7 @@ function sriSha512(filePath: string): string {
   return `sha512-${hash}`
 }
 
-function repackDeterministic(sourceTgz: string, destinationTgz: string, commitEpoch: number) {
+export function repackDeterministic(sourceTgz: string, destinationTgz: string, commitEpoch: number) {
   const py = `
 import gzip, io, sys, tarfile
 src_path, dst_path, epoch = sys.argv[1], sys.argv[2], int(sys.argv[3])
@@ -324,7 +324,8 @@ export function validateRemoteGraph(value: unknown, inventory: unknown, config =
       }
     } else if (!isRegistryTarballUrl(expected.resolved)) {
       throw new Error('Invalid registry tarball URL at ' + pkg.path)
-    } else if (pkg.name.startsWith('@taquito/') && !expected.resolved.startsWith(`https://registry.npmjs.org/${pkg.name}/-/`)) {
+    } else if (pkg.name.startsWith('@taquito/') &&
+      expected.resolved !== `https://registry.npmjs.org/${pkg.name}/-/${pkg.name.slice('@taquito/'.length)}-${pkg.version}.tgz`) {
       throw new Error('Unexpected registry source for ' + pkg.name + ' at ' + pkg.path)
     }
     return { ...pkg, resolved: expected.resolved, integrity: expected.integrity }
@@ -338,17 +339,16 @@ export function validateRemoteGraph(value: unknown, inventory: unknown, config =
 // Build logs go to stderr, so stdout stays the JSON summary.
 const buildOutput: StdioOptions = ['ignore', 2, 2]
 
-// The caller's git variables could redirect the checkout or change the commit stamped into Taquito.
+// The caller's git variables, config, templates and hooks could change what gets checked out or stamped.
 function buildEnv(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
-  const inherited = Object.entries(process.env).filter(([name]) =>
-    !/^GIT_(?:DIR|WORK_TREE|INDEX_FILE|OBJECT_DIRECTORY|COMMON_DIR|NAMESPACE|COMMIT|TRACE.*)$/.test(name))
-  return { ...Object.fromEntries(inherited), ...extra }
+  const inherited = Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_'))
+  return { ...Object.fromEntries(inherited), GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', ...extra }
 }
 
 // Fetches one exact commit, so a moved branch cannot change what gets built.
-function checkoutCommit(repo: string, commit: string, directory: string): number {
+export function checkoutCommit(repo: string, commit: string, directory: string): number {
   mkdirSync(directory, { recursive: true })
-  const git = (...args: string[]) => execFileSync('git', ['-c', 'core.autocrlf=false', ...args],
+  const git = (...args: string[]) => execFileSync('git', ['-c', 'core.attributesFile=/dev/null', ...args],
     { cwd: directory, env: buildEnv(), encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] }).trim()
   git('init', '--quiet')
   git('fetch', '--quiet', '--depth', '1', repo, commit)
@@ -390,6 +390,15 @@ function packPackages(directories: string[], scratch: string, destination: (name
   }
 }
 
+// The stamping script exits 0 even when it could not read the commit.
+export function assertStamped(directories: readonly string[], commit: string) {
+  for (const directory of directories) {
+    if (!readFileSync(path.join(directory, 'src/version.ts'), 'utf8').includes(commit)) {
+      throw new Error('Taquito was not stamped with the pinned commit: ' + path.basename(directory))
+    }
+  }
+}
+
 function buildTaquito(config: RemoteSdkConfig['taquito'], dir: string, scratch: string) {
   const source = path.join(scratch, 'taquito')
   const commitEpoch = checkoutCommit(config.repo, config.commit, source)
@@ -399,12 +408,7 @@ function buildTaquito(config: RemoteSdkConfig['taquito'], dir: string, scratch: 
   npm('ci', '--ignore-scripts', '--no-audit', '--no-fund')
   npm('run', 'version-stamp')
   const directories = config.packages.map(pkg => path.join(source, 'packages', pkg === 'taquito' ? pkg : 'taquito-' + pkg))
-  // The stamping script exits 0 even when it could not read the commit.
-  for (const directory of directories) {
-    if (!readFileSync(path.join(directory, 'src/version.ts'), 'utf8').includes(config.commit)) {
-      throw new Error('Taquito was not stamped with the pinned commit: ' + path.basename(directory))
-    }
-  }
+  assertStamped(directories, config.commit)
   npm('run', 'build')
   packPackages(directories, scratch,
     (name, version) => expectedTarball(name, '@taquito/', config, version, dir, taquitoTarballName), commitEpoch)

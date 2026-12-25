@@ -3,7 +3,7 @@ import {readFile,writeFile} from 'node:fs/promises'
 import {spawnSync} from 'node:child_process'
 import {randomBytes} from 'node:crypto'
 import {z} from 'zod'
-import {umamiAdapter,umamiDialog,type UmamiAdapterSession} from '../adapters/umami-adapter.ts'
+import {umamiAdapter,umamiDialog,umamiSignRequester,type UmamiAdapterSession} from '../adapters/umami-adapter.ts'
 import {createStepRecorder} from '../wallet-adapter.ts'
 import {createRequestPacer} from './pacing.ts'
 import {deriveAddress,verifySignature} from '../../lib/oracle.ts'
@@ -157,15 +157,13 @@ test('Umami released desktop permission, signing and disconnect',async ({},info)
     })
     const signedRequests:{id:string;signature:string;requestedPayload:string;signingType:unknown}[]=[]
     const signDialogTitle=/Sign Payload Request|Umami lifecycle test\/dApp Pairing Request/
-    // Maroni names the dApp in the dialog body, Umami in the title.
-    const signRequester=/Umami lifecycle test asks you to sign this payload|Umami lifecycle test\/dApp Pairing Request/
     async function approveSigning() {
       const dialog=umamiDialog(wallet.page,signDialogTitle)
       await expect(dialog).toBeHidden()
       const signed=await paced(async()=>{
         await log.during('signing-popup',async()=>{
           await invoke('sign')
-          await awaitWalletDialog('sign',dialog,signRequester)
+          await awaitWalletDialog('sign',dialog,umamiSignRequester)
           await writeFile(info.outputPath('signing-ui.txt'),await dialog.ariaSnapshot())
         })
         await log.during('signing-unlock',async()=>{
@@ -209,7 +207,7 @@ test('Umami released desktop permission, signing and disconnect',async ({},info)
         await expect(dialog).toBeHidden()
         await invoke('sign')
         await activeSession.reject('sign',{
-          awaitDialog:(current:Locator)=>awaitWalletDialog('sign',current,signRequester)
+          awaitDialog:(current:Locator)=>awaitWalletDialog('sign',current,umamiSignRequester)
         })
         await completed('sign','rejected','ABORTED_ERROR')
         await expect(dialog).toBeHidden()
