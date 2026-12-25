@@ -4,9 +4,9 @@
   "sourceSha256": {
     "scripts/verdict-core.ts": "d070f48c4697e1885d9b9b1ae83724a4ed9ac3d6e78e087b238da05b72a4a5ff",
     "scripts/kukai-verdict.ts": "675370014a35d38b09706a3786107874a7892c79269855f5ad76cafbb144d092",
-    "scripts/run-wallet.ts": "2d771185d0e464c42450f5df6b3a40f076fd019b907f13e7b9f462652c0d0294",
+    "scripts/run-wallet.ts": "40fba5989219c02b18fe029a4d890772b9efeb6184524adc5807665a242eb647",
     "scripts/run-adapter.ts": "b8b09e23dccd16cd6c1ad866168f752cd5b8d182fe1406a334c70e0023b0149a",
-    "e2e/kukai.spec.ts": "67c067d6e57afecb3db26e92da8d699081ceedd3657ae2391b5768e19cd45576",
+    "e2e/kukai.spec.ts": "8d2b8f11802cbadc69d2b619d9175901180e708dc787a3fe6cb1892e9d1aa468",
     "formal/AdapterPublication.tla": "7cca5faa42a4a5f5e926c5e45db9833aec9403f2d7b04e4263f4beb59a0ead41",
     "scripts/adapter-publication.ts": "e75831cb3adb7c915cea0b15abbd1b958e9d9fd7fba5c16d5e03d0447006f7f1",
     "scripts/adapter-cleanup.ts": "252e9ba16769f1b730bb83bf1dea1b133c4e46e1f2d8ff6ace601335b98b1f73"
