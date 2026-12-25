@@ -5,14 +5,16 @@ import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { deliveredTwice, interopScenarios, interopSpecs, publicRelayHosts, publicSmoke, wcDeliveries } from '../e2e/beacon/checks/interop.ts'
+import {
+  deliveredTwice, interopScenarios, interopSpecs, p2pDuplicateProblems, publicRelayHosts, publicSmoke, relayLossProblems, wcDeliveries, wcDuplicateProblems
+} from '../e2e/beacon/checks/interop.ts'
 import { Environment } from '../e2e/beacon/checks/scenario.ts'
 import { interopScenarioIds, relayChecks } from '../e2e/beacon/run-checks.ts'
 import {
   beaconExitCode, beaconInteropVerdict, interopExpected, interopNotApplicable,
   type BeaconCheckResult, type BeaconCheckStatus, type InteropLanes, type InteropSpec
 } from '../scripts/beacon-verdict.ts'
-import { parseBeaconArgs } from '../scripts/run-beacon.ts'
+import { interopOutcome, parseBeaconArgs } from '../scripts/run-beacon.ts'
 
 const pending = 'the open request was still pending twenty seconds after the wallet disconnected'
 const specs: readonly InteropSpec[] = [
@@ -151,6 +153,61 @@ test('an uncaught error in a peer fails the pairing', () => {
   }
 })
 
+test('an uncaught error on record for a release must occur on that side and lane, in full, and nowhere else', () => {
+  const line = 'Wallet: unhandled rejection: TypeError: fetch failed'
+  const note = 'A 4.8.x wallet does not handle the failure of its acknowledgement.'
+  const noisy: readonly InteropSpec[] = [{ id: 'loss', uncaughtOnRelease: { side: 'wallet', lanes: ['historical', 'stable'], errors: [line], note } }]
+  const run = (lanes: InteropLanes, peerErrors?: string[], status: BeaconCheckStatus = 'pass') =>
+    beaconInteropVerdict({ lanes, specs: noisy, results: [{ ...result('loss', status), ...(peerErrors ? { peerErrors } : {}) }] })
+  const oldWallet: InteropLanes = { dapp: 'remote', wallet: 'stable' }
+  const recorded = run(oldWallet, [line, line])
+  assert.equal(recorded.status, 'beacon-interop-passed')
+  assert.deepEqual(recorded.sameAsRelease, [{ id: 'loss', note, detail: 'uncaught in a peer: ' + line }])
+  assert.equal(recorded.scenarios[0]!.asExpected, true)
+  assert.equal(run({ dapp: 'historical', wallet: 'historical' }, [line]).status, 'beacon-interop-passed')
+  // The record is about the wallet side: a patched or 4.9.0 wallet must not show the error, whatever the dApp is.
+  for (const lanes of [{ dapp: 'stable', wallet: 'remote' }, { dapp: 'remote', wallet: 'remote' }, { dapp: 'remote', wallet: 'candidate' }, { dapp: 'historical', wallet: 'candidate' }] as InteropLanes[]) {
+    const regressed = run(lanes, [line])
+    assert.equal(regressed.status, 'beacon-interop-failed', lanes.wallet)
+    assert.deepEqual(regressed.reasons, ['loss: uncaught error in a peer (' + line + ')'])
+    assert.deepEqual(regressed.sameAsRelease, [])
+    assert.equal(run(lanes).status, 'beacon-interop-passed', lanes.wallet)
+  }
+  // The recorded error missing is drift. Another error is a finding, next to the recorded one or in its place.
+  const gone = run(oldWallet)
+  assert.equal(gone.status, 'beacon-expectation-drift')
+  assert.deepEqual(gone.reasons, ['loss: the uncaught error on record for a stable wallet did not occur (' + line + '): its record is out of date'])
+  assert.equal(gone.scenarios[0]!.asExpected, false)
+  const more = run(oldWallet, [line, 'dApp: unhandled rejection: TypeError: fetch failed'])
+  assert.equal(more.status, 'beacon-interop-failed')
+  assert.deepEqual(more.reasons, ['loss: uncaught error in a peer (dApp: unhandled rejection: TypeError: fetch failed)'])
+  assert.deepEqual(more.sameAsRelease.map(entry => entry.detail), ['uncaught in a peer: ' + line])
+  for (const other of [line + ' (from @ecadlabs/beacon-wallet/dist/cjs/client/WalletClient.js:1:2)', 'Wallet: unhandled rejection: TypeError: fetch', 'Wallet: uncaught exception: TypeError: fetch failed']) {
+    const judged = run(oldWallet, [other])
+    assert.equal(judged.status, 'beacon-interop-failed', other)
+    assert.deepEqual(judged.reasons, ['loss: uncaught error in a peer (' + other + ')', 'loss: the uncaught error on record for a stable wallet did not occur (' + line + '): its record is out of date'])
+    assert.deepEqual(judged.sameAsRelease, [])
+  }
+  // The record does not excuse a failure of the scenario, and a thrown scenario is no drift.
+  assert.equal(run(oldWallet, [line], 'fail').status, 'beacon-interop-failed')
+  assert.equal(run(oldWallet, [line], 'timeout').status, 'beacon-interop-failed')
+  const thrown = run(oldWallet, undefined, 'error')
+  assert.equal(thrown.status, 'beacon-incomplete')
+  assert.equal(thrown.reasons.length, 1)
+  // Only a release can be on record, and the record must say what and why.
+  const onRemote: InteropSpec = { id: 'loss', uncaughtOnRelease: { side: 'wallet', lanes: ['stable', 'remote'], errors: [line], note } }
+  assert.deepEqual(beaconInteropVerdict({ lanes: oldWallet, specs: [onRemote], results: [{ ...result('loss', 'pass'), peerErrors: [line] }] }).reasons, ['loss: an uncaught error cannot be recorded for the remote lane'])
+  for (const vague of [{ errors: [], note }, { errors: [line], note: 'It happens.' }]) {
+    const spec: InteropSpec = { id: 'loss', uncaughtOnRelease: { side: 'wallet', lanes: ['stable'], ...vague } }
+    const judged = beaconInteropVerdict({ lanes: oldWallet, specs: [spec], results: [{ ...result('loss', 'pass'), ...(vague.errors.length ? { peerErrors: [line] } : {}) }] })
+    assert.equal(judged.status, 'beacon-incomplete')
+    assert.deepEqual(judged.reasons, ['loss: the record of an uncaught error on a release names no lane, no error or no reason'])
+  }
+  // A scenario that the lanes cannot run has no uncaught error on record either.
+  const needsWalletConnect: InteropSpec = { id: 'loss', needs: 'walletconnect-wallet', uncaughtOnRelease: { side: 'wallet', lanes: ['stable'], errors: [line], note } }
+  assert.equal(beaconInteropVerdict({ lanes: oldWallet, specs: [needsWalletConnect], results: [notApplicable('loss', 'walletconnect-wallet')] }).status, 'beacon-interop-passed')
+})
+
 test('missing, repeated and unknown results and an unexplained record make the verdict incomplete', () => {
   assert.deepEqual(judge(remoteWithCandidate, results => results.slice(1)).reasons, ['No result for plain'])
   assert.equal(judge(remoteWithCandidate, results => results.slice(1)).status, 'beacon-incomplete')
@@ -169,12 +226,16 @@ test('only a pairing that passed exits 0', () => {
   for (const status of ['beacon-interop-failed', 'beacon-expectation-drift', 'beacon-incomplete', 'beacon-public-smoke-failed', 'interrupted', 'failed', 'running']) assert.equal(beaconExitCode(status), 1, status)
 })
 
-test('the record of failures on a release is exactly the three known ones', () => {
+test('the record of what releases show is exactly three failures and one uncaught error', () => {
   assert.deepEqual(interopSpecs.filter(spec => spec.failsOnRelease).map(spec => [spec.id, spec.failsOnRelease!.side, spec.failsOnRelease!.lanes, spec.failsOnRelease!.problems]), [
     ['p2p.duplicate-delivery', 'wallet', ['historical'], ['the wallet application was shown 2 requests for one sign request: sign_payload_request, sign_payload_request']],
     ['p2p.disconnect-ends-open-request', 'dapp', ['historical', 'stable', 'candidate', 'remote'], [pending]],
     ['wc.plain-wallet', 'dapp', ['historical', 'stable'], ['an unmatched acknowledgement was delivered']]
   ])
+  assert.deepEqual(interopSpecs.filter(spec => spec.uncaughtOnRelease).map(spec => [spec.id, spec.uncaughtOnRelease!.side, spec.uncaughtOnRelease!.lanes, spec.uncaughtOnRelease!.errors]), [
+    ['p2p.relay-loss-before-ack', 'wallet', ['historical', 'stable'], ['Wallet: unhandled rejection: TypeError: fetch failed']]
+  ])
+  for (const spec of interopSpecs) assert.ok(!spec.uncaughtOnRelease || spec.uncaughtOnRelease.note.length > 40, spec.id)
   for (const spec of interopSpecs) assert.ok(!spec.failsOnRelease || spec.failsOnRelease.note.length > 40, spec.id)
   assert.deepEqual(interopSpecs.filter(spec => spec.needs).map(spec => [spec.id, spec.needs]), [
     ['p2p.upgrade-dapp-in-place', 'older-dapp'],
@@ -212,6 +273,91 @@ test('the relay record shows whether a WalletConnect message was delivered twice
   assert.equal(deliveredTwice('the response to the dApp', []), 'the relay did not deliver the response to the dApp twice: no such message passed it')
   assert.equal(deliveredTwice('the response to the dApp', [2, 2]), 'the relay did not deliver the response to the dApp twice: 2 messages, delivered 2 and 2 times')
   assert.equal(deliveredTwice('the response to the dApp', [3]), 'the relay did not deliver the response to the dApp twice: 1 messages, delivered 3 times')
+})
+
+test('a duplicate-delivery scenario reports each thing that went wrong', () => {
+  const p2p = { requestDeliveries: [2], answerDeliveries: [2, 2], shown: ['sign_payload_request'], successes: 1 }
+  assert.deepEqual(p2pDuplicateProblems(p2p), [])
+  // The record of the 4.8.4 wallet is this text.
+  assert.deepEqual(p2pDuplicateProblems({ ...p2p, shown: ['sign_payload_request', 'sign_payload_request'] }), ['the wallet application was shown 2 requests for one sign request: sign_payload_request, sign_payload_request'])
+  assert.deepEqual(p2pDuplicateProblems({ ...p2p, shown: [] }), ['the wallet application was shown 0 requests for one sign request: '])
+  assert.deepEqual(p2pDuplicateProblems({ ...p2p, requestDeliveries: [1] }), ['the relay sent the wallet 1 messages from the dApp, 1 times instead of the request twice'])
+  assert.deepEqual(p2pDuplicateProblems({ ...p2p, requestDeliveries: [] }), ['the relay sent the wallet no message from the dApp instead of the request twice'])
+  assert.deepEqual(p2pDuplicateProblems({ ...p2p, requestDeliveries: [2, 2] }), ['the relay sent the wallet 2 messages from the dApp, 2 and 2 times instead of the request twice'])
+  assert.deepEqual(p2pDuplicateProblems({ ...p2p, answerDeliveries: [2, 1] }), ['the relay sent the dApp 2 messages from the wallet, 2 and 1 times instead of the acknowledgement and the response twice each'])
+  assert.deepEqual(p2pDuplicateProblems({ ...p2p, answerDeliveries: [2] }), ['the relay sent the dApp 1 messages from the wallet, 2 times instead of the acknowledgement and the response twice each'])
+  assert.deepEqual(p2pDuplicateProblems({ ...p2p, successes: 2 }), ['the dApp reported 2 responses for one sign request'])
+  assert.deepEqual(p2pDuplicateProblems({ ...p2p, successes: 0 }), ['the dApp reported 0 responses for one sign request'])
+  assert.deepEqual(p2pDuplicateProblems({ first: 'Timeout: no answer', requestDeliveries: [1], answerDeliveries: [], shown: [], successes: 0, second: 'Timeout: no answer' }), [
+    'signing failed: Timeout: no answer',
+    'the relay sent the wallet 1 messages from the dApp, 1 times instead of the request twice',
+    'the relay sent the dApp no message from the wallet instead of the acknowledgement and the response twice each',
+    'the wallet application was shown 0 requests for one sign request: ',
+    'the dApp reported 0 responses for one sign request',
+    'signing after the repeated delivery failed: Timeout: no answer'
+  ])
+
+  const wc = { requestDeliveries: [2], responseDeliveries: [2], shown: ['sign_payload_request'], successes: 1 }
+  assert.deepEqual(wcDuplicateProblems(wc), [])
+  assert.deepEqual(wcDuplicateProblems({ ...wc, shown: ['sign_payload_request', 'sign_payload_request'] }), ['the wallet application was shown 2 requests for one sign request'])
+  assert.deepEqual(wcDuplicateProblems({ ...wc, shown: [] }), ['the wallet application was shown 0 requests for one sign request'])
+  assert.deepEqual(wcDuplicateProblems({ ...wc, successes: 2 }), ['the dApp reported 2 responses for one sign request'])
+  assert.deepEqual(wcDuplicateProblems({ ...wc, requestDeliveries: [1] }), ['the relay did not deliver the request to the wallet twice: 1 messages, delivered 1 times'])
+  assert.deepEqual(wcDuplicateProblems({ ...wc, responseDeliveries: [] }), ['the relay did not deliver the response to the dApp twice: no such message passed it'])
+  assert.deepEqual(wcDuplicateProblems({ ...wc, signed: 'Timeout: no answer', successes: 0 }), ['signing failed: Timeout: no answer', 'the dApp reported 0 responses for one sign request'])
+})
+
+test('a relay-loss scenario requires that the relays were down, and before the acknowledgement that they had not taken it', () => {
+  const quiet = { acknowledgementsTaken: 0, servedWhileDown: 0 }
+  assert.deepEqual(relayLossProblems('before-acknowledgement', quiet), [])
+  assert.deepEqual(relayLossProblems('before-acknowledgement', { ...quiet, acknowledgementsTaken: 1 }), ['the relays had taken the wallet\'s acknowledgement before they went down, so its loss was not exercised'])
+  // Once the dApp has the acknowledgement the relay has taken it, and that is the other scenario.
+  assert.deepEqual(relayLossProblems('acknowledged', { ...quiet, acknowledgementsTaken: 1 }), [])
+  for (const moment of ['acknowledged', 'before-acknowledgement'] as const) {
+    assert.deepEqual(relayLossProblems(moment, { ...quiet, servedWhileDown: 2 }), ['the relays served 2 requests while they were down'])
+    assert.deepEqual(relayLossProblems(moment, { ...quiet, approved: 'Peer command timed out' }), ['the wallet could not answer after the relays came back: Peer command timed out'])
+    assert.deepEqual(relayLossProblems(moment, { ...quiet, answer: 'no signature' }), ['the dApp did not get the answer: no signature'])
+  }
+})
+
+test('the runner judges a pairing from the whole results: a failure, a peer error or a missing scenario is never a pass', () => {
+  const recorded = (lanes: InteropLanes) => interopSpecs.map(spec => {
+    const expected = interopExpected(spec, lanes)
+    const detail = expected.status === 'fail' ? expected.problems.map(String).join('; ') : expected.status === 'not-applicable' ? expected.detail : 'ok'
+    return { id: spec.id, status: expected.status, detail, durationMs: 1, ...(expected.uncaught ? { peerErrors: expected.uncaught.map(String) } : {}) }
+  })
+  const remote: InteropLanes = { dapp: 'remote', wallet: 'remote' }
+  const clean = interopOutcome(remote, recorded(remote))
+  assert.equal(clean.status, 'beacon-interop-passed', clean.report.reasons.join(' | '))
+  assert.deepEqual(clean.report.sameAsRelease.map(entry => entry.id), ['p2p.disconnect-ends-open-request'])
+  assert.deepEqual(clean.report.counts, { scenarios: 17, pass: 14, fail: 1, timeout: 0, notApplicable: 2, error: 0 })
+  assert.equal(clean.report.scenarios.length, 17)
+
+  const failing = interopOutcome(remote, recorded(remote).map(entry => entry.id === 'p2p.session' ? { ...entry, status: 'fail' as const, detail: 'signing failed: no signature' } : entry))
+  assert.equal(failing.status, 'beacon-interop-failed')
+  assert.deepEqual(failing.report.reasons, ['p2p.session: expected pass, observed fail (signing failed: no signature)'])
+  // The reviewer's break: a patched wallet that leaves the failure of its acknowledgement unhandled.
+  const unhandled = interopOutcome(remote, recorded(remote).map(entry => entry.id === 'p2p.relay-loss-before-ack' ? { ...entry, peerErrors: ['Wallet: unhandled rejection: TypeError: fetch failed'] } : entry))
+  assert.equal(unhandled.status, 'beacon-interop-failed')
+  assert.deepEqual(unhandled.report.reasons, ['p2p.relay-loss-before-ack: uncaught error in a peer (Wallet: unhandled rejection: TypeError: fetch failed)'])
+  assert.equal(interopOutcome(remote, recorded(remote).slice(1)).status, 'beacon-incomplete')
+  assert.deepEqual(interopOutcome(remote, recorded(remote), ['--only']).report.reasons, ['Run with --only, which is for development only'])
+  assert.equal(interopOutcome(remote, recorded(remote).map(entry => entry.id === 'p2p.two-dapps' ? { ...entry, status: 'error' as const, detail: 'The check threw: Peer exited with code 1' } : entry)).status, 'beacon-incomplete')
+  const refused = interopOutcome(remote, recorded(remote).map((entry, index) => index < 4 ? { ...entry, refusedHosts: ['verify.walletconnect.org:443'] } : entry))
+  assert.deepEqual(refused.report.refusedHosts, { 'verify.walletconnect.org:443': 4 })
+
+  // With a 4.8.x wallet the same error is on record: it must occur, and it is listed.
+  for (const wallet of ['stable', 'historical'] as const) {
+    const lanes: InteropLanes = { dapp: 'remote', wallet }
+    const old = interopOutcome(lanes, recorded(lanes))
+    assert.equal(old.status, 'beacon-interop-passed', old.report.reasons.join(' | '))
+    assert.ok(old.report.sameAsRelease.some(entry => entry.id === 'p2p.relay-loss-before-ack' && entry.detail === 'uncaught in a peer: Wallet: unhandled rejection: TypeError: fetch failed'))
+    const gone = interopOutcome(lanes, recorded(lanes).map(entry => entry.id === 'p2p.relay-loss-before-ack' ? { id: entry.id, status: entry.status, detail: entry.detail, durationMs: 1 } : entry))
+    assert.equal(gone.status, 'beacon-expectation-drift')
+    assert.deepEqual(gone.report.reasons, ['p2p.relay-loss-before-ack: the uncaught error on record for a ' + wallet + ' wallet did not occur (Wallet: unhandled rejection: TypeError: fetch failed): its record is out of date'])
+    // The record is for that scenario only.
+    assert.equal(interopOutcome(lanes, recorded(lanes).map(entry => entry.id === 'p2p.relay-loss-during-request' ? { ...entry, peerErrors: ['Wallet: unhandled rejection: TypeError: fetch failed'] } : entry)).status, 'beacon-interop-failed')
+  }
 })
 
 test('only the public smoke may let a peer reach another machine', async () => {

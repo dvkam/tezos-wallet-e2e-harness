@@ -21,7 +21,7 @@ import { interopScenarioIds, runChecks, runInterop, runPublicSmoke, stopChecks, 
 import {
   acquireRemotePackages, beaconLanes, compareWithConsumerPin, installLane, isBeaconLane, loadRemotePin, type BeaconLane
 } from '../e2e/beacon/support/lanes.ts'
-import { beaconExitCode, beaconInteropVerdict, beaconVerdict, knownToFail, type BeaconMutationResult } from './beacon-verdict.ts'
+import { beaconExitCode, beaconInteropVerdict, beaconVerdict, knownToFail, type BeaconMutationResult, type InteropLanes } from './beacon-verdict.ts'
 import { ensureDiskSpace } from './disk-space.mjs'
 import { loadRemoteSdkConfig } from './remote-sdk.ts'
 
@@ -182,6 +182,28 @@ function refusedByHost(results: readonly CheckResult[]) {
   return refusedHosts
 }
 
+/** Judge the results of one pairing: the status, and what the report says about it. Results go to the verdict whole. */
+export function interopOutcome(lanes: InteropLanes, results: readonly CheckResult[], developmentOptions: readonly string[] = []) {
+  const verdict = beaconInteropVerdict({ lanes, specs: interopSpecs, results, developmentOptions })
+  return { status: verdict.status, report: { reasons: verdict.reasons, sameAsRelease: verdict.sameAsRelease, counts: verdict.counts, refusedHosts: refusedByHost(results), scenarios: verdict.scenarios } }
+}
+
+/**
+ * Judge the results of one regression run. `pinAgreement` compares this suite's pin of the
+ * remote packages with the consumer lane's: when both name the same commit, any difference
+ * makes the run incomplete.
+ */
+export function regressionOutcome(input: { lane: BeaconLane; results: readonly CheckResult[]; mutationResults: readonly BeaconMutationResult[] | undefined; pinAgreement: { sameCommit: boolean; problems: readonly string[] } | undefined; developmentOptions?: readonly string[] }) {
+  const verdict = beaconVerdict({
+    lane: input.lane, specs: catalogue, results: input.results,
+    ...(input.mutationResults ? { mutations: input.mutationResults } : {}),
+    expectedMutations: mutations,
+    provenanceProblems: input.pinAgreement?.sameCommit ? input.pinAgreement.problems : [],
+    developmentOptions: input.developmentOptions ?? []
+  })
+  return { status: verdict.status, report: { reasons: verdict.reasons, knownFailures: verdict.knownFailures, counts: verdict.counts, mutants: verdict.mutants, refusedHosts: refusedByHost(input.results), checks: verdict.checks } }
+}
+
 async function runInteropPair(args: { dapp: BeaconLane; wallet: BeaconLane; upgradeFrom?: BeaconLane; only?: string[] }) {
   const lanes = { dapp: args.dapp, wallet: args.wallet, ...(args.upgradeFrom ? { upgradeFrom: args.upgradeFrom } : {}) }
   const report = await runReported('beacon-interop-' + args.dapp + '-dapp-' + args.wallet + '-wallet', { suite: 'beacon-interop', dapp: args.dapp, wallet: args.wallet, upgradeFrom: args.upgradeFrom ?? null }, async ({ directory, workRoot, signal, report, save }) => {
@@ -196,9 +218,9 @@ async function runInteropPair(args: { dapp: BeaconLane; wallet: BeaconLane; upgr
       onResult: result => console.log(describe(result))
     })
     await writeFile(path.join(directory, 'scenarios.json'), JSON.stringify(results, null, 2) + '\n')
-    const verdict = beaconInteropVerdict({ lanes, specs: interopSpecs, results })
-    Object.assign(report, { reasons: verdict.reasons, sameAsRelease: verdict.sameAsRelease, counts: verdict.counts, refusedHosts: refusedByHost(results), scenarios: verdict.scenarios })
-    return verdict.status
+    const outcome = interopOutcome(lanes, results, args.only ? ['--only'] : [])
+    Object.assign(report, outcome.report)
+    return outcome.status
   })
   const exitCode = beaconExitCode(String(report.status))
   console.log(JSON.stringify({ status: report.status, ...lanes, counts: report.counts, reasons: report.reasons, sameAsRelease: report.sameAsRelease, refusedHosts: report.refusedHosts, error: report.error }, null, 2))
@@ -231,13 +253,12 @@ export async function runBeacon(argv: readonly string[]) {
   const { lane } = args
   const report = await runReported('beacon-regression-' + lane, { suite: 'beacon-regression', lane, beaconVersion: beaconLanes[lane] }, async ({ directory, workRoot, signal, report, save }) => {
     await ensureDiskSpace([workRoot, directory])
-    const provenanceProblems: string[] = []
+    let pinAgreement: ReturnType<typeof compareWithConsumerPin> | undefined
     if (lane === 'remote') {
       const consumer = loadRemoteSdkConfig().beacon
-      const agreement = compareWithConsumerPin(pin, consumer)
-      report.remote = { repo: pin.repo, branch: pin.branch, commit: pin.commit, baseTag: pin.baseTag, consumerLaneCommit: consumer.commit, sameCommitAsConsumerLane: agreement.sameCommit }
-      if (agreement.sameCommit) provenanceProblems.push(...agreement.problems)
-      else console.log('Note: ' + agreement.problems.join('; '))
+      pinAgreement = compareWithConsumerPin(pin, consumer)
+      report.remote = { repo: pin.repo, branch: pin.branch, commit: pin.commit, baseTag: pin.baseTag, consumerLaneCommit: consumer.commit, sameCommitAsConsumerLane: pinAgreement.sameCommit }
+      if (!pinAgreement.sameCommit) console.log('Note: ' + pinAgreement.problems.join('; '))
     }
     const installed = await installLane(lane, workRoot, signal)
     report.installed = { packages: installed.packages, manifestSha256: installed.manifestSha256, lockSha256: installed.lockSha256, beacon: installed.beacon }
@@ -253,15 +274,12 @@ export async function runBeacon(argv: readonly string[]) {
       mutationResults = await runMutations(installed.directory, selected, known, workRoot, line => console.log(line))
       await writeFile(path.join(directory, 'mutations.json'), JSON.stringify(mutationResults, null, 2) + '\n')
     }
-    const verdict = beaconVerdict({
-      lane, specs: catalogue, results,
-      ...(mutationResults ? { mutations: mutationResults } : {}),
-      expectedMutations: mutations,
-      provenanceProblems,
+    const outcome = regressionOutcome({
+      lane, results, mutationResults, pinAgreement,
       developmentOptions: [...(args.only ? ['--only'] : []), ...(args.noMutations ? ['--no-mutations'] : [])]
     })
-    Object.assign(report, { reasons: verdict.reasons, knownFailures: verdict.knownFailures, counts: verdict.counts, mutants: verdict.mutants, refusedHosts: refusedByHost(results), checks: verdict.checks })
-    return verdict.status
+    Object.assign(report, outcome.report)
+    return outcome.status
   })
   const exitCode = beaconExitCode(String(report.status))
   console.log(JSON.stringify({

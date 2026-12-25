@@ -21,11 +21,24 @@ import {
  * that side the scenario must fail in exactly that way: another failure fails the pairing, and
  * a pass means the record is out of date. `remote` is listed where the patched build keeps the
  * behaviour of 4.9.0-ecad.
+ *
+ * `uncaughtOnRelease` does the same for an error that a released version leaves unhandled in
+ * its own process while the scenario passes. With such a lane on that side exactly that error
+ * must occur. With any other lane it is a finding, as every uncaught error is.
  */
 export const interopSpecs: readonly InteropSpec[] = [
   { id: 'p2p.session' },
   { id: 'p2p.restart-both' },
   { id: 'p2p.relay-loss-during-request' },
+  {
+    id: 'p2p.relay-loss-before-ack',
+    uncaughtOnRelease: {
+      side: 'wallet',
+      lanes: ['historical', 'stable'],
+      errors: ['Wallet: unhandled rejection: TypeError: fetch failed'],
+      note: 'A 4.8.x wallet does not wait for its acknowledgement to be sent, and nothing handles the failure when the relay is gone. 4.9.0-ecad and later log it.'
+    }
+  },
   {
     id: 'p2p.duplicate-delivery',
     failsOnRelease: {
@@ -118,6 +131,74 @@ async function disconnectDuringRequest(environment: Environment) {
   return { dapp, wallet, outcome, closed: dapp.count('CHANNEL_CLOSED', undefined, since) }
 }
 
+const messageSend = '/rooms/{room}/send/m.room.message/{txn}'
+
+/**
+ * Every relay goes down for six seconds while a sign request is open, and the request must be
+ * answered after they return. The relays go down either once the dApp has the wallet's
+ * acknowledgement, or at once when the wallet application is shown the request: then the
+ * acknowledgement is still on its way and its send fails.
+ */
+async function relayLoss(environment: Environment, moment: 'acknowledged' | 'before-acknowledgement'): Promise<CheckOutcome> {
+  const { group, dapp, wallet, paired, walletUser } = await p2p(environment)
+  if (failed(paired) || !walletUser) return { status: 'fail', detail: 'pairing failed: ' + failed(paired) }
+  // The relay's own record of the messages it has taken from the wallet.
+  const taken = () => group.world.log.filter(record => record.user === walletUser && record.endpoint === messageSend && record.status === 200).length
+  const sinceRequest = dapp.mark()
+  const takenBefore = taken()
+  const open = await pending(dapp, wallet)
+  if (moment === 'acknowledged') await dapp.waitFor('ACKNOWLEDGE_RECEIVED', { since: sinceRequest, timeoutMs: 15_000 })
+  const requestsBefore = group.world.log.length
+  for (const relay of group.relays) relay.setDown(true)
+  const acknowledgementsTaken = taken() - takenBefore
+  await sleep(6_000)
+  const servedWhileDown = group.world.log.length - requestsBefore
+  for (const relay of group.relays) relay.setDown(false)
+  await sleep(3_000)
+  const approved = await wallet.command('approve', { id: open.id }, 45_000).then(() => undefined, error => String(error.message))
+  const outcome = await settle(open.done, 60_000, 'sign request')
+  const problems = relayLossProblems(moment, { acknowledgementsTaken, servedWhileDown, approved, answer: outcome.result?.signature === signature ? undefined : failed(outcome) ?? 'no signature' })
+  const next = await sign(dapp, 30_000).catch(error => ({ error: { name: 'Error', message: String(error) } }))
+  await wallet.command('setRespond', { mode: 'auto' })
+  return verdict(problems, { acknowledgementsTaken, nextRequestWhileManual: failed(next) ?? 'answered' }, moment === 'acknowledged'
+    ? 'A request that is open while every relay is down for six seconds is answered after the relays return'
+    : 'A request whose acknowledgement is lost because every relay goes down is answered after the relays return')
+}
+
+/** What is wrong after a relay loss. `acknowledgementsTaken` is the relay's count of wallet messages it took for the request before it went down. */
+export function relayLossProblems(moment: 'acknowledged' | 'before-acknowledgement', seen: { acknowledgementsTaken: number; servedWhileDown: number; approved?: string | undefined; answer?: string | undefined }) {
+  const problems: string[] = []
+  // The case is the loss of the acknowledgement: a relay that took it first has not produced that case.
+  if (moment === 'before-acknowledgement' && seen.acknowledgementsTaken !== 0) problems.push('the relays had taken the wallet\'s acknowledgement before they went down, so its loss was not exercised')
+  if (seen.servedWhileDown !== 0) problems.push('the relays served ' + seen.servedWhileDown + ' requests while they were down')
+  if (seen.approved) problems.push('the wallet could not answer after the relays came back: ' + seen.approved)
+  if (seen.answer) problems.push('the dApp did not get the answer: ' + seen.answer)
+  return problems
+}
+
+/** What is wrong after a Matrix request and its two answers were each to be delivered twice. The delivery counts are the relay's, one per message. */
+export function p2pDuplicateProblems(seen: { first?: string | undefined; requestDeliveries: readonly number[]; answerDeliveries: readonly number[]; shown: readonly string[]; successes: number; second?: string | undefined }) {
+  const problems: string[] = []
+  const sent = (deliveries: readonly number[], from: string) => deliveries.length === 0 ? 'no message from the ' + from : deliveries.length + ' messages from the ' + from + ', ' + deliveries.join(' and ') + ' times'
+  if (seen.first) problems.push('signing failed: ' + seen.first)
+  if (seen.requestDeliveries.join() !== '2') problems.push('the relay sent the wallet ' + sent(seen.requestDeliveries, 'dApp') + ' instead of the request twice')
+  if (seen.answerDeliveries.join() !== '2,2') problems.push('the relay sent the dApp ' + sent(seen.answerDeliveries, 'wallet') + ' instead of the acknowledgement and the response twice each')
+  if (seen.shown.length !== 1) problems.push('the wallet application was shown ' + seen.shown.length + ' requests for one sign request: ' + seen.shown.join(', '))
+  if (seen.successes !== 1) problems.push('the dApp reported ' + seen.successes + ' responses for one sign request')
+  if (seen.second) problems.push('signing after the repeated delivery failed: ' + seen.second)
+  return problems
+}
+
+/** The same for WalletConnect: one request and one response, each to be delivered twice. */
+export function wcDuplicateProblems(seen: { requestDeliveries: readonly number[]; responseDeliveries: readonly number[]; signed?: string | undefined; shown: readonly string[]; successes: number }) {
+  const problems: string[] = []
+  for (const problem of [deliveredTwice('the request to the wallet', seen.requestDeliveries), deliveredTwice('the response to the dApp', seen.responseDeliveries)]) if (problem) problems.push(problem)
+  if (seen.signed) problems.push('signing failed: ' + seen.signed)
+  if (seen.shown.length !== 1) problems.push('the wallet application was shown ' + seen.shown.length + ' requests for one sign request')
+  if (seen.successes !== 1) problems.push('the dApp reported ' + seen.successes + ' responses for one sign request')
+  return problems
+}
+
 /** For each message published with this tag: how often the relay sent it to the one other client on its topic. */
 export function wcDeliveries(log: readonly WcRelayRecord[], tag: number) {
   return log.filter(record => record.method === 'irn_publish' && record.tag === tag)
@@ -165,33 +246,8 @@ export const interopScenarios: readonly RelayCheck[] = [
       return verdict(problems, { pairingEventsAfterRestart: reloaded.count('PAIR_INIT') }, 'After both processes restart on their stored state, the dApp signs without pairing again')
     }
   },
-  {
-    id: 'p2p.relay-loss-during-request',
-    async run(environment) {
-      const { group, dapp, wallet, paired } = await p2p(environment)
-      if (failed(paired)) return { status: 'fail', detail: 'pairing failed: ' + failed(paired) }
-      const sinceRequest = dapp.mark()
-      const open = await pending(dapp, wallet)
-      // The relays go down once the request is open and acknowledged, not while the wallet's
-      // acknowledgement is on its way: that would be another scenario, and a race.
-      await dapp.waitFor('ACKNOWLEDGE_RECEIVED', { since: sinceRequest, timeoutMs: 15_000 })
-      const requestsBefore = group.world.log.length
-      for (const relay of group.relays) relay.setDown(true)
-      await sleep(6_000)
-      const servedWhileDown = group.world.log.length - requestsBefore
-      for (const relay of group.relays) relay.setDown(false)
-      await sleep(3_000)
-      const approved = await wallet.command('approve', { id: open.id }, 45_000).then(() => undefined, error => String(error.message))
-      const outcome = await settle(open.done, 60_000, 'sign request')
-      const problems: string[] = []
-      if (servedWhileDown !== 0) problems.push('the relays served ' + servedWhileDown + ' requests while they were down')
-      if (approved) problems.push('the wallet could not answer after the relays came back: ' + approved)
-      if (outcome.result?.signature !== signature) problems.push('the dApp did not get the answer: ' + (failed(outcome) ?? 'no signature'))
-      const next = await sign(dapp, 30_000).catch(error => ({ error: { name: 'Error', message: String(error) } }))
-      await wallet.command('setRespond', { mode: 'auto' })
-      return verdict(problems, { nextRequestWhileManual: failed(next) ?? 'answered' }, 'A request that is open while every relay is down for six seconds is answered after the relays return')
-    }
-  },
+  { id: 'p2p.relay-loss-during-request', run: environment => relayLoss(environment, 'acknowledged') },
+  { id: 'p2p.relay-loss-before-ack', run: environment => relayLoss(environment, 'before-acknowledgement') },
   {
     id: 'p2p.duplicate-delivery',
     async run(environment) {
@@ -211,13 +267,7 @@ export const interopScenarios: readonly RelayCheck[] = [
       const shown = requestTypes(wallet, since)
       const successes = dapp.count('SIGN_REQUEST_SUCCESS', undefined, dappSince)
       const second = await sign(dapp)
-      const problems: string[] = []
-      if (failed(first)) problems.push('signing failed: ' + failed(first))
-      if (requestDeliveries.join() !== '2') problems.push('the relay sent the wallet ' + (requestDeliveries.length === 0 ? 'no message from the dApp' : requestDeliveries.length + ' messages from the dApp, ' + requestDeliveries.join(' and ') + ' times') + ' instead of the request twice')
-      if (answerDeliveries.join() !== '2,2') problems.push('the relay sent the dApp ' + (answerDeliveries.length === 0 ? 'no message from the wallet' : answerDeliveries.length + ' messages from the wallet, ' + answerDeliveries.join(' and ') + ' times') + ' instead of the acknowledgement and the response twice each')
-      if (shown.length !== 1) problems.push('the wallet application was shown ' + shown.length + ' requests for one sign request: ' + shown.join(', '))
-      if (successes !== 1) problems.push('the dApp reported ' + successes + ' responses for one sign request')
-      if (failed(second)) problems.push('signing after the repeated delivery failed: ' + failed(second))
+      const problems = p2pDuplicateProblems({ first: failed(first), requestDeliveries, answerDeliveries, shown, successes, second: failed(second) })
       return verdict(problems, { requestDeliveries, answerDeliveries, shown, successes }, 'A request and its response that the relay delivers twice are handled once')
     }
   },
@@ -433,11 +483,7 @@ export const interopScenarios: readonly RelayCheck[] = [
       const responseDeliveries = wcDeliveries(during, responseTag)
       const shown = requestTypes(wallet, since)
       const successes = dapp.count('SIGN_REQUEST_SUCCESS', undefined, dappSince)
-      const problems: string[] = []
-      for (const problem of [deliveredTwice('the request to the wallet', requestDeliveries), deliveredTwice('the response to the dApp', responseDeliveries)]) if (problem) problems.push(problem)
-      if (failed(signed)) problems.push('signing failed: ' + failed(signed))
-      if (shown.length !== 1) problems.push('the wallet application was shown ' + shown.length + ' requests for one sign request')
-      if (successes !== 1) problems.push('the dApp reported ' + successes + ' responses for one sign request')
+      const problems = wcDuplicateProblems({ requestDeliveries, responseDeliveries, signed: failed(signed), shown, successes })
       return verdict(problems, { requestDeliveries, responseDeliveries, shown, successes }, 'A WalletConnect request and response that the relay delivers twice are handled once')
     }
   },

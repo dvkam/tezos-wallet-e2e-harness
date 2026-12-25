@@ -150,17 +150,18 @@ node scripts/run-beacon.ts interop --dapp candidate --wallet candidate
 
 | Status | Meaning |
 | --- | --- |
-| `beacon-interop-passed` | Every scenario did what the lane names call for: it passed, failed exactly as recorded for the lane on the side that decides it, or was not applicable for the recorded reason. |
-| `beacon-interop-failed` | A scenario failed, timed out, failed for another reason than recorded, ran or did not run against what the lane names call for, or a peer had an uncaught error. |
-| `beacon-expectation-drift` | A scenario recorded as failing with one of these lanes passed. The record is out of date. |
-| `beacon-incomplete` | A scenario threw, lost a peer or left no result, or a result is missing, as with `--only`. |
+| `beacon-interop-passed` | Every scenario did what the lane names call for: it passed, failed exactly as recorded for the lane on the side that decides it, or was not applicable for the recorded reason. No peer had an uncaught error other than one recorded for its lane. |
+| `beacon-interop-failed` | A scenario failed, timed out, failed for another reason than recorded, ran or did not run against what the lane names call for, or a peer had an uncaught error that is not on record for its lane and that scenario. |
+| `beacon-expectation-drift` | A scenario recorded as failing with one of these lanes passed, or an uncaught error recorded for one of these lanes did not occur. The record is out of date. |
+| `beacon-incomplete` | A scenario threw, lost a peer or left no result, a result is missing, or `--only` was used. |
 | `interrupted`, `failed` | As for the regression runs. |
 
 | Scenario | What must hold |
 | --- | --- |
 | `p2p.session` | Pairing, permission, sign and operation requests work over Matrix. |
 | `p2p.restart-both` | After both processes restart on their stored state, the dApp signs without pairing again. |
-| `p2p.relay-loss-during-request` | A request that is open while every relay is down for six seconds is answered after the relays return. |
+| `p2p.relay-loss-during-request` | A request that is open while every relay is down for six seconds is answered after the relays return. The relays go down once the dApp has the wallet's acknowledgement. |
+| `p2p.relay-loss-before-ack` | The same, but the relays go down at once when the wallet application is shown the request, so the wallet's acknowledgement is lost. The request is still answered, and the failed send leaves no uncaught error in the wallet. |
 | `p2p.duplicate-delivery` | A request and its response that the relay delivers twice are handled once. |
 | `p2p.out-of-order` | Two requests that reach the wallet in reverse order each get their own response. |
 | `p2p.two-dapps` | Two dApps paired with one wallet each get their own responses. |
@@ -175,7 +176,7 @@ node scripts/run-beacon.ts interop --dapp candidate --wallet candidate
 | `wc.expired-pairing` | A pairing URI past its expiry is refused and shows the wallet application nothing. |
 | `wc.plain-wallet` | A Beacon dApp pairs and signs with a WalletConnect wallet that knows nothing of Beacon's acknowledgement convention, and sends it no extra parameters. |
 
-A scenario that injects a fault also checks, from the relay's own record, that the fault happened: that the relay served nothing while down, held two messages, or delivered a message twice. The two duplicate-delivery scenarios count deliveries per message and receiver. Over Matrix the relay repeats to each side only what the other side sent, and the scenario requires that the wallet was sent the request twice and the dApp the acknowledgement and the response twice each. Over WalletConnect it requires two deliveries of the session request and two of its response.
+A scenario that injects a fault also checks, from the relay's own record, that the fault happened: that the relay served nothing while down, had not taken the wallet's acknowledgement before it went down, held two messages, or delivered a message twice. The two duplicate-delivery scenarios count deliveries per message and receiver. Over Matrix the relay repeats to each side only what the other side sent, and the scenario requires that the wallet was sent the request twice and the dApp the acknowledgement and the response twice each. Over WalletConnect it requires two deliveries of the session request and two of its response.
 
 The verdict works out from the lane names which scenarios must run. The four WalletConnect scenarios with a Beacon wallet must run when the wallet lane is `candidate` or `remote`, and must report themselves not applicable when it is 4.8.x, which has no WalletConnect transport in `beacon-wallet`. An upgrade scenario must run when `--upgrade-from` names another lane than the side it upgrades. A scenario that says "not applicable" where the lanes call for a run fails the pairing, so a build that lost a transport cannot pass as an old one.
 
@@ -185,15 +186,21 @@ Three scenarios fail with released versions. [`interopSpecs`](../e2e/beacon/chec
 - `wc.plain-wallet` fails with a 4.8.x dApp, which accepts a WalletConnect acknowledgement that names no request. 4.9.0-ecad and later ignore it.
 - `p2p.duplicate-delivery` fails with a 4.8.4 wallet, which shows its application a request again when the relay delivers it a second time after the answer. 4.8.5 and later show it once.
 
-With such a lane on that side the scenario must fail in exactly that way. The failure is then listed under `sameAsRelease` in the result and does not fail the pairing, because the pairing is no worse than the release. Another failure, a timeout or a thrown scenario fails the pairing. A pass is `beacon-expectation-drift`. This holds in every pairing, so a run with one release on both sides verifies the record for that release:
+With such a lane on that side the scenario must fail in exactly that way. The failure is then listed under `sameAsRelease` in the result and does not fail the pairing, because the pairing is no worse than the release. Another failure, a timeout or a thrown scenario fails the pairing. A pass is `beacon-expectation-drift`.
+
+One scenario passes with released versions but leaves an uncaught error, recorded in the same way with its exact text:
+
+- `p2p.relay-loss-before-ack` with a 4.8.x wallet leaves `Wallet: unhandled rejection: TypeError: fetch failed`. A 4.8.x wallet does not wait for its acknowledgement to be sent, and nothing handles the failure when the relay is gone. 4.9.0-ecad and later log it, and `remote` must too.
+
+With a 4.8.x wallet exactly that error must occur; it is listed under `sameAsRelease`. If it does not occur, the run is `beacon-expectation-drift`. With any other wallet, and in any other scenario, the same error is a finding and fails the pairing, as every uncaught error does.
+
+All of this holds in every pairing, so a run with one release on both sides verifies the records for that release:
 
 ```sh
 node scripts/run-beacon.ts interop --dapp candidate --wallet candidate
 node scripts/run-beacon.ts interop --dapp stable --wallet stable
 node scripts/run-beacon.ts interop --dapp historical --wallet historical
 ```
-
-`p2p.relay-loss-during-request` takes the relays down once the dApp has the wallet's acknowledgement of the open request. Taking them down while that acknowledgement is on its way is another case: a 4.8.x wallet then leaves an unhandled rejection (`TypeError: fetch failed`), because it does not wait for the acknowledgement to be sent and nothing handles its failure. 4.9.0-ecad and later log the failure. No scenario covers that case.
 
 ### Public relay smoke
 

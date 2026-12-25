@@ -102,6 +102,8 @@ export const beaconExitCode = (status: string) =>
 
 const short = (text: string) => text.length > 300 ? text.slice(0, 300) + '...' : text
 
+const developmentReasons = (options: readonly string[] = []) => options.map(option => 'Run with ' + option + ', which is for development only')
+
 export function beaconVerdict(input: {
   lane: BeaconLaneName
   specs: readonly BeaconCheckSpec[]
@@ -114,8 +116,7 @@ export function beaconVerdict(input: {
   /** Options that leave part of a run out. Such a run is never a result, whatever it selected. */
   developmentOptions?: readonly string[]
 }) {
-  const incomplete: string[] = [...(input.provenanceProblems ?? [])]
-  for (const option of input.developmentOptions ?? []) incomplete.push('Run with ' + option + ', which is for development only')
+  const incomplete = [...(input.provenanceProblems ?? []), ...developmentReasons(input.developmentOptions)]
   const regressions: string[] = []
   const drift: string[] = []
   const controls: string[] = []
@@ -259,6 +260,12 @@ export type InteropSpec = {
    * show it on that side, and the problems the scenario then reports.
    */
   failsOnRelease?: { side: 'dapp' | 'wallet'; lanes: readonly BeaconLaneName[]; problems: readonly BeaconProblem[]; note: string }
+  /**
+   * An error that released versions leave unhandled in a peer during the scenario: the side
+   * whose version decides it, the lanes that show it on that side, and each error as
+   * "<peer>: <error>", matched in full. With such a lane the error must occur.
+   */
+  uncaughtOnRelease?: { side: 'dapp' | 'wallet'; lanes: readonly BeaconLaneName[]; errors: readonly BeaconProblem[]; note: string }
 }
 /** What a scenario says when it does not apply. The verdict accepts only this text, and only where the lanes say so. */
 export const interopNotApplicable: Readonly<Record<InteropNeed, string>> = {
@@ -276,18 +283,20 @@ export function interopExpected(spec: InteropSpec, lanes: InteropLanes): BeaconO
       : spec.needs === 'older-dapp' ? lanes.upgradeFrom !== undefined && lanes.upgradeFrom !== lanes.dapp
         : lanes.upgradeFrom !== undefined && lanes.upgradeFrom !== lanes.wallet
   if (!applies) return { status: 'not-applicable', detail: interopNotApplicable[spec.needs!] }
-  if (spec.failsOnRelease?.lanes.includes(lanes[spec.failsOnRelease.side])) return { status: 'fail', problems: spec.failsOnRelease.problems }
-  return { status: 'pass' }
+  const uncaught = spec.uncaughtOnRelease?.lanes.includes(lanes[spec.uncaughtOnRelease.side]) ? { uncaught: spec.uncaughtOnRelease.errors } : {}
+  if (spec.failsOnRelease?.lanes.includes(lanes[spec.failsOnRelease.side])) return { status: 'fail', problems: spec.failsOnRelease.problems, ...uncaught }
+  return { status: 'pass', ...uncaught }
 }
 
 /**
  * One pairing of a dApp lane with a wallet lane. Every scenario must do what the lane names
  * call for: pass, fail exactly as recorded for the lane on the side that decides it, or be not
- * applicable for the recorded reason. A recorded failure that passes is drift, in every
- * pairing, so a run with a release on both sides verifies the record for that release.
+ * applicable for the recorded reason. A recorded failure that passes, or a recorded uncaught
+ * error that does not occur, is drift in every pairing, so a run with a release on both sides
+ * verifies the record for that release.
  */
-export function beaconInteropVerdict(input: { lanes: InteropLanes; specs: readonly InteropSpec[]; results: readonly BeaconCheckResult[] }) {
-  const incomplete: string[] = []
+export function beaconInteropVerdict(input: { lanes: InteropLanes; specs: readonly InteropSpec[]; results: readonly BeaconCheckResult[]; developmentOptions?: readonly string[] }) {
+  const incomplete = developmentReasons(input.developmentOptions)
   const failures: string[] = []
   const drift: string[] = []
   const sameAsRelease: { id: string; note: string; detail: string }[] = []
@@ -296,6 +305,11 @@ export function beaconInteropVerdict(input: { lanes: InteropLanes; specs: readon
     if (spec.failsOnRelease && (spec.failsOnRelease.problems.length === 0 || spec.failsOnRelease.lanes.length === 0 || spec.failsOnRelease.note.length < 40)) {
       incomplete.push(spec.id + ': the record of its failure on a release names no lane, no problem or no reason')
     }
+    if (spec.uncaughtOnRelease && (spec.uncaughtOnRelease.errors.length === 0 || spec.uncaughtOnRelease.lanes.length === 0 || spec.uncaughtOnRelease.note.length < 40)) {
+      incomplete.push(spec.id + ': the record of an uncaught error on a release names no lane, no error or no reason')
+    }
+    // On the remote lane an uncaught error is a finding. Only a release can be on record with one.
+    if (spec.uncaughtOnRelease?.lanes.includes('remote')) incomplete.push(spec.id + ': an uncaught error cannot be recorded for the remote lane')
   }
   for (const result of input.results) if (!input.specs.some(spec => spec.id === result.id)) incomplete.push('Result for unknown scenario ' + result.id)
   const who = (spec: InteropSpec) => input.lanes[spec.failsOnRelease!.side] + (spec.failsOnRelease!.side === 'dapp' ? ' dApp' : ' wallet')
@@ -322,9 +336,17 @@ export function beaconInteropVerdict(input: { lanes: InteropLanes; specs: readon
       failures.push(spec.id + ': must run with these lanes, but reported itself not applicable (' + short(result.detail) + ')')
     } else failures.push(spec.id + ': expected ' + expected.status + ', observed ' + observed)
     // An uncaught error in a dApp or wallet process is a finding, whatever the scenario concluded.
-    const peerErrors = [...new Set(result.peerErrors ?? [])]
-    for (const error of peerErrors) failures.push(spec.id + ': uncaught error in a peer (' + short(error) + ')')
-    return { id: spec.id, expected: expected.status, observed: result.status, asExpected: asExpected && peerErrors.length === 0 }
+    // Where the release on that side is on record with one, exactly that one must occur.
+    const uncaught = compareUncaught(result.peerErrors ?? [], expected.uncaught ?? [])
+    for (const error of uncaught.unexpected) failures.push(spec.id + ': uncaught error in a peer (' + short(error) + ')')
+    if (result.status !== 'error' && expected.uncaught?.length) {
+      const record = spec.uncaughtOnRelease!
+      const lane = input.lanes[record.side] + (record.side === 'dapp' ? ' dApp' : ' wallet')
+      for (const error of uncaught.missing) drift.push(spec.id + ': the uncaught error on record for a ' + lane + ' did not occur (' + short(error) + '): its record is out of date')
+      const recorded = [...new Set(result.peerErrors ?? [])].filter(error => !uncaught.unexpected.includes(error))
+      if (recorded.length) sameAsRelease.push({ id: spec.id, note: record.note, detail: 'uncaught in a peer: ' + short(recorded.join(' | ')) })
+    }
+    return { id: spec.id, expected: expected.status, observed: result.status, asExpected: asExpected && uncaught.unexpected.length === 0 && uncaught.missing.length === 0 }
   })
   const count = (status: BeaconCheckStatus) => input.results.filter(result => result.status === status).length
   return {
@@ -334,7 +356,7 @@ export function beaconInteropVerdict(input: { lanes: InteropLanes; specs: readon
           : 'beacon-interop-passed' as const,
     lanes: input.lanes,
     reasons: [...incomplete, ...failures, ...drift],
-    /** Failures the release shows as well, with the same reason. They do not change the status and are always listed. */
+    /** Failures and uncaught errors the release shows as well, exactly as recorded. They do not change the status and are always listed. */
     sameAsRelease,
     counts: { scenarios: input.specs.length, pass: count('pass'), fail: count('fail'), timeout: count('timeout'), notApplicable: count('not-applicable'), error: count('error') },
     scenarios: rows

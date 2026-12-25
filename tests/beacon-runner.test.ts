@@ -9,10 +9,12 @@ import { fileURLToPath } from 'node:url'
 import { catalogue } from '../e2e/beacon/catalogue.ts'
 import { syncFilterProblems } from '../e2e/beacon/checks/matrix.ts'
 import { Environment, summarisePeers, type Tls } from '../e2e/beacon/checks/scenario.ts'
-import { localOutcome, runLocalCheck, runRelayCheck } from '../e2e/beacon/run-checks.ts'
+import { mutations } from '../e2e/beacon/mutations.ts'
+import { localOutcome, runLocalCheck, runRelayCheck, type CheckResult } from '../e2e/beacon/run-checks.ts'
 import { installedBeaconProblems, lanePackages, loadRemotePin, remotePackageProblems } from '../e2e/beacon/support/lanes.ts'
 import { describeUncaught } from '../e2e/beacon/support/uncaught.ts'
-import { applyMutation, parseBeaconArgs, sourceState, withMutatedFile } from '../scripts/run-beacon.ts'
+import { knownToFail, matchesProblems, type BeaconLaneName, type BeaconMutationResult } from '../scripts/beacon-verdict.ts'
+import { applyMutation, parseBeaconArgs, regressionOutcome, sourceState, withMutatedFile } from '../scripts/run-beacon.ts'
 
 const scratch = () => mkdtemp(path.join(os.tmpdir(), 'beacon-runner-test-'))
 const noTls: Tls = { key: '', cert: '', certPath: '' }
@@ -182,6 +184,20 @@ test('a relay check that throws or loses a peer is an error, one that does not f
     }, lanes, noTls, root)
     assert.equal(withDeadPeer.status, 'error')
     assert.equal(withDeadPeer.detail, 'A peer died during the check: Wallet exited with code 1. The check had concluded: pass (Nothing was asked of the wallet again)')
+    // What the peers reported goes into the result, whatever the check concluded.
+    const noisy = await runRelayCheck({
+      id: 'noisy-peers',
+      run: async (environment: Environment) => {
+        const peers = (environment as unknown as { peers: { name: string; peer: unknown }[] }).peers
+        peers.push({ name: 'Wallet', peer: { refused: [{ host: 'verify.walletconnect.org', port: 443 }], uncaught: ['unhandled rejection: TypeError: fetch failed'], died: () => undefined } })
+        peers.push({ name: 'dApp', peer: { refused: [{ host: 'verify.walletconnect.org', port: 443 }, { host: 'relay.example' }], uncaught: [], died: () => undefined } })
+        return { status: 'pass', detail: 'The request was answered' }
+      }
+    }, lanes, noTls, root)
+    assert.deepEqual({ status: noisy.status, peerErrors: noisy.peerErrors, refusedHosts: noisy.refusedHosts },
+      { status: 'pass', peerErrors: ['Wallet: unhandled rejection: TypeError: fetch failed'], refusedHosts: ['relay.example', 'verify.walletconnect.org:443'] })
+    const quiet = await runRelayCheck({ id: 'quiet-peers', run: async () => ({ status: 'pass', detail: 'ok' }) }, lanes, noTls, root)
+    assert.deepEqual([quiet.peerErrors, quiet.refusedHosts], [undefined, undefined])
     let closed = false
     await runRelayCheck({
       id: 'closes',
@@ -288,4 +304,55 @@ test('a run that cannot install its lane ends as failed with exit code 1 and lea
   } finally {
     await rm(directory, { recursive: true, force: true })
   }
+})
+
+/** A detail that the recorded problems match: a number stands in where a pattern allows any. */
+const example = (problems: readonly (string | RegExp)[]) => {
+  const detail = problems.map(problem => typeof problem === 'string' ? problem
+    : problem.source.replace(/\(\?:, \\d\+\)\*/g, '').replace(/\\d\+/g, '7').replace(/\\(.)/g, '$1')).join('; ')
+  assert.ok(matchesProblems(detail, problems), detail)
+  return detail
+}
+/** The results of a run in which every check shows exactly what the catalogue records for the lane. */
+const recordedRun = (lane: BeaconLaneName): CheckResult[] => catalogue.map(entry => {
+  const outcome = entry.outcomes[lane]
+  const detail = outcome.status === 'fail' ? example(outcome.problems) : outcome.status === 'not-applicable' ? outcome.detail : outcome.status === 'timeout' ? 'The check did not finish within 240000 ms' : 'ok'
+  return { id: entry.id, status: outcome.status, detail, durationMs: 1, ...(outcome.uncaught ? { peerErrors: outcome.uncaught.map(String) } : {}) }
+})
+const recordedMutants = (): BeaconMutationResult[] => mutations.map(mutation => ({
+  id: mutation.id, applied: true,
+  kills: mutation.kills.filter(kill => !knownToFail(catalogue).includes(kill.id)).map(kill => ({ id: kill.id, status: 'fail' as const, detail: example(kill.problems) }))
+}))
+
+test('a run that shows exactly what is recorded is green on every lane, and anything the runner hands over can turn it red', () => {
+  for (const lane of ['historical', 'stable', 'candidate'] as const) {
+    const outcome = regressionOutcome({ lane, results: recordedRun(lane), mutationResults: undefined, pinAgreement: undefined })
+    assert.equal(outcome.status, 'beacon-checks-as-expected', lane + ': ' + outcome.report.reasons.join(' | '))
+  }
+  const agreed = { sameCommit: true, problems: [] }
+  const remote = regressionOutcome({ lane: 'remote', results: recordedRun('remote'), mutationResults: recordedMutants(), pinAgreement: agreed })
+  assert.equal(remote.status, 'beacon-known-failures', remote.report.reasons.join(' | '))
+  assert.deepEqual(remote.report.knownFailures.map(entry => entry.id), ['wc.account-change.fast-answer', 'wc.account-change.dapp-offline', 'wc.account-change.relay-refuses'])
+  assert.deepEqual([remote.report.mutants?.killed, remote.report.mutants?.total, remote.report.mutants?.withoutControl.length], [mutations.length, mutations.length, 2])
+
+  // The comparison with the consumer lane's pin reaches the verdict.
+  const differs = regressionOutcome({ lane: 'remote', results: recordedRun('remote'), mutationResults: recordedMutants(), pinAgreement: { sameCommit: true, problems: ['beacon-core differs between the two pins'] } })
+  assert.equal(differs.status, 'beacon-incomplete')
+  assert.deepEqual(differs.report.reasons, ['beacon-core differs between the two pins'])
+  // Another commit in the consumer lane is a note, not a problem with these packages.
+  assert.equal(regressionOutcome({ lane: 'remote', results: recordedRun('remote'), mutationResults: recordedMutants(), pinAgreement: { sameCommit: false, problems: ['The Beacon suite tests a, the consumer remote lane installs b'] } }).status, 'beacon-known-failures')
+
+  // So do an uncaught error in a peer, a missing mutant run and a check that threw.
+  const withPeerError = recordedRun('candidate').map(result => result.id === 'matrix.api-prefix' ? { ...result, peerErrors: ['dApp: unhandled rejection: TypeError: fetch failed'] } : result)
+  const noisy = regressionOutcome({ lane: 'candidate', results: withPeerError, mutationResults: undefined, pinAgreement: undefined })
+  assert.equal(noisy.status, 'beacon-expectation-drift')
+  assert.deepEqual(noisy.report.reasons, ['matrix.api-prefix: uncaught error in a peer (dApp: unhandled rejection: TypeError: fetch failed)'])
+  assert.equal(regressionOutcome({ lane: 'remote', results: recordedRun('remote'), mutationResults: undefined, pinAgreement: agreed }).status, 'beacon-incomplete')
+  assert.equal(regressionOutcome({ lane: 'remote', results: recordedRun('remote'), mutationResults: [], pinAgreement: agreed }).status, 'beacon-incomplete')
+  assert.deepEqual(regressionOutcome({ lane: 'stable', results: recordedRun('stable'), mutationResults: undefined, pinAgreement: undefined, developmentOptions: ['--only'] }).report.reasons, ['Run with --only, which is for development only'])
+  const thrown = recordedRun('stable').map(result => result.id === 'matrix.api-prefix' ? { ...result, status: 'error' as const, detail: 'The check threw: Peer exited with code 1' } : result)
+  assert.equal(regressionOutcome({ lane: 'stable', results: thrown, mutationResults: undefined, pinAgreement: undefined }).status, 'beacon-incomplete')
+  // Refused hosts are counted per check.
+  const refused = recordedRun('stable').map((result, index) => index < 3 ? { ...result, refusedHosts: ['verify.walletconnect.org:443'] } : result)
+  assert.deepEqual(regressionOutcome({ lane: 'stable', results: refused, mutationResults: undefined, pinAgreement: undefined }).report.refusedHosts, { 'verify.walletconnect.org:443': 3 })
 })
