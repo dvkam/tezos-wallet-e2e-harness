@@ -104,13 +104,13 @@ test('a secret anywhere in the run stops the bundle and is never printed', () =>
 })
 
 // A ZIP file built by hand, so a test can leave parts out. `listed` picks the entries its directory names.
-function zip(entries: [name: string, content: string | Buffer][], { listed = entries.map((_, index) => index), descriptor = false } = {}) {
+function zip(entries: [name: string, content: string | Buffer][], { listed = entries.map((_, index) => index), descriptor = false, tail = Buffer.alloc(0) } = {}) {
   const locals: Buffer[] = []
   const directory: Buffer[] = []
   let offset = 0
   for (const [index, [name, content]] of entries.entries()) {
     const data = Buffer.from(content)
-    const body = deflateRawSync(data)
+    const body = Buffer.concat([deflateRawSync(data), tail])
     const fields = Buffer.alloc(26)
     fields.writeUInt16LE(20, 0)
     fields.writeUInt16LE(descriptor ? 8 : 0, 2)
@@ -182,13 +182,21 @@ test('the relay session of a Beacon peer is counted and every other bearer token
   const session = (user: string, suffix = 'abcdefghijKLMNOPqrst_0AbC12') => 'syt_' + Buffer.from(user).toString('base64').replace(/=+$/, '') + '_' + suffix
   const header = (value: string) => JSON.stringify({ name: 'authorization', value: 'Bearer ' + value }) + '\n'
   const [first, second] = [session('0123456789abcdef'.repeat(4)), session('f'.repeat(64))]
-  const relayed = runDirectory({ 'run.log': header(first) }, { 'trace.network': header(first) + header(second) + header(first) })
+  const relayed = runDirectory({ 'run.log': header(first) }, { 'trace.network': header(first) + header(second) + header(first), 'resources/login.json': JSON.stringify({ access_token: second }) })
   try {
     assert.deepEqual(scanEvidence(relayed.run), [])
-    assert.equal(verifyBundle(createBundle(relayed.run, relayed.out).bundle).secretScan.beaconSessions, 2)
+    const { bundle } = createBundle(relayed.run, relayed.out)
+    assert.equal(verifyBundle(bundle).secretScan.beaconSessions, 2)
+    // A manifest that hides a session does not verify.
+    const forged = Buffer.from(readFileSync(bundle).toString('latin1').replace('"beaconSessions": 2', '"beaconSessions": 1'), 'latin1')
+    const file = path.join(relayed.out, sha256(forged) + '.tar')
+    writeFileSync(file, forged)
+    assert.throws(() => verifyBundle(file), /holds 2 Beacon relay sessions, its manifest counts 1/)
   } finally { relayed.cleanup() }
-  // A person's Matrix session, a longer value and another token next to an allowed one.
-  for (const text of [header(session('someone')), header(session('Z'.repeat(64))), header(first + 'x'), header(first) + header('a1'.repeat(20))]) {
+  const login = (value: string) => JSON.stringify({ access_token: value, device_id: 'x' })
+  // A person's Matrix session, a longer value and another token next to an allowed one, in a header, a body, a body inside JSON and a URL.
+  for (const text of [login('a1'.repeat(20)), JSON.stringify({ body: login('a1'.repeat(20)) }), 'https://relay.test/sync?access_token=' + 'a1'.repeat(20), login(session('someone')),
+    header(session('someone')), header(session('Z'.repeat(64))), header(first + 'x'), header(first) + header('a1'.repeat(20))]) {
     const directory = runDirectory({ 'run.log': text })
     try { assert.deepEqual(scanEvidence(directory.run), [{ file: 'run.log', pattern: 'bearer-token' }], text) } finally { directory.cleanup() }
   }
@@ -211,6 +219,10 @@ test('a ZIP file that cannot be read in full stops the bundle', () => {
   assert.deepEqual(zipEntries(zip([['a.txt', 'alpha'], ['b.txt', 'beta']], { descriptor: true }).file).map(entry => entry.data.toString()), ['alpha', 'beta'])
   const wrongSum = zip([['a.txt', 'alpha']])
   wrongSum.file.writeUInt32LE(1, wrongSum.directoryAt + 16)
+  // A second compressed stream behind the first one, inside the recorded size.
+  const stream = deflateRawSync(Buffer.from('alpha'))
+  const hidden = zip([['a.txt', 'alpha']], { tail: deflateRawSync(Buffer.from(secret)) })
+  assert.ok(hidden.file.includes(stream))
   const encrypted = zip([['a.txt', 'alpha']])
   encrypted.file.writeUInt16LE(1, encrypted.directoryAt + 8)
   const broken: [name: string, file: Buffer, expected: RegExp][] = [
@@ -221,6 +233,7 @@ test('a ZIP file that cannot be read in full stops the bundle', () => {
     ['data before it', Buffer.concat([Buffer.from('junk'), good.file]), /ZIP/],
     ['data after it', Buffer.concat([good.file, Buffer.from('junk')]), /Incomplete ZIP file, or data after its end/],
     ['a wrong checksum', wrongSum.file, /Damaged ZIP entry 1/],
+    ['a second stream behind an entry', hidden.file, /Damaged ZIP entry 1/],
     ['an encrypted entry', encrypted.file, /Encrypted ZIP entry 1/]
   ]
   for (const [name, file, expected] of broken) for (const target of ['trace.zip', 'trace.bin']) {

@@ -121,7 +121,7 @@ node scripts/evidence-bundle.ts verify bundles/<sha256>.tar
 
 A ZIP file must be complete. One that was cut off, such as the trace of a killed run, or that holds data its directory does not list, cannot be scanned in full. The command then exits `2` and writes nothing.
 
-One bearer token is allowed: the session of a Beacon peer at its Matrix relay, which every trace of a relayed run holds. It belongs to an identity that Beacon creates for the run. `secretScan.beaconSessions` in the manifest counts them.
+One bearer token is allowed: the session of a Beacon peer at its Matrix relay, which every trace of a relayed run holds. It belongs to an identity that Beacon creates for the run. The scan cannot check that. Bundle only runs that used the runner's fresh profiles, and treat a counted session as usable by whoever gets the bundle until the relay ends it. `secretScan.beaconSessions` in the manifest counts them.
 
 The scan does not find text in images, encoded copies such as base64, gzip or UTF-16, a value split over lines, `Basic` credentials or cookies. Wallet traces hold cookies and `Basic` headers of the wallet's own services. Look at a bundle before you hand it to someone else.
 

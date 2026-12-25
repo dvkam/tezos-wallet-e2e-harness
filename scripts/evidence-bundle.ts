@@ -28,7 +28,8 @@ const patterns: [name: string, pattern: RegExp][] = [
   ['slack-token', token('xox[abprs]-[A-Za-z0-9-]{20}')]
 ]
 // The value alone: a trace stores a header as {"name":"authorization","value":"Bearer ..."}.
-const bearer = new RegExp(start + String.raw`Bearer(?:\s|%20|\+)+([A-Za-z0-9._~+/-]{20,})`, 'gi')
+// A login response and an old-style URL carry the same token as access_token.
+const bearer = new RegExp(start + String.raw`(?:Bearer(?:\s|%20|\+)+|access_token(?:\\*["']|\s|[:=]|%22|%3A|%3D)+)([A-Za-z0-9._~+/-]{20,})`, 'gi')
 export const secretPatternNames = [...patterns.map(([name]) => name), 'bearer-token']
 
 // The one bearer token a bundle may hold: the session of a Beacon peer at its Matrix relay. Every trace
