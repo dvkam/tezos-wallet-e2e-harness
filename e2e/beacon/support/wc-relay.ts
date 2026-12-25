@@ -22,8 +22,10 @@ export type WcRelay = {
   publishAckDelayMs: number
   /** Deliver messages with this tag after a delay, for a peer that takes its time to answer. */
   delayedTag: { tag: number; ms: number } | undefined
-  /** Hold published messages until release() is called. */
+  /** Hold published messages until release() is called. The publisher still gets its confirmation. */
   hold(): void
+  /** How many published messages are being held. */
+  heldCount(): number
   release(order?: 'sent' | 'reversed'): void
   /** Cut every connection. With stayDown, refuse new ones until restore() is called. */
   drop(stayDown?: boolean): void
@@ -45,7 +47,12 @@ export async function startWcRelay(): Promise<WcRelay> {
   const mailbox = new Map<string, Stored[]>()
   const log: WcRelayRecord[] = []
   const started = Date.now()
-  let held: Stored[] | undefined
+  let held: { stored: Stored; from: Client }[] | undefined
+  const timers = new Set<NodeJS.Timeout>()
+  const later = (action: () => void, ms: number) => {
+    const timer = setTimeout(() => { timers.delete(timer); action() }, ms)
+    timers.add(timer)
+  }
   let down = false
   let nextRequest = 1
 
@@ -73,10 +80,11 @@ export async function startWcRelay(): Promise<WcRelay> {
     publishAckDelayMs: 0,
     delayedTag: undefined,
     hold() { held = [] },
+    heldCount: () => held?.length ?? 0,
     release(order = 'sent') {
       const messages = held ?? []
       held = undefined
-      for (const stored of order === 'reversed' ? [...messages].reverse() : messages) deliver(stored)
+      for (const { stored, from } of order === 'reversed' ? [...messages].reverse() : messages) deliver(stored, from)
     },
     drop(stayDown = false) {
       down = stayDown
@@ -87,6 +95,7 @@ export async function startWcRelay(): Promise<WcRelay> {
     connections: () => clients.size,
     close: () => new Promise<void>(resolve => {
       clearInterval(heartbeat)
+      for (const timer of timers) clearTimeout(timer)
       for (const client of clients) client.socket.destroy()
       server.close(() => resolve())
     })
@@ -111,11 +120,11 @@ export async function startWcRelay(): Promise<WcRelay> {
     else if (request.method === 'irn_unsubscribe' && topic) { client.subscriptions.delete(topic); respond(true) }
     else if (request.method === 'irn_publish' && topic) {
       const stored: Stored = { topic, message: String(params.message), publishedAt: Date.now(), tag: Number(params.tag ?? 0) }
-      if (relay.publishAckDelayMs > 0) setTimeout(() => respond(true), relay.publishAckDelayMs)
+      if (relay.publishAckDelayMs > 0) later(() => respond(true), relay.publishAckDelayMs)
       else respond(true)
-      if (held) { held.push(stored); return }
+      if (held) { held.push({ stored, from: client }); return }
       const send = () => { for (let copy = 0; copy <= relay.duplicates; copy++) deliver(stored, client) }
-      if (relay.delayedTag?.tag === stored.tag) setTimeout(send, relay.delayedTag.ms)
+      if (relay.delayedTag?.tag === stored.tag) later(send, relay.delayedTag.ms)
       else send()
     } else if (request.method === 'irn_batchFetchMessages' || request.method === 'irn_fetchMessages') {
       const topics = Array.isArray(params.topics) ? params.topics.map(String) : topic ? [topic] : []

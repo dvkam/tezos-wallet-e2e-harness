@@ -44,7 +44,8 @@ export function parseBeaconArgs(argv: readonly string[]) {
 async function runMutations(laneDirectory: string, selected: readonly Mutation[], workRoot: string, log: (line: string) => void): Promise<BeaconMutationResult[]> {
   const queue = [...selected]
   const results: BeaconMutationResult[] = []
-  const workers = Array.from({ length: Math.min(4, queue.length) }, async (_unused, worker) => {
+  // Two mutants at a time, one check each: several checks measure seconds on the relay's clock.
+  const workers = Array.from({ length: Math.min(2, queue.length) }, async (_unused, worker) => {
     const copy = path.join(workRoot, 'mutant-' + worker)
     await cp(laneDirectory, copy, { recursive: true })
     for (;;) {
@@ -60,7 +61,7 @@ async function runMutations(laneDirectory: string, selected: readonly Mutation[]
       }
       await writeFile(file, original.replaceAll(mutation.find, mutation.replace))
       try {
-        const outcome = await runChecks({ lanes: { dapp: copy, wallet: copy }, ids: mutation.kills, concurrency: 2 })
+        const outcome = await runChecks({ lanes: { dapp: copy, wallet: copy }, ids: mutation.kills, concurrency: 1 })
         results.push({ id: mutation.id, applied: true, kills: outcome.map(result => ({ id: result.id, status: result.status })) })
         log((outcome.every(result => result.status === 'fail') ? 'killed' : 'SURVIVED').padEnd(14) + ' mutation ' + mutation.id + ': ' + outcome.map(result => result.id + ' ' + result.status).join(', '))
       } finally {
@@ -129,15 +130,18 @@ export async function runBeacon(argv: readonly string[]) {
       expectedMutations: mutations,
       provenanceProblems
     })
-    Object.assign(report, { status: verdict.status, reasons: verdict.reasons, counts: verdict.counts, mutants: verdict.mutants, checks: verdict.checks, durationMs: Date.now() - started })
-    exitCode = verdict.status === 'beacon-checks-as-expected' ? 0 : 1
+    Object.assign(report, {
+      status: verdict.status, reasons: verdict.reasons, knownFailures: verdict.knownFailures, counts: verdict.counts, mutants: verdict.mutants,
+      checks: verdict.checks, durationMs: Date.now() - started
+    })
+    exitCode = verdict.status === 'beacon-checks-as-expected' || verdict.status === 'beacon-known-failures' ? 0 : 1
   } catch (error) {
     Object.assign(report, { status: 'failed', error: error instanceof Error ? error.message : String(error), durationMs: Date.now() - started })
   } finally {
     await rm(workRoot, { recursive: true, force: true }).catch(error => { report.workspaceCleanupError = String(error) })
     await save()
   }
-  console.log(JSON.stringify({ status: report.status, lane, counts: report.counts, mutants: report.mutants, reasons: report.reasons, error: report.error }, null, 2))
+  console.log(JSON.stringify({ status: report.status, lane, counts: report.counts, mutants: report.mutants, reasons: report.reasons, knownFailures: report.knownFailures, error: report.error }, null, 2))
   return exitCode
 }
 

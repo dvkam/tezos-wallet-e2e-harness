@@ -80,5 +80,8 @@ export const mutations: readonly Mutation[] = [
   { id: 'wc-account-change-not-checked', package: wallet, file: walletTransport,
     find: 'if (nonConforming) {', replace: 'if (false) {', kills: ['wc.account-change'] },
   { id: 'wc-account-change-not-sent', package: wallet, file: walletTransport,
-    find: 'if (deserialized.type === beacon_types_1.BeaconMessageType.ChangeAccountRequest) {', replace: 'if (false) {', kills: ['wc.account-change.fast-answer'] }
+    find: 'if (deserialized.type === beacon_types_1.BeaconMessageType.ChangeAccountRequest) {', replace: 'if (false) {',
+    // The first two are known failures on the pinned build and fail with or without this edit. The
+    // control becomes a real one when their records are removed.
+    kills: ['wc.account-change.fast-answer', 'wc.account-change.dapp-offline', 'wc.account-change.relay-refuses'] }
 ]

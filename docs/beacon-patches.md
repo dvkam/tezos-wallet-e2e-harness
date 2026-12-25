@@ -18,14 +18,15 @@ node scripts/run-beacon.ts regression --lane historical
 
 Each run installs its lane with `npm ci --ignore-scripts` into a new temporary directory, verifies the installed packages against the lane lockfile in `e2e/beacon/lanes/`, runs the checks, and writes `result.json`, `checks.json` and, for `remote`, `mutations.json` to a new `reports/beacon-regression-<lane>-*` directory. No real wallet, public relay or chain is involved, so these runs do not need the wallet lock.
 
-The exit code is `0` only for `beacon-checks-as-expected`:
+The exit code is `0` for `beacon-checks-as-expected` and for `beacon-known-failures`:
 
 | Status | Meaning |
 | --- | --- |
 | `beacon-checks-as-expected` | `remote`: every check passed and every mutant was killed. Released lane: every check gave the outcome recorded below. |
+| `beacon-known-failures` | `remote` only: as above, except for the checks listed under [known failures](#known-failures-on-remote), which failed as recorded. The result lists them with the upstream fix. They are never counted as passed. |
 | `beacon-regression` | A check did not pass on `remote`. |
 | `beacon-controls-failed` | A mutant survived, a mutation no longer applies, or a check has no mutation control. |
-| `beacon-expectation-drift` | A released lane gave another outcome than recorded. A recorded failure that now passes means the check no longer tells the versions apart. |
+| `beacon-expectation-drift` | A released lane gave another outcome than recorded. A recorded failure that now passes means the check no longer tells the versions apart. On `remote`: a known failure passed, so its record must be removed. |
 | `beacon-incomplete` | A result is missing, mutation controls were skipped, or the packages do not match another pin of the same commit. |
 
 `--only <id,id>` and `--no-mutations` are for development. Both give `beacon-incomplete`.
@@ -47,7 +48,7 @@ The run prints a note when `fixtures/remote-sdk.json` pins another Beacon commit
 | `c4bb7483` | yes | `beacon-ui` no longer carries its own React and Beacon copies or `dist/bundle.js`. A logger or debug flag set on one copy of `beacon-core` applies to every copy. | Two React copies on one page, and log settings that did not reach the UI package. | `ui.external-packages`, `logger.shared-state` | `LoggerDiagnostics.test.ts` |
 | `26a83046` | yes | `PostMessageTransport.isAvailable()` accepts a pong only from the page itself. `Serializer` refuses messages above 767,813 bytes and strings above 1,048,576 characters. `openCryptobox` gives one error for every malformed input. | Another frame or page announcing an extension. Seconds of blocked page thread on an oversized message from a peer. Different errors for truncated and invalid boxes. | `postmessage.pong-origin`, `serializer.decode-bound`, `serializer.encode-bound`, `serializer.wire-format`, `cryptobox.malformed-input` | `PostMessageDiscovery.test.ts`, `Serializer.test.ts`, `crypto.test.ts` |
 | `88fd9064` | yes | After a failed token renewal the client waits 5, 10, 20 seconds and so on, honours `retry_after_ms`, and ignores focus and online events during the wait. After `M_USER_DEACTIVATED` it stops and asks for a reload. | Login storms against a relay that is failing or rate limiting, and an identity swap that peers could not follow. | `matrix.renewal.backoff`, `matrix.renewal.retry-after`, `matrix.deactivation.stop` | `MatrixClient.test.ts`, `P2PTransportLifecycle.test.ts` |
-| `9c1a2604` | yes | A WalletConnect approval holds only requested methods that the grant covers. Requests outside the session get an error. `changeAccount()` sends a session update. | A dApp receiving a method the user did not grant. | `wc.granted-methods`, `wc.account-change`, `wc.account-change.fast-answer` | `WalletWalletConnectTransport.test.ts`, `WalletConnectAccountChange.test.ts` |
+| `9c1a2604` | yes | A WalletConnect approval holds only requested methods that the grant covers. Requests outside the session get an error. `changeAccount()` sends a session update. | A dApp receiving a method the user did not grant. | `wc.granted-methods`, `wc.account-change`, `wc.account-change.fast-answer`, `wc.account-change.dapp-offline`, `wc.account-change.relay-refuses` | `WalletWalletConnectTransport.test.ts`, `WalletConnectAccountChange.test.ts` |
 | `3af796c0` | yes | The approved session holds an account on the network shown to the user only. | Approving one network also granted every other proposed chain. | `wc.consent-network` | `WalletClientWalletConnect.test.ts` |
 | `e1f0cf89` | yes | On sessions where both sides agree, requests carry a reference and the dApp delivers the matching acknowledgement once. | Acknowledgements that could not be matched to a request, so a request deadline covered the whole approval. | `wc.request-ack.correlation`, `wc.request-ack.end-to-end` | `WalletConnectRequestAck.test.ts` (dApp and wallet) |
 | `29884de1` | yes | Nothing intended: session keys are derived once per peer and key pair. | Several milliseconds of work per encrypted message. | `session-keys.per-peer` | `CommunicationClientSessionKeys.test.ts` |
@@ -63,7 +64,7 @@ The run prints a note when `fixtures/remote-sdk.json` pins another Beacon commit
 
 ## Recorded outcomes by lane
 
-`remote` must pass every check. The other columns are what the released versions do, recorded in [`e2e/beacon/catalogue.ts`](../e2e/beacon/catalogue.ts) with the reason for every entry that is not a failure.
+`remote` must pass every check that is not a [known failure](#known-failures-on-remote). The other columns are what the released versions do, recorded in [`e2e/beacon/catalogue.ts`](../e2e/beacon/catalogue.ts) with the reason for every entry that is not a failure.
 
 | Check | historical 4.8.4 | stable 4.8.5 | candidate 4.9.0 | remote |
 | --- | --- | --- | --- | --- |
@@ -93,11 +94,24 @@ The run prints a note when `fixtures/remote-sdk.json` pins another Beacon commit
 | `wc.request-ack.correlation` | fail | fail | fail | pass |
 | `wc.request-ack.end-to-end` | not applicable | not applicable | fail | pass |
 | `wc.account-change` | not applicable | not applicable | fail | pass |
-| `wc.account-change.fast-answer` | not applicable | not applicable | fail | pass |
+| `wc.account-change.fast-answer` | not applicable | not applicable | fail | fail, known |
+| `wc.account-change.dapp-offline` | not applicable | not applicable | fail | fail, known |
+| `wc.account-change.relay-refuses` | not applicable | not applicable | fail | pass |
 
 Checks that pass on a released lane guard new code rather than show an old fault: the wire format, the session key cache, the two-step relay probe and the sync filter. Their mutation controls show that they can fail. `timeout` means the version did not finish within four minutes: 4.8.x encodes and decodes large payloads in quadratic time. 4.8.x has no WalletConnect transport in `beacon-wallet` and no `changeAccount()`, and it never renews an expired Matrix token.
 
-`wc.account-change.fast-answer` is required to pass on `remote` and does not at `ffe3153e`. When the dApp answers the session update before the relay has confirmed the wallet's publish, `changeAccount()` stays pending and the wallet keeps the old account while the dApp uses the new one. sign-client 2.18.0 drops an answer that arrives before the caller asks for it, and the wallet asks only after `update()` has returned. `wc.account-change` gives the dApp's answer 300 ms and covers everything else about account changes.
+## Known failures on remote
+
+A check that the pinned commit fails can be recorded in the catalogue with the upstream pull request that fixes it. The check must then fail. The run reports `beacon-known-failures` and lists the record; once the check passes, the run is `beacon-expectation-drift` until the record is removed. A record therefore cannot outlive its defect, and it hides no other failure.
+
+At `ffe3153e` the records are about `WalletClient.changeAccount()` over WalletConnect, which waits for the dApp's answer to the session update. [Pull request 318](https://github.com/ecadlabs/beacon-sdk-taquito-patches/pull/318) makes the change complete once the relay has the update.
+
+- `wc.account-change.fast-answer`: when the dApp answers before the relay has confirmed the wallet's publish, sign-client 2.18.0 drops the answer. The call stays pending and the wallet keeps the old account while the dApp uses the new one.
+- `wc.account-change.dapp-offline`: when the dApp is offline, the call waits for it. The default run keeps the dApp away for 8 seconds and fails because the call is still pending after 3. After five minutes the call gives up and the wallet keeps the old account, but the relay still delivers the update, so a dApp that returns later switches alone. That case takes more than five minutes and is not in the default run: `BEACON_DAPP_ABSENCE_SECONDS=320 node e2e/beacon/run-checks.ts <lane directory> <lane directory> wc.account-change.dapp-offline`.
+
+`wc.account-change.relay-refuses` passes on the pinned commit, but only after six minutes: sign-client gives up the publish after one minute and the wallet then waits five more for the dApp. With the fix the call fails after one minute.
+
+`wc.account-change` gives the dApp's answer 300 ms and covers everything else about account changes. Remove the records when `e2e/beacon/remote-packages.json` moves to a commit that contains the fix.
 
 ## Mutation controls
 

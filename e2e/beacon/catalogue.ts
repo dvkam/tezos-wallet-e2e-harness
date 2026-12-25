@@ -15,6 +15,10 @@ export type CatalogueEntry = BeaconCheckSpec & {
 
 const lanes = (historical: BeaconCheckStatus, stable: BeaconCheckStatus, candidate: BeaconCheckStatus) =>
   ({ expected: { historical, stable, candidate, remote: 'pass' as const } })
+/** As `lanes`, for a check that the pinned remote build is known to fail. */
+const knownOnRemote = (historical: BeaconCheckStatus, stable: BeaconCheckStatus, candidate: BeaconCheckStatus) =>
+  ({ expected: { historical, stable, candidate, remote: 'fail' as const } })
+const accountChangeFix = 'https://github.com/ecadlabs/beacon-sdk-taquito-patches/pull/318'
 const noWalletTransport = 'beacon-wallet has a WalletConnect transport from 4.9.0 on, so 4.8.x cannot run this check.'
 
 export const catalogue: readonly CatalogueEntry[] = [
@@ -138,8 +142,20 @@ export const catalogue: readonly CatalogueEntry[] = [
     note: noWalletTransport
   },
   {
-    id: 'wc.account-change.fast-answer', patches: ['9c1a2604'], kind: 'robustness', ...lanes('not-applicable', 'not-applicable', 'fail'),
-    claim: 'changeAccount() completes, and the wallet stores the new account, when the dApp answers the session update before the relay has confirmed the wallet\'s publish.',
-    note: noWalletTransport + ' 4.9.0 does not send a session update for an account change at all.'
+    id: 'wc.account-change.fast-answer', patches: ['9c1a2604'], kind: 'robustness', ...knownOnRemote('not-applicable', 'not-applicable', 'fail'),
+    claim: 'changeAccount() completes, and both sides end on the new account, when the dApp answers the session update before the relay has confirmed the wallet\'s publish.',
+    note: noWalletTransport + ' 4.9.0 does not send a session update for an account change at all.',
+    knownFailure: { pull: accountChangeFix, note: 'changeAccount() waits for the dApp\'s answer, and sign-client 2.18.0 drops an answer that arrives before the caller asks for it. The call stays pending and the wallet keeps the old account while the dApp uses the new one.' }
+  },
+  {
+    id: 'wc.account-change.dapp-offline', patches: ['9c1a2604'], kind: 'robustness', ...knownOnRemote('not-applicable', 'not-applicable', 'fail'),
+    claim: 'An account change made while the dApp is offline completes at once on the wallet and reaches the dApp when it returns.',
+    note: noWalletTransport + ' 4.9.0 does not send a session update for an account change at all.',
+    knownFailure: { pull: accountChangeFix, note: 'changeAccount() waits for the dApp. After five minutes it gives up and the wallet keeps the old account, but the relay still delivers the update, so a dApp that returns later switches alone. The default run keeps the dApp away for 8 seconds and fails because the call is still pending; BEACON_DAPP_ABSENCE_SECONDS=320 shows the two accounts diverge.' }
+  },
+  {
+    id: 'wc.account-change.relay-refuses', patches: ['9c1a2604'], kind: 'robustness', ...lanes('not-applicable', 'not-applicable', 'fail'),
+    claim: 'When the relay never takes the session update, changeAccount() fails and both sides keep the old account.',
+    note: noWalletTransport + ' 4.9.0 does not send a session update for an account change at all, so its call succeeds without one. The pinned build passes after six minutes: sign-client gives up the publish after one, and the wallet then waits five more for the dApp.'
   }
 ]

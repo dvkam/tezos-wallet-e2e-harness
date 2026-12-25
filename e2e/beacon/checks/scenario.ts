@@ -6,7 +6,7 @@ import { sleep, spawnPeer, type Outcome, type Peer, type PeerRole } from '../sup
 import { startWcRelay, type WcRelay } from '../support/wc-relay.ts'
 
 export type CheckOutcome = { status: 'pass' | 'fail' | 'not-applicable'; detail: string; observed?: unknown }
-export type RelayCheck = { id: string; run(environment: Environment): Promise<CheckOutcome> }
+export type RelayCheck = { id: string; timeoutMs?: number; run(environment: Environment): Promise<CheckOutcome> }
 export type Tls = { key: string; cert: string; certPath: string }
 
 export const signPayload = '05010000004254657a6f73205369676e6564204d6573736167653a207465737455726c20323032332d30322d30385431303a33363a31382e3435345a2048656c6c6f20576f726c64'

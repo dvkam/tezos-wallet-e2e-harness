@@ -39,7 +39,7 @@ export function runLocalCheck(laneDirectory: string, id: string, timeoutMs = 240
   })
 }
 
-export async function runRelayCheck(check: RelayCheck, lanes: { dapp: string; wallet: string }, tls: Tls, root: string, timeoutMs = 180_000): Promise<CheckResult> {
+export async function runRelayCheck(check: RelayCheck, lanes: { dapp: string; wallet: string }, tls: Tls, root: string, timeoutMs = check.timeoutMs ?? 180_000): Promise<CheckResult> {
   const started = Date.now()
   const environment = await Environment.create(lanes, tls, root, check.id)
   let timer: NodeJS.Timeout | undefined
@@ -79,7 +79,7 @@ export async function runChecks(options: {
       const tls = await createLocalCertificate(root)
       queue.push(...relay.map(check => () => runRelayCheck(check, options.lanes, tls, root)))
     }
-    const workers = Array.from({ length: Math.max(1, options.concurrency ?? 4) }, async () => {
+    const workers = Array.from({ length: Math.max(1, options.concurrency ?? 3) }, async () => {
       for (;;) {
         const next = queue.shift()
         if (!next) return

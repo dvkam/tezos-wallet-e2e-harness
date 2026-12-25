@@ -10,6 +10,13 @@ import {
 const methods = ['tezos_getAccounts', 'tezos_send', 'tezos_sign']
 const events = ['chainChanged', 'accountsChanged', 'requestAcknowledged']
 const chain = (network: string) => 'tezos:' + network
+// How long the dApp stays offline in wc.account-change.dapp-offline. sign-client stops waiting
+// for the dApp after five minutes; BEACON_DAPP_ABSENCE_SECONDS=320 shows what happens then.
+const absenceSeconds = Number(process.env.BEACON_DAPP_ABSENCE_SECONDS ?? 8)
+// sign-client gives up a publish that the relay does not confirm after one minute. The pinned
+// build then waits five more minutes for an answer from the dApp before the call fails.
+const refusalLimitSeconds = 400
+
 const noWalletTransport: CheckOutcome = { status: 'not-applicable', detail: 'This version has no WalletConnect transport in beacon-wallet' }
 
 type Session = { topic: string; namespaces: { tezos?: { accounts: string[]; methods: string[]; events: string[] } }; sessionProperties?: Record<string, string> }
@@ -58,6 +65,37 @@ const proposal = (required: { chains: string[]; methods: string[] }, optional?: 
 const chainsOf = (session: Session | undefined) => [...new Set((session?.namespaces.tezos?.accounts ?? []).map(account => account.split(':').slice(0, 2).join(':')))].sort()
 const storedPermissions = async (wallet: Peer) => (await wallet.call('getPermissions') as { network: { type: string }; scopes: string[] }[]).map(row => row.network.type + ':' + row.scopes.join('+'))
 const publishes = (relay: WcRelay, tag: number, from: number) => relay.log.filter(record => record.method === 'irn_publish' && record.tag === tag && record.at >= from).length
+
+const activeAccount = async (dapp: Peer) => (await dapp.call('getActiveAccount') as { address?: string } | null)?.address
+/** The dApp's account, waiting up to the limit for it to become the expected one. */
+async function accountWithin(dapp: Peer, expected: string, limitMs = 5_000) {
+  const deadline = Date.now() + limitMs
+  let account = await activeAccount(dapp)
+  while (account !== expected && Date.now() < deadline) {
+    await sleep(100)
+    account = await activeAccount(dapp)
+  }
+  return account
+}
+
+/** A Beacon dApp and a Beacon wallet paired over WalletConnect, and a change to another account on the same network. */
+async function accountChangeSession(environment: Environment) {
+  const group = await environment.matrix(1)
+  const relay = await environment.walletConnect()
+  const walletConnect = { projectId: 'beacon-suite', relayUrl: relay.url }
+  const wallet = await environment.peer('wallet', 'Wallet', { matrixNodes: nodes(group), walletConnect })
+  if (!await hasWalletConnect(wallet)) return noWalletTransport
+  const dapp = await environment.peer('dapp', 'dApp', { matrixNodes: nodes(group), walletConnect })
+  const paired = await pairWalletConnect(dapp, wallet)
+  if (failed(paired)) return { status: 'fail' as const, detail: 'pairing failed: ' + failed(paired) }
+  type Row = { senderId: string; address: string }
+  const senderId = ((await wallet.call('getPermissions') as Row[])[0]!).senderId
+  return {
+    relay, wallet, dapp,
+    stored: async () => (await wallet.call('getPermissions') as Row[])[0]?.address,
+    change: () => wallet.background('changeAccount', senderId, { ...secondAccount, network: { type: 'mainnet' }, scopes: ['operation_request', 'sign'], walletType: 'implicit' })
+  }
+}
 
 /** A Beacon dApp paired with a bare sign-client that acts as the wallet and approves what the dApp proposed. */
 async function beaconDappWithBareWallet(environment: Environment, accepted: Record<string, string>) {
@@ -332,34 +370,87 @@ export const walletConnectChecks: readonly RelayCheck[] = [
   {
     id: 'wc.account-change.fast-answer',
     async run(environment) {
-      const group = await environment.matrix(1)
-      const relay = await environment.walletConnect()
-      const walletConnect = { projectId: 'beacon-suite', relayUrl: relay.url }
-      const wallet = await environment.peer('wallet', 'Wallet', { matrixNodes: nodes(group), walletConnect })
-      if (!await hasWalletConnect(wallet)) return noWalletTransport
-      const dapp = await environment.peer('dapp', 'dApp', { matrixNodes: nodes(group), walletConnect })
-      const paired = await pairWalletConnect(dapp, wallet)
-      if (failed(paired)) return { status: 'fail', detail: 'pairing failed: ' + failed(paired) }
-      type Row = { senderId: string; address: string }
-      const senderId = ((await wallet.call('getPermissions') as Row[])[0]!).senderId
+      const session = await accountChangeSession(environment)
+      if ('status' in session) return session
+      const { relay, dapp, change, stored } = session
       // The relay confirms the wallet's publish 400 ms after it has passed the update on, so the
       // dApp's answer reaches the wallet before the wallet's own publish call returns.
       relay.publishAckDelayMs = 400
       const mark = relay.log.length
       const started = Date.now()
-      const changed = wallet.call('changeAccount', senderId, { ...secondAccount, network: { type: 'mainnet' }, scopes: ['operation_request', 'sign'], walletType: 'implicit' })
-        .then(() => 'accepted', error => error.detail ? String(error.detail.name) + ': ' + String(error.detail.message) : String(error.message))
-      const outcome = await Promise.race([changed, sleep(15_000).then(() => 'still pending after 15 seconds')])
+      const outcome = await settle((await change()).done, 15_000, 'account change')
       relay.publishAckDelayMs = 0
-      const dappAccount = (await dapp.call('getActiveAccount') as { address?: string } | null)?.address
-      const stored = (await wallet.call('getPermissions') as Row[])[0]?.address
+      // The dApp applies the update a moment after the wallet's call returns.
+      const dappAccount = await accountWithin(dapp, secondAccount.address)
+      const walletStored = await stored()
       const crossed = relay.log.slice(mark).filter(record => record.tag === 1104 || record.tag === 1105).map(record => record.method + ' ' + record.tag)
       const problems: string[] = []
-      if (outcome !== 'accepted') problems.push('changeAccount() was ' + outcome + ', ' + (Date.now() - started) + ' ms after the call')
+      if (outcome.error?.name === 'Timeout') problems.push('changeAccount() was still pending 15 seconds after the call')
+      else if (failed(outcome)) problems.push('changeAccount() failed ' + (Date.now() - started) + ' ms after the call: ' + failed(outcome))
       if (dappAccount !== secondAccount.address) problems.push('the dApp did not switch to the new account')
-      if (stored !== secondAccount.address) problems.push('the wallet still stores ' + stored + (dappAccount === secondAccount.address ? ' while the dApp already uses the new account' : ''))
-      return verdict(problems, { outcome, dappAccount, walletStoredAccount: stored, relay: crossed },
+      if (walletStored !== secondAccount.address) problems.push('the wallet still stores ' + walletStored + (dappAccount === secondAccount.address ? ' while the dApp already uses the new account' : ''))
+      return verdict(problems, { outcome: failed(outcome) ?? 'accepted', dappAccount, walletStoredAccount: walletStored, relay: crossed },
         'An account change completes when the dApp answers the session update before the relay has confirmed the wallet\'s publish')
+    }
+  },
+  {
+    id: 'wc.account-change.dapp-offline',
+    timeoutMs: (absenceSeconds + 150) * 1000,
+    async run(environment) {
+      const session = await accountChangeSession(environment)
+      if ('status' in session) return session
+      const { relay, dapp, change, stored } = session
+      // The relay takes the update but cannot deliver it, as when the dApp's tab is closed.
+      relay.hold()
+      const started = Date.now()
+      let settledAfterMs: number | undefined
+      const done = (await change()).done.then(outcome => { settledAfterMs = Date.now() - started; return outcome })
+      await sleep(3_000)
+      const afterThreeSeconds = { settled: settledAfterMs !== undefined, walletStored: await stored(), dappAccount: await activeAccount(dapp) }
+      await sleep(Math.max(0, absenceSeconds * 1000 - 3_000))
+      const beforeReturn = { settledAfterMs, walletStored: await stored(), dappAccount: await activeAccount(dapp), updatesHeld: relay.heldCount() }
+      relay.release()
+      const outcome = await settle(done, 15_000, 'account change')
+      const dappAccount = await accountWithin(dapp, secondAccount.address)
+      const walletStored = await stored()
+      const signed = await sign(dapp)
+      const problems: string[] = []
+      if (beforeReturn.updatesHeld === 0) problems.push('the wallet sent no session update for the relay to hold')
+      if (beforeReturn.dappAccount !== firstAccount.address) problems.push('the dApp switched while it was offline')
+      if (!afterThreeSeconds.settled) problems.push('changeAccount() was still pending three seconds after the relay took the update' + (settledAfterMs === undefined ? '' : ' and ended after ' + settledAfterMs + ' ms'))
+      if (failed(outcome)) problems.push('changeAccount() failed: ' + failed(outcome))
+      if (walletStored !== secondAccount.address || dappAccount !== secondAccount.address) problems.push('after the dApp returned, the wallet stores ' + walletStored + ' and the dApp uses ' + dappAccount)
+      if (failed(signed)) problems.push('the dApp cannot sign after it returned: ' + failed(signed))
+      return verdict(problems, { absenceSeconds, afterThreeSeconds, beforeReturn, outcome: failed(outcome) ?? 'accepted', settledAfterMs, walletStored, dappAccount },
+        'An account change made while the dApp is offline completes at once on the wallet and reaches the dApp when it returns')
+    }
+  },
+  {
+    id: 'wc.account-change.relay-refuses',
+    timeoutMs: 480_000,
+    async run(environment) {
+      const session = await accountChangeSession(environment)
+      if ('status' in session) return session
+      const { relay, dapp, change, stored } = session
+      // The relay neither confirms nor delivers the update.
+      relay.hold()
+      relay.publishAckDelayMs = 60 * 60_000
+      const mark = relay.log.length
+      const started = Date.now()
+      const outcome = await settle((await change()).done, refusalLimitSeconds * 1000, 'account change')
+      const endedAfterMs = Date.now() - started
+      const attempts = relay.log.slice(mark).filter(record => record.method === 'irn_publish' && record.tag === 1104).length
+      await sleep(1_000)
+      const dappAccount = await activeAccount(dapp)
+      const walletStored = await stored()
+      const problems: string[] = []
+      if (attempts === 0) problems.push('the wallet sent no session update for the relay to ignore')
+      if (outcome.error?.name === 'Timeout') problems.push('changeAccount() was still pending ' + refusalLimitSeconds + ' seconds after the relay ignored the update')
+      else if (!failed(outcome)) problems.push('changeAccount() reported success although the relay never took the update')
+      if (walletStored !== firstAccount.address) problems.push('the wallet stores ' + walletStored)
+      if (dappAccount !== firstAccount.address) problems.push('the dApp uses ' + dappAccount)
+      return verdict(problems, { outcome: failed(outcome) ?? 'accepted', endedAfterMs, publishAttempts: attempts, walletStored, dappAccount },
+        'When the relay never takes the session update, changeAccount() fails and both sides keep the old account')
     }
   }
 ]

@@ -11,7 +11,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { validateGraph } from '../../../scripts/consumer-graph.ts'
-import { validateRemoteGraph, type RemoteSdkConfig } from '../../../scripts/remote-sdk.ts'
+import { loadRemoteSdkConfig, remoteSdkDir, validateRemoteGraph, type RemoteSdkConfig } from '../../../scripts/remote-sdk.ts'
 
 const beaconRoot = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
 const sourceRoot = path.dirname(path.dirname(beaconRoot))
@@ -122,6 +122,18 @@ with open(dst_path, 'wb') as out:
 export async function acquireRemotePackages(pin = loadRemotePin(), log: (line: string) => void = () => undefined) {
   const directory = remotePackagesDirectory(pin)
   if (remotePackageProblems(pin, directory).length === 0) return directory
+  // `npm run sdk:acquire` builds the same commit for the consumer remote lane. Take its tarballs
+  // when they are the pinned bytes, instead of building the commit a second time.
+  const consumer = loadRemoteSdkConfig()
+  if (consumer.beacon.commit === pin.commit) {
+    const shared = remoteSdkDir(consumer)
+    await mkdir(directory, { recursive: true })
+    for (const [name, expected] of Object.entries(pin.tarballs)) {
+      const file = path.join(shared, name)
+      if (existsSync(file) && sri(readFileSync(file)) === expected) await cp(file, path.join(directory, name))
+    }
+    if (remotePackageProblems(pin, directory).length === 0) return directory
+  }
   const scratch = await mkdtemp(path.join(os.tmpdir(), 'beacon-suite-build-'))
   const run = (command: string, args: string[], cwd: string, env: NodeJS.ProcessEnv = process.env) => {
     log('$ ' + command + ' ' + args.join(' '))
@@ -207,8 +219,8 @@ export async function installLane(lane: BeaconLane, parent: string): Promise<Ins
   const lockJson = JSON.parse(lock.toString())
   const installed = pin
     ? validateRemoteGraph(lockJson, inventory, {
-        taquito: { repo: '', commit: '', version: '0.0.0', registry: '', packages: [], tarballs: {} },
-        beacon: { repo: pin.repo, branch: pin.branch, commit: pin.commit, version: pin.version, packages: pin.packages, tarballs: pin.tarballs }
+        taquito: { repo: '', ref: '', commit: '', version: '0.0.0', packages: [], registryPackages: [], tarballs: {} },
+        beacon: { repo: pin.repo, ref: pin.branch, commit: pin.commit, version: pin.version, packages: pin.packages, tarballs: pin.tarballs }
       } satisfies RemoteSdkConfig)
     : validateGraph(lockJson, inventory)
   const beacon = installed.filter(pkg => pkg.name.startsWith('@ecadlabs/beacon-'))

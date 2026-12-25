@@ -86,6 +86,43 @@ test('a regression outranks failed controls, and incomplete outranks both', () =
   assert.equal(remote({ results: [result('a', 'fail')] }).status, 'beacon-incomplete')
 })
 
+test('a known failure is listed, never counted as passed, and turns red once it passes', () => {
+  const known = { ...spec('known', 'fail'), expected: { historical: 'not-applicable', stable: 'not-applicable', candidate: 'fail', remote: 'fail' }, knownFailure: { pull: 'https://example.org/pull/1', note: 'waits for the dApp' } } as const
+  const withKnown = [...specs, known]
+  const mutationsWithKnown = [...expectedMutations, { id: 'undo-known', kills: ['known'] }]
+  const killedWithKnown = [...killed, { id: 'undo-known', applied: true, kills: [{ id: 'known', status: 'fail' as const }] }]
+  const run = (status: BeaconCheckStatus) => beaconVerdict({
+    lane: 'remote', specs: withKnown, results: [result('a', 'pass'), result('b', 'pass'), result('known', status)], mutations: killedWithKnown, expectedMutations: mutationsWithKnown
+  })
+  const failing = run('fail')
+  assert.equal(failing.status, 'beacon-known-failures')
+  assert.deepEqual(failing.reasons, [])
+  assert.deepEqual(failing.knownFailures, [{ id: 'known', pull: 'https://example.org/pull/1', note: 'waits for the dApp', detail: 'known fail' }])
+  assert.equal(failing.counts.pass, 2)
+  assert.equal(failing.counts.fail, 1)
+  const fixed = run('pass')
+  assert.equal(fixed.status, 'beacon-expectation-drift')
+  assert.deepEqual(fixed.reasons, ['known passes now: remove its known failure record (https://example.org/pull/1)'])
+  assert.deepEqual(fixed.knownFailures, [])
+  assert.equal(run('timeout').status, 'beacon-regression')
+  assert.equal(run('not-applicable').status, 'beacon-regression')
+  // A regression elsewhere is not hidden by a known failure.
+  const other = beaconVerdict({ lane: 'remote', specs: withKnown, results: [result('a', 'fail'), result('b', 'pass'), result('known', 'fail')], mutations: killedWithKnown, expectedMutations: mutationsWithKnown })
+  assert.equal(other.status, 'beacon-regression')
+  assert.equal(other.knownFailures.length, 1)
+  // The record applies to the remote lane only; a released lane is judged by its own recorded outcome.
+  assert.equal(beaconVerdict({ lane: 'candidate', specs: withKnown, results: [result('a', 'fail'), result('b', 'pass'), result('known', 'fail')], expectedMutations: mutationsWithKnown }).status, 'beacon-checks-as-expected')
+})
+
+test('the remote lane may be expected to fail only with a known failure record', () => {
+  const unexplained = { id: 'c', expected: { historical: 'fail', stable: 'fail', candidate: 'fail', remote: 'fail' } } as const
+  const verdict = beaconVerdict({ lane: 'remote', specs: [unexplained], results: [result('c', 'fail')], mutations: [{ id: 'm', applied: true, kills: [{ id: 'c', status: 'fail' }] }], expectedMutations: [{ id: 'm', kills: ['c'] }] })
+  assert.equal(verdict.status, 'beacon-incomplete')
+  assert.deepEqual(verdict.reasons, ['c: the remote lane must be expected to pass, or to fail with a known failure record'])
+  const contradictory = { id: 'c', expected: { historical: 'fail', stable: 'fail', candidate: 'fail', remote: 'pass' }, knownFailure: { pull: 'p', note: 'n' } } as const
+  assert.equal(beaconVerdict({ lane: 'candidate', specs: [contradictory], results: [result('c', 'fail')] }).status, 'beacon-incomplete')
+})
+
 test('runner arguments name one mode, one lane and known checks', () => {
   assert.deepEqual(parseBeaconArgs(['acquire']), { mode: 'acquire' })
   assert.deepEqual(parseBeaconArgs(['regression', '--lane', 'remote']), { mode: 'regression', lane: 'remote', only: undefined, noMutations: false })

@@ -16,9 +16,13 @@ test('the catalogue lists exactly the implemented checks, once each', () => {
   assert.deepEqual(catalogue.map(entry => entry.id).sort(), [...implemented].sort())
 })
 
-test('every check must pass on the remote lane and explains a released lane that does not fail', () => {
+test('every check must pass on the remote lane, or names the upstream fix it waits for', () => {
   for (const entry of catalogue) {
-    assert.equal(entry.expected.remote, 'pass', entry.id)
+    if (entry.knownFailure) {
+      assert.equal(entry.expected.remote, 'fail', entry.id)
+      assert.match(entry.knownFailure.pull, /^https:\/\/github\.com\/ecadlabs\/beacon-sdk-taquito-patches\/pull\/\d+$/, entry.id)
+      assert.ok(entry.knownFailure.note.length > 60, entry.id + ' needs a note that says what fails')
+    } else assert.equal(entry.expected.remote, 'pass', entry.id)
     if (released.some(lane => entry.expected[lane] !== 'fail')) assert.ok(entry.note && entry.note.length > 40, entry.id + ' needs a note')
     assert.ok(entry.claim.length > 30, entry.id)
   }

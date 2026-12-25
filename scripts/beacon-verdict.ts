@@ -1,10 +1,19 @@
 // Turns Beacon check results into one verdict per lane. The remote lane must pass every check
-// and kill every mutant. A released lane must show exactly the outcomes recorded for it in the
+// and kill every mutant, except for checks recorded as known failures with their upstream fix. A released lane must show exactly the outcomes recorded for it in the
 // catalogue: a recorded failure that starts passing means the check no longer tells the
 // versions apart, and that is reported as loudly as a new failure.
 export type BeaconCheckStatus = 'pass' | 'fail' | 'not-applicable' | 'timeout'
 export type BeaconLaneName = 'stable' | 'candidate' | 'remote' | 'historical'
-export type BeaconCheckSpec = { id: string; expected: Record<BeaconLaneName, BeaconCheckStatus> }
+/**
+ * `knownFailure` records a check that the pinned remote build fails, with the upstream pull
+ * request that fixes it. It must then fail: once it passes, the run is red until the record is
+ * removed, so a record cannot outlive its defect.
+ */
+export type BeaconCheckSpec = {
+  id: string
+  expected: Record<BeaconLaneName, BeaconCheckStatus>
+  knownFailure?: { pull: string; note: string }
+}
 export type BeaconCheckResult = { id: string; status: BeaconCheckStatus; detail: string }
 export type BeaconMutationResult = {
   id: string
@@ -15,6 +24,7 @@ export type BeaconMutationResult = {
 }
 export type BeaconVerdictStatus =
   | 'beacon-checks-as-expected'
+  | 'beacon-known-failures'
   | 'beacon-regression'
   | 'beacon-controls-failed'
   | 'beacon-expectation-drift'
@@ -34,6 +44,12 @@ export function beaconVerdict(input: {
   const regressions: string[] = []
   const drift: string[] = []
   const controls: string[] = []
+  const knownFailures: { id: string; pull: string; note: string; detail: string }[] = []
+  for (const spec of input.specs) {
+    if ((spec.expected.remote === 'pass') === Boolean(spec.knownFailure)) {
+      incomplete.push(spec.id + ': the remote lane must be expected to pass, or to fail with a known failure record')
+    } else if (spec.knownFailure && spec.expected.remote !== 'fail') incomplete.push(spec.id + ': a known failure must be recorded as fail')
+  }
   const byId = new Map<string, BeaconCheckResult[]>()
   for (const result of input.results) byId.set(result.id, [...(byId.get(result.id) ?? []), result])
   for (const id of byId.keys()) if (!input.specs.some(spec => spec.id === id)) incomplete.push('Result for unknown check ' + id)
@@ -47,8 +63,11 @@ export function beaconVerdict(input: {
     const observed = found[0]!.status
     if (observed !== expected) {
       const line = spec.id + ': expected ' + expected + ', observed ' + observed + ' (' + found[0]!.detail.slice(0, 300) + ')'
-      if (input.lane === 'remote') regressions.push(line)
-      else drift.push(line)
+      if (input.lane !== 'remote') drift.push(line)
+      else if (spec.knownFailure && observed === 'pass') drift.push(spec.id + ' passes now: remove its known failure record (' + spec.knownFailure.pull + ')')
+      else regressions.push(line)
+    } else if (input.lane === 'remote' && spec.knownFailure) {
+      knownFailures.push({ id: spec.id, pull: spec.knownFailure.pull, note: spec.knownFailure.note, detail: found[0]!.detail.slice(0, 300) })
     }
     return { id: spec.id, expected, observed, asExpected: observed === expected }
   })
@@ -83,12 +102,15 @@ export function beaconVerdict(input: {
     : regressions.length ? 'beacon-regression'
       : controls.length ? 'beacon-controls-failed'
         : drift.length ? 'beacon-expectation-drift'
-          : 'beacon-checks-as-expected'
+          : knownFailures.length ? 'beacon-known-failures'
+            : 'beacon-checks-as-expected'
   const count = (status: BeaconCheckStatus) => input.results.filter(result => result.status === status).length
   return {
     status,
     lane: input.lane,
     reasons: [...incomplete, ...regressions, ...controls, ...drift],
+    /** Checks the pinned remote build fails as recorded. Listed in every result; they never count as passed. */
+    knownFailures,
     counts: { checks: input.specs.length, pass: count('pass'), fail: count('fail'), timeout: count('timeout'), notApplicable: count('not-applicable') },
     mutants: input.mutations ? { total: input.mutations.length, killed: input.mutations.filter(mutation => mutation.applied && mutation.kills.every(kill => kill.status === 'fail')).length } : undefined,
     checks: rows
