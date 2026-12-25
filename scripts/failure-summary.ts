@@ -153,7 +153,8 @@ export function summarizeAttempts(wallet: string, values: readonly unknown[], fi
     for (const entry of findings[name]) {
       const finding = record(entry.finding)
       const kind = entry.source === 'contract' ? 'contract' : text(finding.kind) ?? 'unknown'
-      const endpoint = text(finding.endpoint ?? finding.url) ?? null
+      // An unpacked extension gets its ID from its path. The ID is not part of what failed.
+      const endpoint = text(finding.endpoint ?? finding.url)?.replace(/^chrome-extension:\/\/[a-p]{32}/, 'chrome-extension://<extension>') ?? null
       const status = findingStatus(kind, finding)
       const group = findingClass(name, entry)
       // A reviewed baseline changes the class, not the identity of the finding.

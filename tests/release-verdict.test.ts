@@ -168,7 +168,7 @@ test('release lifecycle retains accepted ambient findings and rejects new findin
 test('separates applied, conflicting and unresolved operations from health and RPC evidence', () => {
   function evaluate(artifact: object, status = 'workflow-passed') {
     const { result, graph } = runner('transfer')
-    const sandbox = sandboxVerdict(artifact, 'transfer')
+    const sandbox = sandboxVerdict(artifact, 'transfer', plan.pinnedWallet.sha256)
     const evaluated = releaseVerdict(plan, [entry('transfer')], () => ({ result: { ...result, status, sandboxRun, sandbox }, graph, artifact })).rows[3]
     assert.ok(evaluated)
     return evaluated
@@ -201,7 +201,7 @@ test('rejects charted runs that reuse a Tezbox instance, even with different pat
     const isTransfer = e.row.endsWith('/transfer')
     const artifact = isTransfer ? transfer : { ...transfer, transfer: 'not-run', confirmedTransfer: undefined, rpc }
     const { result, graph } = runner(isTransfer ? 'transfer' : 'network', isTransfer ? 'candidate' : 'stable')
-    return { result: { ...result, sandboxRun, sandbox: sandboxVerdict(artifact, isTransfer ? 'transfer' : 'network') }, graph, artifact }
+    return { result: { ...result, sandboxRun, sandbox: sandboxVerdict(artifact, isTransfer ? 'transfer' : 'network', plan.pinnedWallet.sha256) }, graph, artifact }
   })
   for (const submission of submissions) {
     const row = report.rows.find(row => row.id === submission.row)!

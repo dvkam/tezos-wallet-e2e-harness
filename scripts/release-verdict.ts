@@ -198,7 +198,7 @@ function workflowEvidence(row: Extract<Row, { wallet: 'temple' }>, result: z.inf
     }
   }
   if (mode === 'shadownet-network') {
-    const verdict = shadownetVerdict(artifact)
+    const verdict = shadownetVerdict(artifact, result.wallet.sha256)
     const rpc = verdict.network.rpc.status === 'verified' &&
       !verdict.network.calls.some(call => call.kind !== 'canceled' && (call.kind === 'unavailable' || call.status >= 400)) &&
       verdict.network.health?.rpc?.findings.length === 0 ? 'clean' : 'degraded'
@@ -209,7 +209,7 @@ function workflowEvidence(row: Extract<Row, { wallet: 'temple' }>, result: z.inf
     }
   }
   if (mode !== 'network' && mode !== 'transfer') throw new Error('No qualified runner for this release row')
-  const verdict = sandboxVerdict(artifact, mode)
+  const verdict = sandboxVerdict(artifact, mode, result.wallet.sha256)
   const { rpc, confirmedTransfer, chain, sandboxRun } = sandboxArtifact.parse(artifact)
   const injections = rpc.filter(call => call.path === '/injection/operation')
   const [injection] = injections

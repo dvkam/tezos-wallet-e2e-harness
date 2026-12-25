@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { sandboxVerdict } from './sandbox-verdict.ts'
+import { describeBlockingClass, type BlockingClass } from './ambient-findings.ts'
 import { shadownet } from '../lib/shadownet.ts'
 
 const schema = z.object({
@@ -20,8 +21,8 @@ const schema = z.object({
     path: z.string(), status: z.number().int(), kind: z.enum(['rpc', 'blocked', 'unavailable', 'canceled'])
   }))
 })
-export function shadownetVerdict(value: unknown) {
-  const result = sandboxVerdict(value, 'network')
+export function shadownetVerdict(value: unknown, artifactSha256?: unknown) {
+  const result = sandboxVerdict(value, 'network', artifactSha256)
   const network = schema.parse(value)
   if (result.workflow === 'passed') {
     if (network.injections.length || !network.extensionOrigin || network.rpc.status !== 'verified' || network.calls.some(call => call.kind === 'blocked' || call.method !== 'GET')) {
@@ -35,7 +36,14 @@ export function shadownetVerdict(value: unknown) {
       }
     }
   }
-  const rpcDegraded = network.calls.some(call => call.kind !== 'canceled' && (call.kind === 'unavailable' || call.status >= 400)) ||
-    (network.health?.rpc?.findings.length ?? 0) > 0
-  return { ...result, network, status: result.status === 'workflow-passed' && rpcDegraded ? 'workflow-passed-with-rpc-findings' : result.status }
+  // The gateway and the browser can both record one failed call. The larger count is reported.
+  const degraded = Math.max(network.calls.filter(call => call.kind !== 'canceled' && (call.kind === 'unavailable' || call.status >= 400)).length,
+    network.health?.rpc?.findings.length ?? 0)
+  const rpc: BlockingClass[] = result.workflow === 'passed' && degraded ? [{ class: 'rpc', count: degraded, attempts: [0] }] : []
+  return {
+    ...result, network,
+    status: result.status === 'workflow-passed' && degraded ? 'workflow-passed-with-rpc-findings' : result.status,
+    blocking: [...result.blocking, ...rpc],
+    reasons: [...result.reasons, ...rpc.map(describeBlockingClass)]
+  }
 }

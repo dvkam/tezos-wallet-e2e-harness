@@ -130,7 +130,8 @@ export function observeSandboxHealth(context: BrowserContext, appOrigin: string,
   function endpoint(address: string) {
     const url = URL.parse(address)
     if (!url) return
-    return url.origin + url.pathname
+    // URL.origin is "null" outside http and https. Keep the scheme and host of an extension address.
+    return (url.origin === 'null' ? url.protocol + '//' + url.host : url.origin) + url.pathname
   }
 
   context.on('console', message => {
