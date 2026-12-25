@@ -109,6 +109,7 @@ All real-wallet commands default to `--lane stable`. Pass `-- --lane candidate`,
 | `npm run build && node --test tests/beacon-picker-images.browser.mjs` | On-demand Beacon picker image loading and Matrix P2P readiness check. It does not apply to a `remote` build, which keeps the images inline | Chromium |
 | `node scripts/verify-interruption.mjs browser temple lifecycle --lane candidate` | Interrupt a real run while its browser is open and prove that no owned process, profile, workspace or run lock is left. `tezbox temple network` covers the container, `electron adapter maroni` the desktop wallet | Wallet artifact, Chromium, Xvfb, Docker for `tezbox` |
 | `node --test tests/confirm-click.browser.ts` | Confirmation click when the wallet window closes during the click, with controls for a window that closes too early or stays open | Chromium |
+| `node scripts/evidence-bundle.ts create <report> [--out <directory>]`, then `verify <sha256>.tar` | Secret scan, then a content-addressed local archive of one run with a manifest of hashes. No upload | A saved report directory |
 | `node scripts/soak-report.ts <lifecycle report>... [--out soak.json]` | Diagnostic soak report over lifecycle runs of any attempt count. Never qualifies a row | Saved lifecycle reports |
 | `npm run build && npm run wire:measure` | Browser-to-preview TCP wire-byte benchmark for `/`, `/sandbox.html`, and `/shadownet.html` | Chromium |
 

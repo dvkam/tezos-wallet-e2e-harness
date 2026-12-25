@@ -108,6 +108,21 @@ The evaluator recomputes each workflow verdict. The unit test covers all five ou
 
 These checks verify the saved evidence against the declaration. They do not rebuild Kukai, re-extract either wallet archive or prove that a report from an untrusted source came from a real run.
 
+## Bundle a run
+
+A report directory is a set of loose local files. Bundle a run before you archive it or hand it to a reviewer:
+
+```bash
+jq -c '[.mnemonic]' fixtures/account.json | node scripts/evidence-bundle.ts create reports/temple-lifecycle-EXAMPLE --out bundles
+node scripts/evidence-bundle.ts verify bundles/<sha256>.tar
+```
+
+`create` scans first. Pass every secret the run could have seen as a JSON array on standard input, never as arguments. The scan looks for those exact bytes and for the shapes of Tezos secret keys, private key blocks, GitHub, npm, AWS and Slack tokens and bearer headers, in every file and in every entry of a ZIP file such as a Playwright trace. It does not read text in images. If anything matches, the command exits `1`, names the file, the ZIP entry and the pattern, never the value, and writes nothing.
+
+The bundle is a plain tar file named after the SHA-256 of its bytes. It starts with `manifest.json`, which lists the path, SHA-256 and size of every file, the run identity from `result.json` and the scan that passed. Entries follow in byte order of their paths with fixed metadata, so the same run directory always gives the same bundle. The run directory must hold only regular files.
+
+`verify` recomputes the digest from the name, reads the tar, checks every file against the manifest, refuses extra, missing or reordered entries and rebuilds the archive to confirm its canonical form. It exits `0` only if all of that holds. Nothing is uploaded by either command.
+
 ## Retain and inspect evidence
 
 - Use a private report directory for the release. Set a size budget before capture, such as 2 GiB for working copies, and check usage before each run. If pending reconciliation leaves no room, do not start another capture. The evaluator limits input size and retains no files. Keep one current verdict per declaration.
