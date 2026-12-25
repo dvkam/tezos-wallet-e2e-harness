@@ -10,6 +10,7 @@ import { z } from 'zod'
 import { desktopTezboxNetwork, desktopTezboxRpc, tezboxTlsHost, tezboxTlsPort } from '../../lib/desktop-tezbox.ts'
 import { desktopWalletLabels, type DesktopWalletName } from '../../lib/desktop-wallets.ts'
 import { desktopTezboxReceipt } from '../../scripts/desktop-tezbox-verdict.ts'
+import { desktopPins } from '../../scripts/desktop-verdict.ts'
 import { sandboxChain } from '../../src/sandbox-chain.ts'
 import type { DesktopTezboxApi } from '../../src/desktop-tezbox-ui.ts'
 import { desktopAdapter, type DesktopAdapterSession } from '../adapters/desktop-adapter.ts'
@@ -23,6 +24,7 @@ import { createTezboxIndexer } from './tezbox-indexer.ts'
 export function defineDesktopTezboxTransfer(walletName: DesktopWalletName) {
 const label = desktopWalletLabels[walletName]
 const rpcUrl = desktopTezboxRpc(walletName)
+const { rejection } = desktopPins[walletName]
 test(label + ' adds the HTTPS Tezbox network and applies one approved Beacon transfer', async ({}, info) => {
   const appOrigin = z.string().regex(/^http:\/\/127\.0\.0\.1:\d+$/).parse(process.env.WALLET_APP_ORIGIN)
   const runId = z.uuid().parse(process.env.DESKTOP_TEZBOX_RUN_ID)
@@ -123,10 +125,10 @@ test(label + ' adds the HTTPS Tezbox network and applies one approved Beacon tra
     await invoke('reject-transfer')
     await freshDialog('reject-transfer', pane)
     await active.profile.dismiss(pane)
-    expect(await completed('reject-transfer', 'rejected')).toMatchObject({ error: { code: 'ABORTED_ERROR' } })
+    expect(await completed('reject-transfer', 'rejected')).toMatchObject({ error: { code: rejection.operation.errorCode } })
     expect(injections()).toEqual([])
     expect(await balance(sandboxChain.recipient)).toBe(rejectionBalance)
-    evidence.rejection = { code: 'ABORTED_ERROR', injectionAttempts: 0, recipientBalance: rejectionBalance }
+    evidence.rejection = { code: rejection.operation.errorCode, injectionAttempts: 0, recipientBalance: rejectionBalance }
 
     phase = 'approve transfer'
     active.log.enter(phase)

@@ -22,9 +22,18 @@ export const desktopSteps = Object.freeze([
   'permission recovery after signing rejection; exact independent identity and signature'
 ])
 
+// What the wallet does when the user closes a request dialog, as read from the pinned source and observed in runs.
+// The workflows support exactly these outcomes. A wallet that behaves otherwise needs its own workflow steps.
+const rejectionSchema = z.strictObject({
+  permission: z.strictObject({ errorCode: z.literal('NOT_GRANTED_ERROR') }),
+  signing: z.strictObject({ errorCode: z.literal('ABORTED_ERROR'), connection: z.literal('revoked') }),
+  operation: z.strictObject({ errorCode: z.literal('ABORTED_ERROR'), connection: z.literal('kept') }),
+  source: z.string().startsWith('https://github.com/')
+})
 const pinSchema = z.object({
   name: z.string(), package: z.string(), version: z.string(), sourceCommit: z.string(), source: z.string(),
   sha256: z.string(), archive: z.string(), executable: z.string(), deepLinkScheme: z.string(),
+  rejection: rejectionSchema,
   relayHosts: z.array(z.string()).min(1)
 })
 export type DesktopPin = z.infer<typeof pinSchema>
@@ -102,7 +111,8 @@ export const desktopMeasurementSchema = z.looseObject({
   })),
   signingTypeContract: z.object({ expected: z.literal('micheline'), observed: z.unknown() }).optional(),
   disconnectContract: z.object({ status: z.literal('passed'), accountAfterReload: z.null() }).optional(),
-  signingRejectionContract: z.object({ status: z.literal('passed'), observedAccount: z.null(), code: z.literal('ABORTED_ERROR') }).optional(),
+  permissionRejectionContract: z.object({ status: z.literal('passed'), observedAccount: z.null(), code: z.string() }).optional(),
+  signingRejectionContract: z.object({ status: z.literal('passed'), observedAccount: z.null(), code: z.string() }).optional(),
   recoveryAfterSigningRejection: z.object({ status: z.literal('passed'), account: identity, secondSignatureVerified: z.literal(true) }).optional(),
   secretScan: z.object({ status: z.enum(['passed', 'failed', 'not-run']) }).optional(),
   health: z.object({
@@ -154,6 +164,11 @@ export function desktopVerdictSpec(wallet: DesktopWalletName): WalletVerdictSpec
           requests[2]?.responseId !== attempt.signedRequests[0]?.id ||
           requests[6]?.responseId !== attempt.signedRequests[1]?.id) {
         reasons.push('Missing, mismatched, or stale Beacon request correlation')
+      }
+      const { rejection } = desktopPins[wallet]
+      if (attempt.permissionRejectionContract?.code !== rejection.permission.errorCode ||
+          attempt.signingRejectionContract?.code !== rejection.signing.errorCode) {
+        reasons.push('Rejection outcome differs from the behaviour declared in the ' + wallet + ' pin')
       }
       if (!attempt.disconnectContract || !attempt.signingRejectionContract ||
           !attempt.recoveryAfterSigningRejection ||

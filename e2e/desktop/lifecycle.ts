@@ -5,6 +5,7 @@ import {randomBytes} from 'node:crypto'
 import {z} from 'zod'
 import {desktopAdapter,type DesktopAdapterSession} from '../adapters/desktop-adapter.ts'
 import {desktopWalletLabels,type DesktopWalletName} from '../../lib/desktop-wallets.ts'
+import {desktopPins} from '../../scripts/desktop-verdict.ts'
 import {createStepRecorder} from '../wallet-adapter.ts'
 import {createRequestPacer} from './pacing.ts'
 import {deriveAddress,verifySignature} from '../../lib/oracle.ts'
@@ -15,6 +16,8 @@ const identity = {address:fixture.address,publicKey:fixture.publicKey,network:'m
 // Registers the lifecycle workflow for one desktop wallet. Each wallet's spec file calls this once.
 export function defineDesktopLifecycle(wallet:DesktopWalletName){
 const label=desktopWalletLabels[wallet]
+// The outcomes this wallet declares for a closed request dialog. Each rejection step checks the real wallet against them.
+const {rejection}=desktopPins[wallet]
 test(label+' desktop permission, signing and disconnect',async ({},info) => {
   const recorder=createStepRecorder()
   const beaconRequests:{operation:string;status:string;requestId:string;responseId:string}[]=[]
@@ -137,7 +140,7 @@ test(label+' desktop permission, signing and disconnect',async ({},info) => {
           const options={awaitDialog:(current:Locator)=>awaitWalletDialog('permission',current)}
           if(approve)await activeSession.approve('permission',options)
           else await activeSession.reject('permission',options)
-          const result=await completed('permission',approve?'passed':'rejected',approve?undefined:'NOT_GRANTED_ERROR')
+          const result=await completed('permission',approve?'passed':'rejected',approve?undefined:rejection.permission.errorCode)
           await expect(dialog).toBeHidden()
           return result
         })
@@ -145,8 +148,11 @@ test(label+' desktop permission, signing and disconnect',async ({},info) => {
     }
     await recorder.run('permission rejected; account remains absent',async()=>{
       log.enter('permission-rejection')
-      await permission(false)
-      await invoke('account');expect((await completed('account','passed')).value).toBeNull()
+      const rejected=await permission(false)
+      await invoke('account')
+      const afterRejection=(await completed('account','passed')).value
+      expect(afterRejection).toBeNull()
+      measurement.permissionRejectionContract={status:'passed',declared:rejection.permission,code:rejected.error?.code,observedAccount:afterRejection,source:rejection.source}
     })
     await recorder.run('permission recovery; exact independent identity',async()=>{
       log.enter('permission-approval')
@@ -213,7 +219,7 @@ test(label+' desktop permission, signing and disconnect',async ({},info) => {
         await activeSession.reject('sign',{
           awaitDialog:(current:Locator)=>awaitWalletDialog('sign',current,signRequester)
         })
-        await completed('sign','rejected','ABORTED_ERROR')
+        await completed('sign','rejected',rejection.signing.errorCode)
         await expect(dialog).toBeHidden()
       }))
       await expect.poll(async()=>{
@@ -223,7 +229,7 @@ test(label+' desktop permission, signing and disconnect',async ({},info) => {
         return value
       },{timeout:30000,message:'Expected the wallet disconnect after signing rejection'}).toBeNull()
       const postReject=measurement.postRejectAccount
-      measurement.signingRejectionContract={status:'passed',expectedAccount:null,observedAccount:postReject,code:'ABORTED_ERROR',walletPolicy:label+' removes its Beacon peer when the signing dialog is closed'}
+      measurement.signingRejectionContract={status:'passed',declared:rejection.signing,expectedAccount:null,observedAccount:postReject,code:rejection.signing.errorCode,source:rejection.source}
     })
     await recorder.run('permission recovery after signing rejection; exact independent identity and signature',async()=>{
       log.enter('recovery-after-signing-rejection')

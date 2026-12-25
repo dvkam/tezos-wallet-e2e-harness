@@ -325,21 +325,35 @@ test('Maroni requires raw attempts with matching pinned artifact verification be
   }
 })
 
-test('a desktop wallet row cannot pass before its artifact has a reviewed ambient baseline', () => {
+test('an Amami row passes on complete Amami evidence and fails on the wallet findings Amami produces', () => {
   const attempts = completeAttempts('amami')
   const artifact = attempts[0]!.artifact
-  const lifecycle = desktopVerdict('amami', attempts, completeStats)
-  assert.equal(lifecycle.status, 'workflow-passed-without-ambient-baseline')
-  const files = Object.fromEntries(attempts.map(attempt => [`artifacts/amami-attempt-${attempt.attempt}/measurement.json`, attempt]))
-  const { dir, targetPlan } = writeReportDir('lifecycle',
-    { status: lifecycle.status, wallet: 'amami', attempts, lifecycle, artifact, artifactAfter: artifact }, files, 'Chromium 148.0.7778.0')
-  const submission = { ...entry('amami/lifecycle'), directory: dir }
+  const report = (values: unknown[]) => {
+    const lifecycle = desktopVerdict('amami', values, completeStats)
+    const files = Object.fromEntries(values.map((attempt, index) => [`artifacts/amami-attempt-${index}/measurement.json`, attempt]))
+    return writeReportDir('lifecycle',
+      { status: lifecycle.status, wallet: 'amami', attempts: values, lifecycle, artifact, artifactAfter: artifact }, files, 'Chromium 148.0.7778.0')
+  }
+  const evaluate = (dir: string, targetPlan: ReleasePlan, row = 'amami/lifecycle') => {
+    const submission = { ...entry(row), directory: dir }
+    return releaseVerdict(targetPlan, [submission], e => loadReport(e.directory)).rows.find(found => found.id === submission.row)!
+  }
+  const clean = report(attempts)
+  // The refused second room invite is a POST. It cannot be baselined and blocks the row.
+  const invite = { kind: 'http', method: 'POST', status: 403, url: 'https://beacon-node-5.octez.io/_matrix/client/r0/rooms/!room%3Abeacon-node-5.octez.io/invite' }
+  const degraded = report(attempts.map((attempt, index) => index === 1
+    ? { ...attempt, health: { ...attempt.health, wallet: { status: 'degraded', findings: [invite], canceledRequests: [] } } }
+    : attempt))
   try {
-    const row = releaseVerdict(targetPlan, [submission], e => loadReport(e.directory)).rows.find(found => found.id === submission.row)!
-    assert.equal(row.status, 'failed')
-    assert.deepEqual(row.reasons, ['Runner did not report a clean workflow pass', 'No ambient baseline matches the wallet artifact'])
+    assert.equal(evaluate(clean.dir, clean.targetPlan).status, 'passed')
+    assert.equal(evaluate(clean.dir, clean.targetPlan, 'maroni/lifecycle').status, 'failed')
+    const blocked = evaluate(degraded.dir, degraded.targetPlan)
+    assert.equal(blocked.status, 'failed')
+    assert.deepEqual(blocked.reasons, ['Runner did not report a clean workflow pass'])
+    assert.equal(blocked.dimensions?.status, 'workflow-passed-with-wallet-findings')
   } finally {
-    rmSync(dir, { recursive: true, force: true })
+    rmSync(clean.dir, { recursive: true, force: true })
+    rmSync(degraded.dir, { recursive: true, force: true })
   }
 })
 

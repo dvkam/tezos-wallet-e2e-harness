@@ -67,5 +67,11 @@
     "artifactSha256": "4c7643e38b60307b73fce3ae5cbe0f7dcac8cf1e4c0fb0bb28f09333f0c4b0b7",
     "evidence": "docs/ambient-baseline.md, Maroni 095405b rebuilt package observation",
     "rules": []
+  },
+  {
+    "wallet": "amami",
+    "artifactSha256": "c4d86537efeefebfb684954d4a1f63361ec4188e66b239d43706bcf1ccefa5ef",
+    "evidence": "docs/ambient-baseline.md, Amami 0.20.0 observation",
+    "rules": []
   }
 ]

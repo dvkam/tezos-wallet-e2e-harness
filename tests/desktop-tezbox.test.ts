@@ -54,6 +54,7 @@ test('the Maroni Tezbox verdict binds wallet identity, relays, RPC evidence and 
     [{ walletEndpoints: [...sample.walletEndpoints, 'https://relay.papers.tech/_matrix/client'] }, relay],
     [{ walletEndpoints: [] }, relay],
     [{ network: { ...sample.network, rpcUrl: desktopTezboxRpc('amami') } }, 'Wallet or permission network is not the Maroni Tezbox RPC'],
+    [{ rejection: { ...sample.rejection, code: 'NOT_GRANTED_ERROR' } }, 'Rejection outcome differs from the behaviour declared in the maroni pin'],
     [{ requests: sample.requests.map(request => ({ ...request, requestId: '0', responseId: '0' })) }, 'Beacon requests were not uniquely correlated'],
     [{ rpc: sample.rpc.map(call => ({ ...call, client: call.client === 'maroni' ? 'amami' : call.client })) }, 'Missing successful wallet or dApp Tezbox RPC'],
     [{ rpc: [...sample.rpc, sample.rpc[3]] }, transfer],
@@ -82,10 +83,14 @@ test('the Maroni Tezbox verdict binds wallet identity, relays, RPC evidence and 
   ])
 })
 
-test('complete Amami Tezbox evidence fails only for its missing ambient baseline review', () => {
-  const { artifact, sample } = evidence('amami')
-  assert.deepEqual(desktopTezboxVerdict('amami', [sample], stats, runId, artifact),
-    { status: 'failed', reasons: ['Missing reviewed ambient baseline for the Amami artifact'] })
+test('complete Amami Tezbox evidence passes, and an Amami request-handling finding still fails it', () => {
+  const { artifact, health, sample } = evidence('amami')
+  assert.deepEqual(desktopTezboxVerdict('amami', [sample], stats, runId, artifact), { status: 'workflow-passed', reasons: [] })
+  // The refused second room invite that Amami 0.20.0 produces is a POST, so no baseline rule can cover it.
+  const invite = { kind: 'http', method: 'POST', status: 403, url: 'https://beacon-node-5.octez.io/_matrix/client/r0/rooms/!room%3Abeacon-node-5.octez.io/invite' }
+  const degraded = { ...health, wallet: { ...health.wallet, status: 'degraded', findings: [invite] } }
+  assert.deepEqual(desktopTezboxVerdict('amami', [{ ...sample, health: degraded }], stats, runId, artifact),
+    { status: 'failed', reasons: ['Amami Tezbox wallet request-handling or unattributed health findings'] })
 })
 
 test('Tezbox evidence from one desktop wallet cannot qualify another', () => {

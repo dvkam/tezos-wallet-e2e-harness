@@ -9,6 +9,20 @@
   "executable": "opt/Maroni/@maronidesktop",
   "deepLinkScheme": "maroni",
   "url": "https://github.com/dvkam/maroni/releases/download/test-build-095405b/maroni_0.1.0_amd64.deb",
+  "rejection": {
+    "permission": {
+      "errorCode": "NOT_GRANTED_ERROR"
+    },
+    "signing": {
+      "errorCode": "ABORTED_ERROR",
+      "connection": "revoked"
+    },
+    "operation": {
+      "errorCode": "ABORTED_ERROR",
+      "connection": "kept"
+    },
+    "source": "https://github.com/dvkam/maroni/blob/095405bcf773cbb3415eb6db9ce7f049f1a1a948/apps/desktop/src/utils/beacon/useHandleBeaconMessage.tsx#L97-L118"
+  },
   "relayHosts": [
     "beacon-node-1.octez.io",
     "beacon-node-2.octez.io",

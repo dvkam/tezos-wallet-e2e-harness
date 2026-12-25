@@ -43,8 +43,8 @@ The table records known blockers, not verdicts for a new declaration. Without ev
 | --- | --- | --- |
 | Temple | No clean lifecycle qualification. The recorded run stopped at disconnect. | All lifecycle attempts completed in the recorded comparison. Signing metadata and wallet findings still block qualification. |
 | Kukai | The pinned build completed the lifecycle in the documented comparison. Beacon request handling findings still block qualification. | The same build completed the lifecycle. The same class of findings still blocks qualification. |
-| Maroni | No qualifying bundle is recorded. | No qualifying bundle is recorded. |
-| Amami | No UI profile drives Amami yet. | No UI profile drives Amami yet. |
+| Maroni | Not run. | No qualifying bundle. `maroni-lifecycle-0kSbpo` completed three clean attempts before its baseline entry existed. `maroni-lifecycle-HXJA9A`, the one run since, completed three attempts with one wallet console error on a heavily loaded host. |
+| Amami | Not run. | No qualifying bundle. None of the three attempts in `amami-lifecycle-2II2LF` passed. See [the Amami findings](desktop-wallets.md#amami-findings). |
 
 The release evaluator does not yet accept qualification reports from `temple:picker` for `store-signing` or from `temple:shadownet:transfer` for `shadownet-transfer`. A Store-derived unpacked copy cannot qualify the Store row.
 

@@ -4,7 +4,7 @@ import { desktopTezboxNetwork, desktopTezboxRpc } from '../lib/desktop-tezbox.ts
 import { desktopWalletLabels, desktopWalletNames, type DesktopWalletName } from '../lib/desktop-wallets.ts'
 import { sandboxChain } from '../src/sandbox-chain.ts'
 import { classifyLifecycleFindings } from './ambient-findings.ts'
-import { declaredRelayObserved, desktopArtifactSchema, desktopArtifactSchemas } from './desktop-verdict.ts'
+import { declaredRelayObserved, desktopArtifactSchema, desktopArtifactSchemas, desktopPins } from './desktop-verdict.ts'
 import { healthEvidenceSchema } from './verdict-core.ts'
 
 const mutez = z.string().regex(/^\d+$/)
@@ -36,7 +36,7 @@ const evidence = z.object({
   }) }),
   requests: z.array(z.object({ action: z.string(), requestId: z.string().min(1), responseId: z.string().min(1) })),
   rpc: z.array(z.object({ client: z.string(), method: z.string(), path: z.string(), status: z.number() })),
-  rejection: z.object({ code: z.literal('ABORTED_ERROR'), injectionAttempts: z.literal(0), recipientBalance: mutez }),
+  rejection: z.object({ code: z.string(), injectionAttempts: z.literal(0), recipientBalance: mutez }),
   transfer: z.object({ hash: z.string(), level: z.number().int().positive(), receipt: desktopTezboxReceipt, recipientBefore: mutez, recipientAfter: mutez }),
   health: healthEvidenceSchema,
   secretScan: z.object({ status: z.literal('passed') }),
@@ -70,6 +70,9 @@ export function desktopTezboxVerdict(wallet: DesktopWalletName, attempts: unknow
     if (findings.ambientService.some(finding => !finding.baselined)) reasons.push('Unbaselined ' + label + ' Tezbox ambient health findings')
     if (!declaredRelayObserved(data.artifact, data.walletEndpoints)) {
       reasons.push('Missing declared relay evidence or observed a retired papers.tech wallet relay')
+    }
+    if (data.rejection.code !== desktopPins[wallet].rejection.operation.errorCode) {
+      reasons.push('Rejection outcome differs from the behaviour declared in the ' + wallet + ' pin')
     }
     if (data.requests.map(item => item.action).join(',') !== 'permission,reject-transfer,transfer' ||
         new Set(data.requests.map(item => item.requestId)).size !== 3 ||
