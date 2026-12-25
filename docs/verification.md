@@ -29,8 +29,8 @@ Acquire and verify wallet artifacts before running real-wallet commands:
 ```sh
 npm run wallet:acquire && npm run wallet:verify
 npm run kukai:acquire && npm run kukai:verify
-npm run umami:acquire && npm run umami:verify
 npm run maroni:acquire && npm run maroni:verify
+npm run amami:acquire && npm run amami:verify
 npm run sdk:acquire && npm run sdk:verify
 ```
 
@@ -38,8 +38,8 @@ Those commands prepare four pinned wallets and the SDK packages for the `remote`
 
 - Temple `2.0.34` unpacked Chrome extension archive under `.artifacts/temple/`
 - Kukai source build from commit `1b79adc438dd4b54f1526c489fcd154e1302f802` under `.artifacts/kukai/`
-- Umami `2.3.8` Debian package `umami_2.3.8_amd64.deb` unpacked under `.artifacts/umami/unpacked/`
-- Maroni `0.1.0` Debian package built from commit `095405bcf773cbb3415eb6db9ce7f049f1a1a948`, from its [test-build prerelease](https://github.com/dvkam/maroni/releases/tag/test-build-095405b)
+- Maroni `0.1.0` Debian package built from commit `095405bcf773cbb3415eb6db9ce7f049f1a1a948`, from its [test-build prerelease](https://github.com/dvkam/maroni/releases/tag/test-build-095405b), unpacked under `.artifacts/maroni/<archive SHA-256>/unpacked/`
+- Amami `0.20.0` Debian package from its [v0.20.0 release](https://github.com/melon-dog/amami/releases/tag/v0.20.0), unpacked under `.artifacts/amami/<archive SHA-256>/unpacked/`
 - 18 Taquito and 12 Beacon packages built from source under `.artifacts/remote-sdk/`, which takes several minutes
 
 For Tezbox sandbox runs, pull the pinned image once:
@@ -80,15 +80,15 @@ If you edit files covered by `formal/coverage.json`, namely `scripts/consumer-gr
 
 ## Workflows
 
-All real-wallet commands default to `--lane stable`. Pass `-- --lane candidate`, `-- --lane remote`, or `-- --lane historical` to select another lane. Run real-wallet commands sequentially with zero retries. Note that `maroni:lifecycle` and `maroni:tezbox` are currently diagnostic Umami-adapter runs (`wallet: "umami"`, `qualifiesPublished: false`) against a pinned Maroni `095405b` build whose embedded wallet dependencies are published npm releases (`@ecadlabs/beacon-wallet@4.9.0-ecad`, `@taquito/*@25.2.0`).
+All real-wallet commands default to `--lane stable`. Pass `-- --lane candidate`, `-- --lane remote`, or `-- --lane historical` to select another lane. Run real-wallet commands sequentially with zero retries. `maroni:lifecycle` and `maroni:tezbox` record `wallet: "maroni"` and run the pinned Maroni `095405b` package. `amami:lifecycle` and `amami:tezbox` record `wallet: "amami"` and run the pinned Amami `0.20.0` release package.
 
 | Command | Scope | Prerequisites |
 | --- | --- | --- |
-| `npm run consumer:check -- --lane <lane>` | Isolated install, graph attestation, build, `npm test`, `verify:publication`, `verify:adapters`, `verify:umami` | Node `24.22.1`, Python 3 |
+| `npm run consumer:check -- --lane <lane>` | Isolated install, graph attestation, build, `npm test`, `verify:publication`, `verify:adapters`, `verify:desktop` | Node `24.22.1`, Python 3 |
 | `npm run sdk:acquire && npm run sdk:verify` | Build the `remote` lane's SDK packages from the pinned commits and check every hash. The build ignores your git config and `GIT_*` variables, including any proxy or certificate set there | Git, npm, Python 3 |
 | `npm run verify:runner` | Temple runner interruption and cleanup control | Node `24.22.1` |
 | `npm run verify:adapter-runner` | Adapter runner interruption and cleanup control | Node `24.22.1` |
-| `npm run verify:umami-cleanup` | Umami process and profile cleanup control | Node `24.22.1` |
+| `npm run verify:desktop-cleanup -- <maroni\|amami>` | Process and profile cleanup control against the real pinned desktop wallet | Node `24.22.1`, wallet artifact, Xvfb |
 | `xvfb-run -a npm run temple:lifecycle` | Three fresh-profile Temple attempts covering onboard, reject, pair, reload, sign, reject sign, and disconnect | Temple artifact, Chromium, Xvfb |
 | `DISPLAY=:0 TEMPLE_STORE_CHROME=<path> npm run temple:picker` | Default Beacon picker signing smoke with Chrome Web Store Temple, or unpacked archive when `TEMPLE_STORE_CHROME` is unset | Chrome or Temple artifact, display |
 | `xvfb-run -a npm run temple:requests` | RAW sign, forged-genesis OPERATION sign, and rejected operation request | Temple artifact, Chromium, Xvfb |
@@ -102,10 +102,11 @@ All real-wallet commands default to `--lane stable`. Pass `-- --lane candidate`,
 | `xvfb-run -a npm run kukai:lifecycle` | Three fresh-profile pinned Kukai P2P lifecycle attempts | Kukai artifact, Chromium, Xvfb |
 | `xvfb-run -a npm run kukai:hosted` | Single-attempt compatibility check against `https://wallet.kukai.app` | Chromium, Xvfb |
 | `xvfb-run -a npm run kukai:tezbox` | Local Tezbox transfer check using the Kukai source variant | Kukai Tezbox variant, Chromium, Xvfb, Docker |
-| `xvfb-run -a npm run umami:diagnostics` | Three fresh-profile pinned Umami diagnostic lifecycle attempts | Umami artifact, Chromium, Xvfb |
 | `npm run maroni:acquire && npm run maroni:verify` | Download and check the pinned Maroni package | Network access, or `MARONI_DEB` |
-| `xvfb-run -a npm run maroni:lifecycle` | Three fresh-profile diagnostic Maroni attempts through the Umami adapter | Maroni artifact, Chromium, Xvfb |
-| `authbind --deep xvfb-run -a npm run maroni:tezbox` | Diagnostic local Tezbox transfer with Maroni | Maroni artifact, Chromium, Xvfb, Docker, `authbind`, `certutil` |
+| `npm run amami:acquire && npm run amami:verify` | Download and check the pinned Amami package | Network access, or `AMAMI_DEB` |
+| `xvfb-run -a npm run maroni:lifecycle` | Three fresh-profile pinned Maroni lifecycle attempts | Maroni artifact, Chromium, Xvfb |
+| `xvfb-run -a npm run amami:lifecycle` | Three fresh-profile pinned Amami lifecycle attempts | Amami artifact, Chromium, Xvfb |
+| `authbind --deep xvfb-run -a npm run maroni:tezbox` | Local Tezbox transfer with Maroni | Maroni artifact, Chromium, Xvfb, Docker, `authbind`, `certutil` |
 | `npm run build && node --test tests/beacon-picker-images.browser.mjs` | On-demand Beacon picker image loading and Matrix P2P readiness check. It does not apply to a `remote` build, which keeps the images inline | Chromium |
 | `node scripts/verify-interruption.mjs browser temple lifecycle --lane candidate` | Interrupt a real run while its browser is open and prove that no owned process, profile, workspace or run lock is left. `tezbox temple network` covers the container, `electron adapter maroni` the desktop wallet | Wallet artifact, Chromium, Xvfb, Docker for `tezbox` |
 | `node --test tests/confirm-click.browser.ts` | Confirmation click when the wallet window closes during the click, with controls for a window that closes too early or stays open | Chromium |
@@ -137,7 +138,7 @@ GitHub Actions in `.github/workflows/harness-checks.yml` runs `consumer:check` a
 
 ## One real-wallet run at a time
 
-Every run with a real wallet takes a machine-wide run lock. Only `check` and `wire` do not: they start no wallet. Tezbox runs take it too, because only their chain is local: Temple still calls its own services and public RPC endpoints, and Kukai, Umami and Maroni pair over the public Beacon relays.
+Every run with a real wallet takes a machine-wide run lock. Only `check` and `wire` do not: they start no wallet. Tezbox runs take it too, because only their chain is local: Temple still calls its own services and public RPC endpoints, and Kukai, Maroni and Amami pair over the public Beacon relays.
 
 A second run does not wait. It fails at once with status `failed` and names the holder:
 
@@ -149,7 +150,7 @@ The lock file holds the run ID, target, lane, start time, report directory, PID 
 
 A run that ends while one of its processes is still running lists it in `survivingProcesses` in `result.json` and prints it.
 
-Ports: the runner serves the built app on a free port. A Playwright run started without the runner now does the same. The Tezbox proxy and the published Tezbox RPC port are free ports too. Two fixed ports remain. The Kukai Tezbox variant has `http://127.0.0.1:18732` compiled into the wallet build, so that port is part of the variant's identity. The Umami and Maroni Tezbox proxy needs port 443 because the wallet's network form takes no port.
+Ports: the runner serves the built app on a free port. A Playwright run started without the runner now does the same. The Tezbox proxy and the published Tezbox RPC port are free ports too. Two fixed ports remain. The Kukai Tezbox variant has `http://127.0.0.1:18732` compiled into the wallet build, so that port is part of the variant's identity. The Maroni and Amami Tezbox proxy needs port 443 because the wallet's network form takes no port.
 
 ## Wire budget
 
@@ -171,7 +172,7 @@ Both commands refuse a `wire.json` from another lane. A budget below its own rec
 An artifact check that is stopped at its time limit fails with `ChildTimeLimit`. The message names the command, the limit and the host load. It says nothing about the artifact.
 
 - Deterministic check `consumer:check` exits `0` on `harness-checks-passed` and `1` on any test, graph, build, formal check, interruption, or cleanup failure.
-- Real-wallet runners exit `0` only on `workflow-passed`. The pinned Temple, Kukai, and Umami lifecycle runners can pass with [reviewed ambient findings](ambient-baseline.md). Any non-green status exits `1`:
+- Real-wallet runners exit `0` only on `workflow-passed`. The pinned Temple, Kukai, Maroni, and Amami lifecycle runners can pass with [reviewed ambient findings](ambient-baseline.md). Any non-green status exits `1`:
   - `workflow-passed-with-dapp-errors`
   - `workflow-passed-with-wallet-findings`
   - `workflow-passed-with-unattributed-findings`
@@ -193,4 +194,4 @@ These observations came from Temple `2.0.34` on Ubuntu 24.04 with Node `24.22.1`
 - Temple background HTTP 400 and 429. Fresh wallet startup reproduces a referral HTTP 400 and IPFS gateway HTTP 429 responses. The reviewed entries in `fixtures/ambient-baseline.json` cover those three exact endpoints for Temple `2.0.34`.
 - Temple RAW payload rewrap. `temple:requests` observes that Temple `2.0.34` double-hex-encodes RAW payloads and prefixes `0501` plus the decimal length instead of signing the requested bytes directly. `lib/temple-raw.ts` reproduces that encoding.
 - Tezbox network and transfer. Both `stable` and `candidate` proved chain identity in `temple:network` and applied an independently verified 0.1 tez transfer in `temple:transfer`, while wallet HTTP findings prevented exit `0`.
-- Remaining release gates. Standalone runners exist for `temple:picker`, `temple:shadownet:transfer`, `kukai:lifecycle`, `kukai:tezbox`, and `umami:diagnostics`. Release matrix evaluation for Chrome Web Store picker runs, live Shadownet transfers, second-host verification (#19), and Kukai and Umami qualification gates remain separate from deterministic CI.
+- Remaining release gates. Standalone runners exist for `temple:picker`, `temple:shadownet:transfer`, `kukai:lifecycle`, `kukai:tezbox`, `maroni:lifecycle`, and `maroni:tezbox`. Release matrix evaluation for Chrome Web Store picker runs, live Shadownet transfers, second-host verification (#19), and Kukai, Maroni and Amami qualification gates remain separate from deterministic CI.

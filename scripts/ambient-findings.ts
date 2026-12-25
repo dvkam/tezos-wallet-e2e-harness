@@ -1,7 +1,8 @@
 import { z } from 'zod'
 import baseline from '../fixtures/ambient-baseline.json' with { type: 'json' }
+import { desktopWalletNames } from '../lib/desktop-wallets.ts'
 
-const wallet = z.enum(['temple', 'kukai', 'umami'])
+const wallet = z.enum(['temple', 'kukai', ...desktopWalletNames])
 type Wallet = z.infer<typeof wallet>
 const sha256 = z.string().regex(/^[a-f0-9]{64}$/)
 const endpoint = z.string().refine(value => {

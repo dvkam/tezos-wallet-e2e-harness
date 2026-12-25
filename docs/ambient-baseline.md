@@ -1,7 +1,7 @@
 # Ambient findings in lifecycle runs
 
-The Temple and Kukai pinned lifecycle runners and the Umami diagnostics runner
-require a reviewed baseline for the wallet artifact they test. A run can pass
+The Temple, Kukai, Maroni and Amami pinned lifecycle runners require a
+reviewed baseline for the wallet artifact they test. A run can pass
 with a matching ambient finding. A run fails if the artifact has no baseline,
 even if the workflow passes and the run records no findings.
 
@@ -69,8 +69,8 @@ The health observer records these requests with their real address,
    Check the request initiator, method, endpoint and outcome. Confirm the
    request is background work and the rule cannot cover a protocol error or
    dApp finding.
-2. Record the artifact digest and the evidence in the review. Temple and Umami
-   use the verified archive SHA-256. Kukai uses the SHA-256 of the ordered
+2. Record the artifact digest and the evidence in the review. Temple, Maroni
+   and Amami use the verified archive SHA-256. Kukai uses the SHA-256 of the ordered
    distribution file inventory. The Kukai preparation manifest SHA-256 includes
    timestamps and is not an artifact digest.
 3. Edit `fixtures/ambient-baseline.json` in a PR. Use the exact HTTPS origin and
@@ -92,19 +92,9 @@ The health observer records these requests with their real address,
 - Kukai. The [Build A observations](kukai.md) record DNS failures at four
   retired relay endpoints. The Beacon v3 disconnect error remains blocking.
   A fresh build may produce different distribution bytes and need review.
-- Umami candidate observation. Run `umami-lifecycle-4QEMvo` recorded HTTP 400
-  from TzKT delegates and DNS failures at the RPC constants endpoint and six
-  relay endpoints. The wallet trace records GET for those requests. This
-  review does not cover TLS certificate errors, the wallet's TzKT exception,
-  or the incomplete workflow.
-- Umami fork announcement observation. All three attempts in
-  `umami-fork-lifecycle-ve5nx5` completed the lifecycle. Run
-  `umami-fork-tezbox-transfer-siP6nL` applied a transfer. The only wallet
-  finding in both workflows was a GET to the announcement file that returned
-  HTTP 404, with its matching Chromium console error. The banner ignores
-  non-success responses. It does not handle Beacon requests or transfers.
 - Maroni announcement observation. The candidate attempt in
-  `umami-fork-lifecycle-q4WnHY` completed all nine lifecycle steps with the
+  `umami-fork-lifecycle-q4WnHY`, recorded under the earlier `umami` wallet
+  name, completed all nine lifecycle steps with the
   Maroni `0.1.0` package from source `6ca3ee0ffb6461732fcb4167ff89580789c45430`.
   The wallet measurement recorded a GET to the announcement file during
   onboarding with HTTP 404 and the matching Chromium console error. The desktop

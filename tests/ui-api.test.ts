@@ -209,7 +209,7 @@ test('P2P permission resets and publishes the pairing descriptor through either 
   assert.equal(Object.hasOwn(JSON.parse(browser.result.textContent), 'p2pPairing'), false)
 })
 
-test('Umami allows one in-flight action and publishes SDK acknowledgement and response IDs', async () => {
+test('A desktop wallet page allows one in-flight action and publishes SDK acknowledgement and response IDs', async () => {
   let acknowledge: ((id: string) => void) | undefined
   let grant!: (value: typeof account & { responseId: string }) => void
   const api = createMainnetApi({

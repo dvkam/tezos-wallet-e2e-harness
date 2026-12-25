@@ -1,6 +1,6 @@
 # Tezos wallet end-to-end tests
 
-This repository tests Beacon and Taquito consumer web apps against real Tezos wallets across four pinned dependency lanes: `stable`, `candidate`, `remote`, and `historical`. It supports Temple, Kukai, and Maroni (plus legacy Umami diagnostics). Each test page exposes every user control programmatically on `window.dappApi` so automation and manual clicks share one code path.
+This repository tests Beacon and Taquito consumer web apps against real Tezos wallets across four pinned dependency lanes: `stable`, `candidate`, `remote`, and `historical`. It supports Temple, Kukai, Maroni, and Amami. Each test page exposes every user control programmatically on `window.dappApi` so automation and manual clicks share one code path.
 
 Every runner copies the source tree and one lane lockfile into an isolated temporary directory, runs `npm ci --ignore-scripts`, checks the installed dependency graph, builds the test app, runs Playwright with zero retries and one worker, and deletes the temporary workspace and browser profiles on exit.
 
@@ -17,6 +17,7 @@ Some workflows require extra tools:
 
 - Local Tezbox chain runs need Docker and the pinned Tezbox image `ghcr.io/tez-capital/tezbox:tezos-v25.2@sha256:02896feb500cd5383bb9985d6812db579aebf13bace2f78a5f97a8866efe3caf`.
 - Building Kukai from source needs Node `22.23.4`.
+- Maroni and Amami run only on Linux x64. Their checks need `dpkg-deb`.
 
 ## Quick start
 
@@ -128,49 +129,60 @@ All wallet commands default to the `stable` lane. Append `-- --lane candidate`, 
 
    The Tezbox variant does not qualify the pinned Kukai build. See [the Kukai guide](docs/kukai.md) for reproducibility notes, findings, and variant limits.
 
-### Maroni (diagnostic Umami-adapter runs and legacy Umami)
+### Maroni and Amami
 
-1. Acquire and verify the pinned Maroni `0.1.0` Linux amd64 package from [Maroni's test-build prerelease](https://github.com/dvkam/maroni/releases/tag/test-build-095405b) (or point `MARONI_DEB` at a local copy of the pinned `.deb`):
+Maroni (`dvkam/maroni`) and Amami (`melon-dog/amami`) are desktop wallets. One adapter drives both. Each wallet has its own pin, UI profile, runner targets, evidence name and release rows. Their reports record `wallet: "maroni"` or `wallet: "amami"`.
+
+| | Maroni | Amami |
+| --- | --- | --- |
+| Pin | [`fixtures/maroni.json`](fixtures/maroni.json) | [`fixtures/amami.json`](fixtures/amami.json) |
+| Version and source | `0.1.0`, commit `095405bcf773cbb3415eb6db9ce7f049f1a1a948` | `0.20.0`, tag `v0.20.0` |
+| Package | `maroni_0.1.0_amd64.deb` from the [test-build prerelease](https://github.com/dvkam/maroni/releases/tag/test-build-095405b) | `amami_0.20.0_amd64.deb` from the [v0.20.0 release](https://github.com/melon-dog/amami/releases/tag/v0.20.0) |
+| Pairing link | `maroni://` | `amami://` |
+| Local archive override | `MARONI_DEB` | `AMAMI_DEB` |
+
+1. Acquire and verify the pinned package. The check compares the archive SHA-256, the Debian package name, version and architecture, and every extracted file with the pin:
 
    ```sh
    npm run maroni:acquire && npm run maroni:verify
+   npm run amami:acquire && npm run amami:verify
    ```
 
-   [The Maroni pin](fixtures/maroni-fork.json) records the source commit (`095405bcf773cbb3415eb6db9ce7f049f1a1a948`), archive SHA-256, download URL, executable, and Octez relay hosts.
+   Both commands download the release asset the pin names in `url` and keep it only when its SHA-256 equals the pin. Set `MARONI_DEB` or `AMAMI_DEB` to use a local copy of the pinned archive instead. A rebuild of the same commit has different bytes and does not match the pin.
 
-2. Run the diagnostic Maroni lifecycle (pass `--repeats N` to run repeated simulations, and `--lane remote` to test unreleased dApp-side Taquito and Beacon SDK patches):
+2. Run the three-attempt Maroni lifecycle. Pass `--repeats N` for another attempt count:
 
    ```sh
-   xvfb-run -a npm run maroni:lifecycle -- --lane remote
-   xvfb-run -a npm run maroni:lifecycle -- --lane remote --repeats 10
    xvfb-run -a npm run maroni:lifecycle -- --lane candidate
+   xvfb-run -a npm run maroni:lifecycle -- --lane remote
    ```
 
-   **Scope notes:**
-   - **Diagnostic identity:** `maroni:lifecycle` and `maroni:tezbox` reuse the Umami adapter path (`result.json` records `wallet: "umami"` and `qualifiesPublished: false`) and cannot qualify an official Trilitech Umami release or act as a first-class Maroni release gate yet.
-   - **dApp-side vs wallet-side SDK scope:** `--lane remote` tests unreleased dApp-side Taquito (`d2cba65d6618bda6990e5e35ab986470840b53e5`) and Beacon (`ffe3153e7b6464373e8676000582ea74a3f5a86d`) patches against the pinned Maroni `095405b` desktop wallet, whose embedded wallet dependencies are published `@ecadlabs/beacon-wallet@4.9.0-ecad` and `@taquito/*@25.2.0`. `fixtures/remote-sdk.json` also pins the unreleased `beacon-wallet`, but this Maroni build does not contain it.
-   - **UI automation:** The pinned Maroni `095405b` build exposes `window.maroniApi` (installed via `installMaroniUi(window)` in `apps/desktop/src/index.tsx`), while dApp pages remain strictly driven via `window.dappApi`. In this diagnostic PR, `maroni:lifecycle` reuses the existing Umami Playwright adapter (`e2e/adapters/umami-adapter.ts`, which drives Electron dialogs via role/text locators for mnemonic import, password entry, permission approval, and payload signing/rejection) so Maroni and legacy Umami share one adapter path; migrating Maroni wallet steps onto `window.maroniApi` is tracked as a follow-up alongside first-class Maroni identity.
-   - **Relay evidence:** Maroni evidence records observed relay hosts. A passing workflow must contact a declared Octez relay and must not contact `papers.tech`. Legacy `umami:acquire`, `umami:verify`, `umami:diagnostics`, and `umami:fork` commands remain available.
+   Each attempt imports the public test account, rejects and grants permission, signs, disconnects, rejects a signing request and recovers. A passing attempt must reach one of the relay hosts in the pin and must not contact `papers.tech`.
 
-3. For Tezbox, pull the pinned image in the [Temple instructions](#temple). Install OpenSSL 3, `libnss3-tools`, and `authbind`. If port 443 needs elevation and no `authbind` rule exists for it, grant your test account permission once. Run the test as your account, not as root.
+   The consumer lane selects the dApp-side Taquito and Beacon packages only. The wallet side is whatever the pinned package embeds.
+
+   The adapter drives the wallet through role, label and test ID locators over CDP. dApp pages are driven through `window.dappApi`.
+
+3. `amami:lifecycle` and `amami:tezbox` exist as targets, but no UI profile drives Amami yet. They fail at launch until that profile lands.
+
+4. For Tezbox, pull the pinned image in the [Temple instructions](#temple). Install OpenSSL 3, `libnss3-tools`, and `authbind`. If port 443 needs elevation and no `authbind` rule exists for it, grant your test account permission once. Run the test as your account, not as root.
 
    ```sh
    test ! -e /etc/authbind/byport/443 && sudo install -o "$(id -un)" -m 500 /dev/null /etc/authbind/byport/443
-   authbind --deep xvfb-run -a npm run maroni:tezbox -- --lane remote
-   authbind --deep xvfb-run -a npm run umami:tezbox -- --lane stable
+   authbind --deep xvfb-run -a npm run maroni:tezbox -- --lane candidate
    ```
 
-   The runner adds `https://tezbox.test/umami` through Umami's Add Network form. Electron resolves the hostname to the proxy on `127.0.0.1:443`. Run one Umami Tezbox test at a time. The runner creates a CA and trusts it only in the test profile. The form has no explicit port. The runner leaves certificate checks on and does not patch Umami. The proxy serves the wallet's background TzKT reads for this test only. It reads the funded account balance and head level from Tezbox and returns empty lists for unused views. The transfer uses Tezbox RPC, not the indexer fixture. Check `result.json` for the transfer verdict and the raw measurement for wallet health.
+   The runner adds `https://tezbox.test/maroni` through the wallet's Add Network form. Electron resolves the hostname to the proxy on `127.0.0.1:443`. Run one desktop wallet Tezbox test at a time. The runner creates a CA and trusts it only in the test profile. The form has no explicit port. The runner leaves certificate checks on and does not patch the wallet. The proxy serves the wallet's background TzKT reads for this test only. It reads the funded account balance and head level from Tezbox and returns empty lists for unused views. The transfer uses Tezbox RPC, not the indexer fixture. Check `result.json` for the transfer verdict and the raw measurement for wallet health.
 
 ## Reports and verdicts
 
 Each runner prints its report directory under `reports/`. That directory contains `result.json`, `run.log`, `installed-graph.json`, `source-files.json`, copied lane manifests, `playwright.json`, raw measurement files, and Playwright traces. `result.json` carries the run ID, start and end times, stage timings and the lifecycle verdict with the reasons that block a clean pass. `run.log` keeps the output of the run. See [the report fields](docs/verification.md). Open a trace with `npx playwright show-trace <path-to-trace.zip>`.
 
-Real-wallet runners exit `0` only on `workflow-passed`. Protocol outcomes and health findings are recorded separately, so an applied transfer or verified signature stays in the report even when wallet, dApp, or contract findings force exit `1`. Pinned Temple, Kukai, and Umami lifecycle runs require a reviewed entry in `fixtures/ambient-baseline.json` for the tested artifact digest. See [the ambient baseline policy](docs/ambient-baseline.md) for the exact service failures that can pass without blocking a run.
+Real-wallet runners exit `0` only on `workflow-passed`. Protocol outcomes and health findings are recorded separately, so an applied transfer or verified signature stays in the report even when wallet, dApp, or contract findings force exit `1`. Pinned Temple, Kukai, Maroni, and Amami lifecycle runs require a reviewed entry in `fixtures/ambient-baseline.json` for the tested artifact digest. See [the ambient baseline policy](docs/ambient-baseline.md) for the exact service failures that can pass without blocking a run.
 
 ## Temporary disk space
 
-Budget at least 4 GiB of free space per consumer or wallet run. One Umami stable run used about 3 GB on a WSL host. Runners check for at least 4 GiB free on both the temporary workspace filesystem and the `reports/` filesystem before installing dependencies. Kukai preparation checks its artifact and temporary filesystems as well. Docker images and downloaded wallet artifacts need extra space.
+Budget at least 4 GiB of free space per consumer or wallet run. One desktop wallet run used about 3 GB on a WSL host. Runners check for at least 4 GiB free on both the temporary workspace filesystem and the `reports/` filesystem before installing dependencies. Kukai preparation checks its artifact and temporary filesystems as well. Docker images and downloaded wallet artifacts need extra space.
 
 On WSL, runners also require 4 GiB free on the Windows drive storing the distribution. The default is drive `C`, even when `/mnt/c` is not mounted. If your distribution lives on another drive, set `WALLET_WSL_HOST_DRIVE` to that drive letter, such as `D`. Deleting Linux files after a run does not shrink a WSL virtual disk.
 
@@ -206,7 +218,7 @@ It installs the lane, builds it, measures the three routes and writes `wire.json
 
 - [Maintainer runbook](docs/verification.md) covers setup, consumer lanes, all workflows, exit codes, and earlier wallet observations.
 - [Ambient baseline policy](docs/ambient-baseline.md) explains finding classes and how to review baseline changes in `fixtures/ambient-baseline.json`.
-- [Temple release matrix](docs/release-matrix.md) explains how to declare and evaluate local release evidence.
+- [Wallet release matrix](docs/release-matrix.md) explains how to declare and evaluate local release evidence.
 - [Temple default picker](docs/temple-picker.md) covers Chrome Web Store and unpacked picker runs.
 - [Temple request types](docs/request-types.md) covers RAW sign, forged-genesis OPERATION sign, and rejected operation checks.
 - [Bounded Shadownet transfer](docs/bounded-shadownet-transfer.md) covers local controls, live transfer opt-in, and read-only reconciliation.

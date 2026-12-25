@@ -23,7 +23,7 @@ export function adapterSourceHashes(file: string, readConfig: (name: string) => 
   const serialize = (values: typeof files) => JSON.stringify(Object.fromEntries(Object.entries(values).sort()), null, 2) + '\n'
   if (digest(serialize(files)) !== sha256) throw new Error('Expected an unmodified consumer source-files.json')
   return Object.fromEntries(adapterWallet.options.map(wallet => {
-    const config = 'playwright.' + wallet + '.config.ts'
+    const config = 'playwright.' + (wallet === 'kukai' ? 'kukai' : 'desktop') + '.config.ts'
     if (Object.hasOwn(files, config)) throw new Error('Use source-files.json from consumer:check, not an adapter run')
     return [wallet, digest(serialize({ ...files, [config]: digest(readConfig(config)) }))]
   }))

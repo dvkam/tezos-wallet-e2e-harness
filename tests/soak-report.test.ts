@@ -174,7 +174,7 @@ function reportDirectory(count: number) {
   const graph = { manifestSha256: hash(files['package.json']), lockSha256: hash(files['package-lock.json']), installedSha256: installedGraphSha256(packages) }
   const plan: ReleasePlan = {
     harnessCommit: 'a'.repeat(40), sourceSha256: hash(files['source-files.json']),
-    adapterSourceSha256: { kukai: 'a'.repeat(64), umami: 'a'.repeat(64) },
+    adapterSourceSha256: { kukai: 'a'.repeat(64), maroni: 'a'.repeat(64), amami: 'a'.repeat(64) },
     pinnedWallet: { name: 'Temple', version: '2.0.34', sha256: baseline.wallet.sha256 },
     storeWallet: { name: 'Temple', version: '2.0.34', extensionId: 'a'.repeat(32) },
     targets: [{ id: 'linux', os, node: 'v24.22.1', npm: '11.0.0', chromium: 'Chromium 100', storeBrowser: 'Chrome 100',

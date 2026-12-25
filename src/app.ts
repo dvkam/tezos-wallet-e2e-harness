@@ -1,5 +1,6 @@
 import { tezosNetwork } from './account'
 import { parseConsumerConfig } from './config'
+import { desktopWalletLabels } from '../lib/desktop-wallets.ts'
 import { TezosToolkit } from '@taquito/taquito'
 import { createTempleWallet, createP2PWallet } from './temple-wallet'
 import { NetworkType, SigningType } from '@ecadlabs/beacon-types'
@@ -8,16 +9,19 @@ import { createDefaultPickerApi } from './beacon-picker-ui'
 import { bindUi } from './ui-binding'
 
 const config = parseConsumerConfig(new URLSearchParams(location.search))
-const appName = config.picker === 'p2p' ? (config.wallet === 'kukai' ? 'Kukai lifecycle test' : 'Umami lifecycle test') : 'Temple stable baseline'
+const appName = config.picker === 'p2p'
+  ? (config.wallet === 'kukai' ? 'Kukai' : desktopWalletLabels[config.wallet]) + ' lifecycle test'
+  : 'Temple stable baseline'
 document.title = appName
 const heading = document.querySelector('h1')
 if (heading) heading.textContent = appName
 
 const network = { type: NetworkType.MAINNET }
-const umami = config.picker === 'p2p' && config.wallet === 'umami'
+// Desktop wallets pair by deep link and report each Beacon acknowledgement to the page.
+const desktop = config.picker === 'p2p' && config.wallet !== 'kukai'
 let receiveAcknowledgement: ((id: string) => void) | undefined
 const { wallet, pairing, p2pPairing } = config.picker === 'p2p'
-  ? createP2PWallet(appName, network, umami ? id => receiveAcknowledgement?.(id) : undefined, umami)
+  ? createP2PWallet(appName, network, desktop ? id => receiveAcknowledgement?.(id) : undefined, desktop)
   : createTempleWallet(appName, network, config)
 const tezos = new TezosToolkit('https://prod.tcinfra.net/rpc/mainnet')
 tezos.setWalletProvider(wallet)
@@ -33,7 +37,7 @@ async function activeAccount() {
 }
 const api = createMainnetApi({
   async requestPermission() {
-    const response = umami ? await wallet.client.requestPermissions() : await wallet.requestPermissions()
+    const response = desktop ? await wallet.client.requestPermissions() : await wallet.requestPermissions()
     const account = await activeAccount()
     if (!account) throw new Error('Permission completed without an active account')
     return { ...account, address: await tezos.wallet.pkh(), publicKey: await wallet.getPK(),
@@ -46,7 +50,7 @@ const api = createMainnetApi({
   disconnect: () => wallet.disconnect(),
   activeAccount
 }, pairing, p2pPairing,
-  umami ? receive => { receiveAcknowledgement = receive } : undefined,
+  desktop ? receive => { receiveAcknowledgement = receive } : undefined,
   config.picker === 'default' ? createDefaultPickerApi(document) : undefined)
 bindUi(api, document)
 window.dappApi = api

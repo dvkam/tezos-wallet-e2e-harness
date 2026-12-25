@@ -111,7 +111,7 @@ test('a failure outside the recorded steps is named by its stage, cleanup and ev
   const startup = { attempt: 0, workflow: 'failed', stage: 'wallet-startup', action: null, stepResults: [], cleanupErrors: [], secretScan: { status: 'passed' } }
   const signing = { ...startup, attempt: 1, stage: 'signing', action: 'approve', stepResults: passed(2) }
   const scan = { ...startup, attempt: 2, stage: 'completed', stepResults: passed(4), secretScan: { status: 'failed' }, cleanupErrors: ['Sensitive evidence scan failed'] }
-  const summary = summarizeAttempts('umami', [startup, signing, scan, { ...startup, attempt: 3 }], noFindings)
+  const summary = summarizeAttempts('maroni', [startup, signing, scan, { ...startup, attempt: 3 }], noFindings)
   assert.deepEqual(summary.failures.map(({ error, detail, attempts }) => ({ error, detail, attempts })), [
     { error: 'No failed step recorded', detail: ['stage: wallet-startup'], attempts: [0, 3] },
     { error: 'No failed step recorded', detail: ['stage: signing', 'action: approve'], attempts: [1] },
@@ -119,7 +119,7 @@ test('a failure outside the recorded steps is named by its stage, cleanup and ev
   ])
   // A failed scan next to a known step failure is another failure, not one more of the known ones.
   const known = failedAt(0, 2, popupError, 812)
-  assert.equal(summarizeAttempts('umami', [known, { ...known, attempt: 1, secretScan: { status: 'failed' } }], noFindings).failures.length, 2)
+  assert.equal(summarizeAttempts('maroni', [known, { ...known, attempt: 1, secretScan: { status: 'failed' } }], noFindings).failures.length, 2)
   // The workflow is marked as passed before the last screenshot, the cleanup and the scan.
   for (const late of [{ error: 'Error: page.screenshot: Target page has been closed' }, { cleanupErrors: ['Error: close failed'] }, { secretScan: { status: 'failed' } }]) {
     assert.deepEqual(summarizeAttempts('temple', [{ ...attempt(0, passed(4)), ...late }], noFindings).attempts, { total: 1, passed: 0, failed: 1 })

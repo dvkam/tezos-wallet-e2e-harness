@@ -15,9 +15,9 @@ import baseline from '../baseline.json' with { type: 'json' }
 import fixture from '../fixtures/account.json' with { type: 'json' }
 import { cleanKukaiAttempts, completeStats } from '../formal/kukai-fixture.ts'
 import { kukaiVerdict } from '../scripts/kukai-verdict.ts'
-import { umamiVerdict } from '../scripts/umami-verdict.ts'
-import forkFixture from '../fixtures/maroni-fork.json' with { type: 'json' }
-import { completeAttempts } from './umami-fixture.ts'
+import { desktopWalletNames } from '../lib/desktop-wallets.ts'
+import { desktopPins, desktopVerdict } from '../scripts/desktop-verdict.ts'
+import { completeAttempts, pinnedArtifact } from './desktop-fixture.ts'
 
 const validAccount = { address: fixture.address, publicKey: fixture.publicKey, network: 'mainnet' }
 const validSigned = {
@@ -36,7 +36,7 @@ const target: ReleasePlan['targets'][number] = {
 }
 const plan: ReleasePlan = {
   harnessCommit: 'a'.repeat(40), sourceSha256: hash,
-  adapterSourceSha256: { kukai: hash, umami: hash },
+  adapterSourceSha256: { kukai: hash, maroni: hash, amami: hash },
   pinnedWallet: { name: 'Temple', version: '2.0.34', sha256: baseline.wallet.sha256 },
   storeWallet: { name: 'Temple', version: '2.0.34', extensionId: 'a'.repeat(32) },
   targets: [target]
@@ -70,13 +70,20 @@ function runner(mode: string, lane: 'stable' | 'candidate' = 'stable') {
 test('declares the complete matrix for each platform and retains missing and blocked rows', () => {
   const twin = { ...plan, targets: [...plan.targets, { ...target, id: 'ubuntu-arm', requests: 'optional' as const }] }
   const declared = releaseRows(twin)
-  assert.equal(declared.length, 52)
-  assert.equal(declared.filter(row => row.priority === 'required').length, 48)
-  assert.equal(declared.filter(row => row.mode === 'lifecycle' && row.attempts === 3).length, 12)
+  assert.equal(declared.length, 64)
+  assert.equal(declared.filter(row => row.priority === 'required').length, 60)
+  assert.equal(declared.filter(row => row.mode === 'lifecycle' && row.attempts === 3).length, 16)
   assert.equal(declared.filter(row => row.priority === 'optional').length, 2)
-  for (const lane of ['stable', 'candidate']) for (const wallet of ['kukai', 'umami']) {
+  for (const lane of ['stable', 'candidate']) for (const wallet of ['kukai', ...desktopWalletNames]) {
     assert.deepEqual(declared.filter(row => row.id.startsWith(`linux/${lane}/${wallet}/`)).map(row => row.mode),
       ['lifecycle', 'transfer', 'shadownet-transfer'])
+  }
+  assert.ok(!declared.some(row => /umami/i.test(JSON.stringify(row))), 'No release row may name Umami')
+  for (const wallet of desktopWalletNames) {
+    const pin = desktopPins[wallet]
+    assert.deepEqual(declared.find(row => row.id === `linux/stable/${wallet}/lifecycle`)?.inputs.wallet,
+      { name: pin.name, version: pin.version, sourceCommit: pin.sourceCommit, archiveSha256: pin.sha256 })
+    assert.equal(declared.find(row => row.id === `linux/stable/${wallet}/lifecycle`)?.inputs.distribution, 'pinned-linux-amd64-deb')
   }
   const report = releaseVerdict(twin, [
     { row: 'linux/stable/shadownet-transfer', status: 'blocked', reason: 'Unresolved submission', reconciliation: ['public operation hash'] },
@@ -245,7 +252,7 @@ function writeReportDir(mode: 'lifecycle' | 'requests', resultOverrides: object,
   const targetPlan: ReleasePlan = {
     ...plan,
     sourceSha256: sha(sourceFiles),
-    adapterSourceSha256: { kukai: sha(sourceFiles), umami: sha(sourceFiles) },
+    adapterSourceSha256: { kukai: sha(sourceFiles), maroni: sha(sourceFiles), amami: sha(sourceFiles) },
     targets: [{
       ...target,
       chromium: browser,
@@ -263,9 +270,12 @@ test('adapter source hashes match the snapshot format and include the selected P
   try {
     const readConfig = (name: string) => Buffer.from('contents of ' + name)
     const hashes = adapterSourceHashes(path.join(dir, 'source-files.json'), readConfig)
-    assert.notEqual(hashes.kukai, hashes.umami)
-    for (const wallet of ['kukai', 'umami']) {
-      const config = `playwright.${wallet}.config.ts`
+    assert.notEqual(hashes.kukai, hashes.maroni)
+    // Every desktop wallet runs from the same snapshot, because they share one Playwright config.
+    assert.equal(hashes.maroni, hashes.amami)
+    assert.deepEqual(Object.keys(hashes), ['kukai', ...desktopWalletNames])
+    for (const wallet of ['kukai', ...desktopWalletNames]) {
+      const config = `playwright.${wallet === 'kukai' ? 'kukai' : 'desktop'}.config.ts`
       const bytes = readConfig(config)
       const snapshot = JSON.stringify({ [config]: createHash('sha256').update(bytes).digest('hex') }, null, 2) + '\n'
       assert.equal(hashes[wallet], createHash('sha256').update(snapshot).digest('hex'))
@@ -275,38 +285,59 @@ test('adapter source hashes match the snapshot format and include the selected P
   }
 })
 
-test('Umami requires raw attempts with matching pinned artifact verification before and after the run', () => {
-  const attempts = completeAttempts()
+test('Maroni requires raw attempts with matching pinned artifact verification before and after the run', () => {
+  const attempts = completeAttempts('maroni')
   const artifact = attempts[0]!.artifact
-  const lifecycle = umamiVerdict(attempts, completeStats)
-  const files = Object.fromEntries(attempts.map(attempt => [`artifacts/umami-attempt-${attempt.attempt}/measurement.json`, attempt]))
+  const lifecycle = desktopVerdict('maroni', attempts, completeStats)
+  const files = Object.fromEntries(attempts.map(attempt => [`artifacts/maroni-attempt-${attempt.attempt}/measurement.json`, attempt]))
   const { dir, targetPlan, fullResult } = writeReportDir('lifecycle',
-    { wallet: 'umami', attempts, lifecycle, artifact, artifactAfter: artifact }, files, 'Chromium 148.0.7778.0')
-  const submission = { ...entry('umami/lifecycle'), directory: dir }
-  const evaluate = () => releaseVerdict(targetPlan, [submission], e => loadReport(e.directory)).rows.find(row => row.id === submission.row)!
+    { status: lifecycle.status, wallet: 'maroni', attempts, lifecycle, artifact, artifactAfter: artifact }, files, 'Chromium 148.0.7778.0')
+  const submission = { ...entry('maroni/lifecycle'), directory: dir }
+  const evaluate = (row = submission) => releaseVerdict(targetPlan, [row], e => loadReport(e.directory)).rows.find(found => found.id === row.row)!
+  const mismatch = ['Raw artifact provenance does not match the declared wallet']
   try {
     assert.equal(evaluate().status, 'passed')
-    for (const metadata of [
-      { qualifiesPublished: false },
-      { distribution: 'forked-linux-deb', qualifiesPublished: false, name: 'Maroni', version: forkFixture.version,
-        executable: forkFixture.executable, sourceCommit: forkFixture.sourceCommit,
-        archiveSha256: forkFixture.sha256, source: 'https://github.com/dvkam/maroni/tree/' + forkFixture.sourceCommit,
-        relayHosts: forkFixture.relayHosts }
+    // The same report cannot qualify the other desktop wallet's row.
+    assert.equal(evaluate({ ...entry('amami/lifecycle'), directory: dir }).status, 'failed')
+    for (const variant of [
+      { ...artifact, distribution: 'forked-linux-deb', qualifiesPublished: false },
+      pinnedArtifact('amami'),
+      { ...artifact, name: 'Umami' }
     ]) {
-      const variant = { ...artifact, ...metadata }
       writeFileSync(path.join(dir, 'result.json'), JSON.stringify({ ...fullResult, artifact: variant, artifactAfter: variant }))
-      assert.deepEqual(evaluate().reasons, ['Raw artifact provenance does not match the declared wallet'])
+      assert.deepEqual(evaluate().reasons, mismatch)
     }
     writeFileSync(path.join(dir, 'result.json'), JSON.stringify({ ...fullResult, artifactAfter: { ...artifact, executableSha256: hash } }))
-    assert.deepEqual(evaluate().reasons, ['Raw artifact provenance does not match the declared wallet'])
+    assert.deepEqual(evaluate().reasons, mismatch)
+    // A report under the retired wallet name is not an adapter report at all.
+    writeFileSync(path.join(dir, 'result.json'), JSON.stringify({ ...fullResult, wallet: 'umami' }))
+    assert.deepEqual(evaluate().reasons, ['Error: Expected three lifecycle runner evidence directories'])
 
     attempts[1]!.artifact = { ...artifact, extractedTreeSha256: hash }
-    writeFileSync(path.join(dir, 'artifacts/umami-attempt-1/measurement.json'), JSON.stringify(attempts[1]))
-    writeFileSync(path.join(dir, 'result.json'), JSON.stringify({ ...fullResult, attempts, lifecycle: umamiVerdict(attempts, completeStats) }))
-    assert.deepEqual(evaluate().reasons, ['Raw artifact provenance does not match the declared wallet'])
+    writeFileSync(path.join(dir, 'artifacts/maroni-attempt-1/measurement.json'), JSON.stringify(attempts[1]))
+    writeFileSync(path.join(dir, 'result.json'), JSON.stringify({ ...fullResult, attempts, lifecycle: desktopVerdict('maroni', attempts, completeStats) }))
+    assert.deepEqual(evaluate().reasons, mismatch)
 
-    rmSync(path.join(dir, 'artifacts/umami-attempt-1/measurement.json'))
+    rmSync(path.join(dir, 'artifacts/maroni-attempt-1/measurement.json'))
     assert.equal(evaluate().status, 'failed')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('a desktop wallet row cannot pass before its artifact has a reviewed ambient baseline', () => {
+  const attempts = completeAttempts('amami')
+  const artifact = attempts[0]!.artifact
+  const lifecycle = desktopVerdict('amami', attempts, completeStats)
+  assert.equal(lifecycle.status, 'workflow-passed-without-ambient-baseline')
+  const files = Object.fromEntries(attempts.map(attempt => [`artifacts/amami-attempt-${attempt.attempt}/measurement.json`, attempt]))
+  const { dir, targetPlan } = writeReportDir('lifecycle',
+    { status: lifecycle.status, wallet: 'amami', attempts, lifecycle, artifact, artifactAfter: artifact }, files, 'Chromium 148.0.7778.0')
+  const submission = { ...entry('amami/lifecycle'), directory: dir }
+  try {
+    const row = releaseVerdict(targetPlan, [submission], e => loadReport(e.directory)).rows.find(found => found.id === submission.row)!
+    assert.equal(row.status, 'failed')
+    assert.deepEqual(row.reasons, ['Runner did not report a clean workflow pass', 'No ambient baseline matches the wallet artifact'])
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

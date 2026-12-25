@@ -45,59 +45,7 @@
     ]
   },
   {
-    "wallet": "umami",
-    "artifactSha256": "98c67e59a5f716cef4ea24b5039143fd72ad038dfc21028233210f5252fa5a5f",
-    "evidence": "docs/ambient-baseline.md, Umami candidate observation",
-    "rules": [
-      {
-        "kind": "http",
-        "endpoint": "https://api.mainnet.tzkt.io/v1/delegates",
-        "status": 400
-      },
-      {
-        "kind": "dns",
-        "endpoint": "https://mainnet.tezos.ecadinfra.com/chains/main/blocks/head/context/constants"
-      },
-      {
-        "kind": "dns",
-        "endpoint": "https://beacon-node-1.beacon-server-1.papers.tech/_synapse/client/beacon/info"
-      },
-      {
-        "kind": "dns",
-        "endpoint": "https://beacon-node-1.beacon-server-2.papers.tech/_synapse/client/beacon/info"
-      },
-      {
-        "kind": "dns",
-        "endpoint": "https://beacon-node-1.beacon-server-3.papers.tech/_synapse/client/beacon/info"
-      },
-      {
-        "kind": "dns",
-        "endpoint": "https://beacon-node-1.beacon-server-4.papers.tech/_synapse/client/beacon/info"
-      },
-      {
-        "kind": "dns",
-        "endpoint": "https://beacon-node-1.diamond.papers.tech/_synapse/client/beacon/info"
-      },
-      {
-        "kind": "dns",
-        "endpoint": "https://beacon-node-1.sky.papers.tech/_synapse/client/beacon/info"
-      }
-    ]
-  },
-  {
-    "wallet": "umami",
-    "artifactSha256": "48004ca9f906996ed38f96ee18f0f74d3176363450821ce158e75a875b448b13",
-    "evidence": "docs/ambient-baseline.md, Umami fork announcement observation",
-    "rules": [
-      {
-        "kind": "http",
-        "endpoint": "https://storage.googleapis.com/umami-artifacts/announcement.html",
-        "status": 404
-      }
-    ]
-  },
-  {
-    "wallet": "umami",
+    "wallet": "maroni",
     "artifactSha256": "96dfc7b6c0673833511577e06b7376dfeffab0f516b6003e0c5545327482e7ab",
     "evidence": "docs/ambient-baseline.md, Maroni announcement observation",
     "rules": [
@@ -109,13 +57,13 @@
     ]
   },
   {
-    "wallet": "umami",
+    "wallet": "maroni",
     "artifactSha256": "84d7cbe2b141e28be9a3e89931696ea0b001c9a7f860b9996ac24be1e03154be",
     "evidence": "docs/ambient-baseline.md, Maroni 095405b clean observation",
     "rules": []
   },
   {
-    "wallet": "umami",
+    "wallet": "maroni",
     "artifactSha256": "4c7643e38b60307b73fce3ae5cbe0f7dcac8cf1e4c0fb0bb28f09333f0c4b0b7",
     "evidence": "docs/ambient-baseline.md, Maroni 095405b rebuilt package observation",
     "rules": []
