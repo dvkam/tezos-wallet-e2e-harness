@@ -164,7 +164,7 @@ Maroni (`dvkam/maroni`) and Amami (`melon-dog/amami`) are desktop wallets. One a
 
    The consumer lane selects the dApp-side Taquito and Beacon packages only. The wallet side is what the pinned package embeds, as verified above.
 
-   The adapter drives the wallet through role, label and test ID locators over CDP. dApp pages are driven through `window.dappApi`.
+   The adapter drives the wallet through role, label and test ID locators over CDP. dApp pages are driven through `window.dappApi`. Maroni's own `window.maroniApi` is not used. [The desktop wallet notes](docs/desktop-wallets.md#why-the-maroni-profile-uses-locators-and-not-windowmaroniapi) record why.
 
    Each pin declares what its wallet does when a request dialog is closed. The run checks the real wallet against that declaration. See [the desktop wallet notes](docs/desktop-wallets.md) for both wallets' screens, pairing, rejection behaviour and findings.
 

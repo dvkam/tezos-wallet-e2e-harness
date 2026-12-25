@@ -75,3 +75,11 @@ test('the two pins are different wallets from different sources', () => {
   assert.equal(amami.sha256, 'c4d86537efeefebfb684954d4a1f63361ec4188e66b239d43706bcf1ccefa5ef')
   assert.equal(maroni.sha256, '4c7643e38b60307b73fce3ae5cbe0f7dcac8cf1e4c0fb0bb28f09333f0c4b0b7')
 })
+
+test('the desktop wallet sources drive each wallet through locators, not through a wallet automation API', () => {
+  // docs/desktop-wallets.md records why. Maroni exposes window.maroniApi and Amami has nothing like it.
+  for (const file of ['e2e/desktop/profiles.ts', 'e2e/desktop/driver.ts', 'e2e/desktop/lifecycle.ts', 'e2e/desktop/tezbox-transfer.ts',
+    'e2e/adapters/desktop-adapter.ts']) {
+    assert.doesNotMatch(read(file), /maroniApi|umamiApi|amamiApi/, file)
+  }
+})
