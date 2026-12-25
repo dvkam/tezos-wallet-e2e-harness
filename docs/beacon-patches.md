@@ -1,6 +1,6 @@
 # Beacon patch checks
 
-The `remote` lane installs Beacon packages built from `ecadlabs/beacon-sdk-taquito-patches`, branch `taquito-patches`. This page maps the 22 commits after tag `v4.9.0-ecad` up to `ffe3153e7b6464373e8676000582ea74a3f5a86d` to what a dApp or wallet can observe, and to the check that catches a regression. The checks run against installed packages, never against Beacon source, and use only local relays.
+The `remote` lane installs Beacon packages built from `ecadlabs/beacon-sdk-taquito-patches`, branch `taquito-patches`. This page maps the 23 commits after tag `v4.9.0-ecad` up to `e23ee893360fb4282e571ab0672d57110e30a5cf` to what a dApp or wallet can observe, and to the check that catches a regression. The checks run against installed packages, never against Beacon source, and use only local relays.
 
 ## Run the checks
 
@@ -65,6 +65,7 @@ The run prints a note when `fixtures/remote-sdk.json` pins another Beacon commit
 | `5b7f760d` | yes | The client uploads a sync filter and no longer receives its own messages, presence or account data. | A full `/sync` round trip per sent message. | `matrix.sync-filter.upload`, `matrix.sync-filter.events-kept` | `MatrixSyncFilter.test.ts` |
 | `bb484c6e` | yes | Removing a dApp also removes rows that name it only in `senderId`. | A stale permission row after its peer was removed. | `wallet.permissions.both-sender-ids` | `WalletPeerModels.test.ts` |
 | `ffe3153e` | yes | `changeAccount()` to another network, or to fewer methods than the dApp required, throws `WalletConnectPairingRequiredError` and sends nothing. | An opaque "Non conforming namespaces" error from sign-client. | `wc.account-change` | `session-update.test.ts`, `WalletWalletConnectTransport.test.ts` |
+| `e23ee893` | yes | `changeAccount()` over WalletConnect completes once the relay has the update instead of waiting for the dApp's answer. It fails, and the stored account stays, when the relay does not confirm the update. | A call that stayed pending for five minutes and left the two sides on different accounts. | `wc.account-change.fast-answer`, `wc.account-change.dapp-offline`, `wc.account-change.relay-refuses` | `WalletConnectAccountChange.test.ts`, `WalletWalletConnectTransport.test.ts`, `WalletClientWalletConnect.test.ts` |
 
 ## Recorded outcomes by lane
 
@@ -98,9 +99,9 @@ The run prints a note when `fixtures/remote-sdk.json` pins another Beacon commit
 | `wc.request-ack.correlation` | fail | fail | fail | pass |
 | `wc.request-ack.end-to-end` | not applicable | not applicable | fail | pass |
 | `wc.account-change` | not applicable | not applicable | fail | pass |
-| `wc.account-change.fast-answer` | not applicable | not applicable | fail | fail, known |
-| `wc.account-change.dapp-offline` | not applicable | not applicable | fail | fail, known |
-| `wc.account-change.relay-refuses` | not applicable | not applicable | fail | pass, known |
+| `wc.account-change.fast-answer` | not applicable | not applicable | fail | pass |
+| `wc.account-change.dapp-offline` | not applicable | not applicable | fail | pass |
+| `wc.account-change.relay-refuses` | not applicable | not applicable | fail | pass |
 
 Every outcome is recorded with its reason. A recorded failure lists the problems the check reports on that lane, in order, as exact text; a pattern stands only where a duration or a count of timed retries varies between runs. Only that reason satisfies the record. A check that fails for another reason is a regression on `remote` and drift on a released lane, so a broken relay, a dead peer or a worse defect cannot pass as the failure that was recorded. "Not applicable" must give the recorded reason, and a timeout counts only on the two serializer checks of 4.8.x.
 
@@ -110,13 +111,13 @@ Checks that pass on a released lane guard new code rather than show an old fault
 
 A defect of the pinned commit can be recorded in the catalogue with the upstream pull request that fixes it: a check that fails, or a check that passes while a peer is left with an uncaught error. The check must then show exactly what is recorded, by the problems it reports or by the text of the uncaught error. The run reports `beacon-known-failures` and lists the record; once the check passes cleanly, the run is `beacon-expectation-drift` until the record is removed. A record therefore cannot outlive its defect, and it hides no other failure.
 
-At `ffe3153e` the records are about `WalletClient.changeAccount()` over WalletConnect, which waits for the dApp's answer to the session update. [Pull request 318](https://github.com/ecadlabs/beacon-sdk-taquito-patches/pull/318) makes the change complete once the relay has the update.
+At `e23ee893` there is no record. The three that `ffe3153e` had, about `WalletClient.changeAccount()` over WalletConnect, went with [pull request 318](https://github.com/ecadlabs/beacon-sdk-taquito-patches/pull/318). The checks remain:
 
-- `wc.account-change.fast-answer`: when the dApp answers before the relay has confirmed the wallet's publish, sign-client 2.18.0 drops the answer. The call stays pending and the wallet keeps the old account while the dApp uses the new one.
-- `wc.account-change.dapp-offline`: when the dApp is offline, the call waits for it. The default run keeps the dApp away for 8 seconds and fails because the call is still pending after 3. After five minutes the call gives up and the wallet keeps the old account, but the relay still delivers the update, so a dApp that returns later switches alone. That case takes more than five minutes and is not in the default run: `BEACON_DAPP_ABSENCE_SECONDS=320 node e2e/beacon/run-checks.ts <lane directory> <lane directory> wc.account-change.dapp-offline`.
-- `wc.account-change.relay-refuses`: the check passes on the pinned commit, but only after six minutes, and the wallet is left with an unhandled rejection. sign-client gives up the publish after one minute and the wallet then waits five more for the dApp. When that wait ends, `createDelayedPromise` in `@walletconnect/utils` 2.18.0 rejects the caller and also keeps a second rejected promise that nothing handles (`Error` with an empty message). With the fix the wallet does not wait, the call fails after one minute and no error goes uncaught. The record is the text of that error; the check keeps its mutation control because it passes.
+- `wc.account-change.fast-answer`: the dApp answers before the relay has confirmed the wallet's publish. The call must complete and both sides must use the new account.
+- `wc.account-change.dapp-offline`: the dApp is offline when the account changes. The call must complete at once, and the dApp must switch when it returns. The default run keeps the dApp away for 8 seconds; `BEACON_DAPP_ABSENCE_SECONDS` sets a longer absence.
+- `wc.account-change.relay-refuses`: the relay never takes the update. The call must fail and both sides must keep the old account.
 
-`wc.account-change` gives the dApp's answer 300 ms and covers everything else about account changes. Remove the records when `e2e/beacon/remote-packages.json` moves to a commit that contains the fix.
+`wc.account-change` gives the dApp's answer 300 ms and covers everything else about account changes. The local relay keeps a held message for any time. An update that the public relay drops because the dApp stays away too long is not covered.
 
 ## Mutation controls
 
@@ -221,7 +222,7 @@ Use the path of your wallet lock. The peers may reach `beacon-node-1.octez.io` t
 - A 429 that carries only the HTTP `Retry-After` header, without `retry_after_ms` in the body, is not checked.
 - `matrix.renewal.backoff` watches 28 seconds. It sees the waits of about 5 and 10 seconds, not the later ones or the 300 second cap.
 - `serializer.decode-bound` feeds text that is no valid message. It shows that a string of exactly the limit is not refused for its size and that a longer one is, not that a valid message of that length decodes; `serializer.encode-bound` round-trips the largest valid message.
-- `wc.account-change.relay-refuses` takes six minutes on the pinned commit, more than half of a `remote` run.
+- `wc.account-change.relay-refuses` takes one minute, the time after which sign-client gives up a publish. Its mutant takes the same time again.
 - The CDN bundles (`walletbeacon.*.min.js`) are not built by `build:packages` and are not tested.
 - Two tabs of one dApp are not covered: the peers are Node processes without `BroadcastChannel` leadership as a browser has it.
 - Upgrades in place use the file that stands in for `localStorage`. IndexedDB content of a browser profile, where the dApp keeps WalletConnect sessions, is not carried over.

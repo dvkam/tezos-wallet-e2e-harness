@@ -144,11 +144,18 @@ export const mutations: readonly Mutation[] = [
     ] },
   { id: 'wc-account-change-not-sent', package: wallet, file: walletTransport,
     find: 'if (deserialized.type === beacon_types_1.BeaconMessageType.ChangeAccountRequest) {', replace: 'if (false) {',
-    // The first two are known failures on the pinned build and fail with or without this edit, so
-    // the run does not count them as controlled. Their entries take effect when the records go.
     kills: [
       { id: 'wc.account-change.fast-answer', problems: ['the dApp did not switch to the new account'] },
       { id: 'wc.account-change.dapp-offline', problems: ['the wallet sent no session update for the relay to hold', 'after the dApp returned, the wallet stores tz1VSUr8wwNhLAzempoch5d6hLRiTh8Cjcjb and the dApp uses tz1RAf7CZDoa5Z94RdE2VMwfrRWeyiNAXTrw'] },
       { id: 'wc.account-change.relay-refuses', problems: ['the wallet sent no session update for the relay to ignore', 'changeAccount() reported success although the relay never took the update', 'the wallet stores tz1VSUr8wwNhLAzempoch5d6hLRiTh8Cjcjb'] }
+    ] },
+  { id: 'wc-account-change-waits-for-dapp', package: wallet, file: walletTransport,
+    find: 'yield signClient.update({ topic, namespaces });', replace: 'yield (yield signClient.update({ topic, namespaces })).acknowledged();', kills: [
+      { id: 'wc.account-change.fast-answer', problems: ['changeAccount() was still pending 15 seconds after the call', 'the wallet still stores tz1RAf7CZDoa5Z94RdE2VMwfrRWeyiNAXTrw while the dApp already uses the new account'] },
+      { id: 'wc.account-change.dapp-offline', problems: [/changeAccount\(\) was still pending three seconds after the relay took the update and ended after \d+ ms/] }
+    ] },
+  { id: 'wc-account-change-ignores-refusal', package: wallet, file: walletTransport,
+    find: 'if (!current || current === previous) {', replace: 'if (false) {', kills: [
+      { id: 'wc.account-change.relay-refuses', problems: ['changeAccount() reported success although the relay never took the update', 'the wallet stores tz1VSUr8wwNhLAzempoch5d6hLRiTh8Cjcjb'] }
     ] }
 ]

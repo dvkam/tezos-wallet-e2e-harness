@@ -331,16 +331,16 @@ test('a run that shows exactly what is recorded is green on every lane, and anyt
   }
   const agreed = { sameCommit: true, problems: [] }
   const remote = regressionOutcome({ lane: 'remote', results: recordedRun('remote'), mutationResults: recordedMutants(), pinAgreement: agreed })
-  assert.equal(remote.status, 'beacon-known-failures', remote.report.reasons.join(' | '))
-  assert.deepEqual(remote.report.knownFailures.map(entry => entry.id), ['wc.account-change.fast-answer', 'wc.account-change.dapp-offline', 'wc.account-change.relay-refuses'])
-  assert.deepEqual([remote.report.mutants?.killed, remote.report.mutants?.total, remote.report.mutants?.withoutControl.length], [mutations.length, mutations.length, 2])
+  assert.equal(remote.status, 'beacon-checks-as-expected', remote.report.reasons.join(' | '))
+  assert.deepEqual(remote.report.knownFailures, [])
+  assert.deepEqual([remote.report.mutants?.killed, remote.report.mutants?.total, remote.report.mutants?.withoutControl.length], [mutations.length, mutations.length, 0])
 
   // The comparison with the consumer lane's pin reaches the verdict.
   const differs = regressionOutcome({ lane: 'remote', results: recordedRun('remote'), mutationResults: recordedMutants(), pinAgreement: { sameCommit: true, problems: ['beacon-core differs between the two pins'] } })
   assert.equal(differs.status, 'beacon-incomplete')
   assert.deepEqual(differs.report.reasons, ['beacon-core differs between the two pins'])
   // Another commit in the consumer lane is a note, not a problem with these packages.
-  assert.equal(regressionOutcome({ lane: 'remote', results: recordedRun('remote'), mutationResults: recordedMutants(), pinAgreement: { sameCommit: false, problems: ['The Beacon suite tests a, the consumer remote lane installs b'] } }).status, 'beacon-known-failures')
+  assert.equal(regressionOutcome({ lane: 'remote', results: recordedRun('remote'), mutationResults: recordedMutants(), pinAgreement: { sameCommit: false, problems: ['The Beacon suite tests a, the consumer remote lane installs b'] } }).status, 'beacon-checks-as-expected')
 
   // So do an uncaught error in a peer, a missing mutant run and a check that threw.
   const withPeerError = recordedRun('candidate').map(result => result.id === 'matrix.api-prefix' ? { ...result, peerErrors: ['dApp: unhandled rejection: TypeError: fetch failed'] } : result)

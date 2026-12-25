@@ -62,9 +62,9 @@ test('every security check fails or cannot finish on the newest release that can
   }
 })
 
-test('the patch list is the 22 commits and each shipped commit is checked or explained', () => {
-  assert.equal(patches.length, 22)
-  assert.equal(new Set(patches.map(patch => patch.id)).size, 22)
+test('the patch list is the 23 commits and each shipped commit is checked or explained', () => {
+  assert.equal(patches.length, 23)
+  assert.equal(new Set(patches.map(patch => patch.id)).size, 23)
   assert.equal(patches.at(-1)!.id, loadRemotePin().commit.slice(0, 8))
   const named = new Set(catalogue.flatMap(entry => entry.patches))
   for (const id of named) assert.ok(patches.some(patch => patch.id === id), 'unknown commit ' + id)
@@ -95,8 +95,8 @@ test('every check has a mutation control and every control targets known checks'
   for (const mutation of mutations.filter(candidate => candidate.kills.some(kill => failing.includes(kill.id)))) {
     assert.ok(mutation.kills.some(kill => !failing.includes(kill.id)), mutation.id + ' targets known failures only')
   }
-  assert.deepEqual(failing, ['wc.account-change.fast-answer', 'wc.account-change.dapp-offline'])
-  assert.deepEqual(catalogue.filter(entry => entry.knownFailure).map(entry => entry.id), ['wc.account-change.fast-answer', 'wc.account-change.dapp-offline', 'wc.account-change.relay-refuses'])
+  // The pinned commit has no defect on record. A new record belongs in this list and in the documentation.
+  assert.deepEqual(catalogue.filter(entry => entry.knownFailure).map(entry => entry.id), [])
 })
 
 test('the documentation names every commit and every check', () => {

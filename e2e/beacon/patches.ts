@@ -27,5 +27,6 @@ export const patches: readonly Patch[] = [
   { id: '2a803e05', pull: 294, title: 'fix(build): generate wallet lists before build:packages', shipped: false },
   { id: '5b7f760d', pull: 308, title: 'perf(matrix): filter /sync to the events Beacon reads', shipped: true },
   { id: 'bb484c6e', pull: 315, title: 'fix(wallet): match both sender IDs when removing a peer\'s permissions', shipped: true },
-  { id: 'ffe3153e', pull: 316, title: 'fix(wallet): reject WalletConnect account changes the session cannot take', shipped: true }
+  { id: 'ffe3153e', pull: 316, title: 'fix(wallet): reject WalletConnect account changes the session cannot take', shipped: true },
+  { id: 'e23ee893', pull: 318, title: 'fix(wallet): finish WalletConnect account changes without waiting for the dApp', shipped: true }
 ]

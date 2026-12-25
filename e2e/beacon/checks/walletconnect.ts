@@ -10,11 +10,11 @@ import {
 const methods = ['tezos_getAccounts', 'tezos_send', 'tezos_sign']
 const events = ['chainChanged', 'accountsChanged', 'requestAcknowledged']
 const chain = (network: string) => 'tezos:' + network
-// How long the dApp stays offline in wc.account-change.dapp-offline. sign-client stops waiting
-// for the dApp after five minutes; BEACON_DAPP_ABSENCE_SECONDS=320 shows what happens then.
+// How long the dApp stays offline in wc.account-change.dapp-offline. The local
+// relay keeps a held update for any time; BEACON_DAPP_ABSENCE_SECONDS sets a longer absence.
 const absenceSeconds = Number(process.env.BEACON_DAPP_ABSENCE_SECONDS ?? 8)
-// sign-client gives up a publish that the relay does not confirm after one minute. The pinned
-// build then waits five more minutes for an answer from the dApp before the call fails.
+// sign-client gives up a publish that the relay does not confirm after one minute. Up to ffe3153e
+// the wallet then waited five more minutes for the dApp, so the limit leaves room for that.
 const refusalLimitSeconds = 400
 
 const noWalletTransport: CheckOutcome = { status: 'not-applicable', detail: 'This version has no WalletConnect transport in beacon-wallet' }

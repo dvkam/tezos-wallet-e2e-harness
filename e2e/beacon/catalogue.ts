@@ -20,7 +20,6 @@ export type CatalogueEntry = BeaconCheckSpec & {
 
 const pass: BeaconOutcome = { status: 'pass' }
 /** The check passes, but a peer is left with these uncaught errors. On remote this needs a known failure record. */
-const passWithUncaught = (...uncaught: BeaconProblem[]): BeaconOutcome => ({ status: 'pass', uncaught })
 const fail = (...problems: BeaconProblem[]): BeaconOutcome => ({ status: 'fail', problems })
 const notApplicable = (detail: string): BeaconOutcome => ({ status: 'not-applicable', detail })
 const timeout = (reason: string): BeaconOutcome => ({ status: 'timeout', reason })
@@ -34,7 +33,6 @@ const on = (lanes: { released?: BeaconOutcome; older?: BeaconOutcome; historical
   candidate: lanes.candidate ?? lanes.released ?? pass,
   remote: lanes.remote ?? pass
 })
-const accountChangeFix = 'https://github.com/ecadlabs/beacon-sdk-taquito-patches/pull/318'
 const noWalletTransport = 'beacon-wallet has a WalletConnect transport from 4.9.0 on, so 4.8.x cannot run this check.'
 const shortBox = (label: string) => label + ' fails with "secretBox data must be at least 16 bytes" instead of the uniform decryption error'
 
@@ -196,30 +194,24 @@ export const catalogue: readonly CatalogueEntry[] = [
       candidate: fail('a change to another network was accepted', 'a refused change to another network altered the stored permission', 'a change to fewer methods was accepted', 'a refused change to fewer methods altered the stored permission', 'the dApp did not switch to the new account') })
   },
   {
-    id: 'wc.account-change.fast-answer', patches: ['9c1a2604'], kind: 'robustness',
+    id: 'wc.account-change.fast-answer', patches: ['9c1a2604', 'e23ee893'], kind: 'robustness',
     claim: 'changeAccount() completes, and both sides end on the new account, when the dApp answers the session update before the relay has confirmed the wallet\'s publish.',
     note: noWalletTransport + ' 4.9.0 does not send a session update for an account change at all.',
-    knownFailure: { pull: accountChangeFix, note: 'changeAccount() waits for the dApp\'s answer, and sign-client 2.18.0 drops an answer that arrives before the caller asks for it. The call stays pending and the wallet keeps the old account while the dApp uses the new one.' },
     outcomes: on({ older: notApplicable('This version has no WalletConnect transport in beacon-wallet'),
-      candidate: fail('the dApp did not switch to the new account'),
-      remote: fail('changeAccount() was still pending 15 seconds after the call', 'the wallet still stores tz1RAf7CZDoa5Z94RdE2VMwfrRWeyiNAXTrw while the dApp already uses the new account') })
+      candidate: fail('the dApp did not switch to the new account') })
   },
   {
-    id: 'wc.account-change.dapp-offline', patches: ['9c1a2604'], kind: 'robustness',
+    id: 'wc.account-change.dapp-offline', patches: ['9c1a2604', 'e23ee893'], kind: 'robustness',
     claim: 'An account change made while the dApp is offline completes at once on the wallet and reaches the dApp when it returns.',
     note: noWalletTransport + ' 4.9.0 does not send a session update for an account change at all.',
-    knownFailure: { pull: accountChangeFix, note: 'changeAccount() waits for the dApp. After five minutes it gives up and the wallet keeps the old account, but the relay still delivers the update, so a dApp that returns later switches alone. The default run keeps the dApp away for 8 seconds and fails because the call is still pending; BEACON_DAPP_ABSENCE_SECONDS=320 shows the two accounts diverge.' },
     outcomes: on({ older: notApplicable('This version has no WalletConnect transport in beacon-wallet'),
-      candidate: fail('the wallet sent no session update for the relay to hold', 'after the dApp returned, the wallet stores tz1VSUr8wwNhLAzempoch5d6hLRiTh8Cjcjb and the dApp uses tz1RAf7CZDoa5Z94RdE2VMwfrRWeyiNAXTrw'),
-      remote: fail(/changeAccount\(\) was still pending three seconds after the relay took the update and ended after \d+ ms/) })
+      candidate: fail('the wallet sent no session update for the relay to hold', 'after the dApp returned, the wallet stores tz1VSUr8wwNhLAzempoch5d6hLRiTh8Cjcjb and the dApp uses tz1RAf7CZDoa5Z94RdE2VMwfrRWeyiNAXTrw') })
   },
   {
-    id: 'wc.account-change.relay-refuses', patches: ['9c1a2604'], kind: 'robustness',
+    id: 'wc.account-change.relay-refuses', patches: ['9c1a2604', 'e23ee893'], kind: 'robustness',
     claim: 'When the relay never takes the session update, changeAccount() fails and both sides keep the old account.',
-    note: noWalletTransport + ' 4.9.0 does not send a session update for an account change at all, so its call succeeds without one. The pinned build passes after six minutes: sign-client gives up the publish after one, and the wallet then waits five more for the dApp.',
-    knownFailure: { pull: accountChangeFix, note: 'The check passes, but the wallet is left with an unhandled rejection. changeAccount() waits five minutes for the dApp; when that wait ends, @walletconnect/utils 2.18.0 keeps a rejected promise that nothing handles. With the fix the wallet does not wait, the call fails after one minute and no error goes uncaught.' },
+    note: noWalletTransport + ' 4.9.0 does not send a session update for an account change at all, so its call succeeds without one.',
     outcomes: on({ older: notApplicable('This version has no WalletConnect transport in beacon-wallet'),
-      candidate: fail('the wallet sent no session update for the relay to ignore', 'changeAccount() reported success although the relay never took the update', 'the wallet stores tz1VSUr8wwNhLAzempoch5d6hLRiTh8Cjcjb'),
-      remote: passWithUncaught('Wallet: unhandled rejection: Error: (from @walletconnect/utils/dist/index.cjs.js:1:4832)') })
+      candidate: fail('the wallet sent no session update for the relay to ignore', 'changeAccount() reported success although the relay never took the update', 'the wallet stores tz1VSUr8wwNhLAzempoch5d6hLRiTh8Cjcjb') })
   }
 ]

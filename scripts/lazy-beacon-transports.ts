@@ -4,7 +4,7 @@
 //      because the package's index.js imports sign-client statically as well.
 //   2. DAppClient.js connects the Matrix transport when the pairing data is first read, not when
 //      pairing starts.
-// Beacon does neither by itself up to 4.9.0-ecad and taquito-patches ffe3153e. vite.config.ts
+// Beacon does neither by itself up to 4.9.0-ecad and taquito-patches e23ee893. vite.config.ts
 // applies the edits to the released lanes only; the remote lane bundles its SDK unchanged. The
 // edits match the compiled text of specific SDK versions. Every step that does not find what it expects
 // stops the build with a message that names the file, the expectation and what is there instead,
