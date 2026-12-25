@@ -80,15 +80,17 @@ test('verdict requires both actual client observations and rejects blocked attem
     observed: [{ client: 'temple', origin: extensionOrigin, chain: shadownet.id }, { client: 'dapp', origin: appOrigin, chain: shadownet.id }],
     calls: ['temple', 'dapp'].map(client => ({ client, method: 'GET', path: '/chains/main/chain_id', status: 200, kind: 'rpc' }))
   }
-  assert.equal(shadownetVerdict(evidence).status, 'workflow-passed')
-  assert.equal(shadownetVerdict({ ...evidence, calls: [...evidence.calls, { client: 'temple', method: 'GET', path: '/chains/main/blocks/head/header', status: 429, kind: 'rpc' }] }).status, 'workflow-passed-with-rpc-findings')
+  const digest = (await import('../baseline.json', { with: { type: 'json' } })).default.wallet.sha256
+  assert.equal(shadownetVerdict(evidence, digest).status, 'workflow-passed')
+  assert.equal(shadownetVerdict(evidence).status, 'workflow-passed-without-ambient-baseline')
+  assert.equal(shadownetVerdict({ ...evidence, calls: [...evidence.calls, { client: 'temple', method: 'GET', path: '/chains/main/blocks/head/header', status: 429, kind: 'rpc' }] }, digest).status, 'workflow-passed-with-rpc-findings')
   assert.throws(() => shadownetVerdict({ ...evidence, injections: ['https://other.example/injection/operation'] }), /read-only/)
   assert.throws(() => shadownetVerdict({ ...evidence, observed: evidence.observed.slice(0, 1) }), /actual client/)
   assert.throws(() => shadownetVerdict({ ...evidence, calls: [...evidence.calls, { client: 'unknown', method: 'POST', path: 'blocked', status: 403, kind: 'blocked' }] }), /read-only/)
   assert.equal(shadownetVerdict({ ...evidence, health: { ...evidence.health, wallet: { status: 'degraded', findings: ['429'], canceledRequests: [] } } }).status, 'workflow-passed-with-wallet-findings')
   // A gateway request the browser saw fail never reaches the gateway's call log.
   const rpcHealth = { status: 'degraded', findings: [{ kind: 'request-failed', detail: 'net::ERR_CONNECTION_REFUSED' }], canceledRequests: [] }
-  assert.equal(shadownetVerdict({ ...evidence, health: { ...evidence.health, rpc: rpcHealth } }).status, 'workflow-passed-with-rpc-findings')
+  assert.equal(shadownetVerdict({ ...evidence, health: { ...evidence.health, rpc: rpcHealth } }, digest).status, 'workflow-passed-with-rpc-findings')
 })
 
 test('failed gateway requests count as RPC health, not dApp or wallet health', async () => {

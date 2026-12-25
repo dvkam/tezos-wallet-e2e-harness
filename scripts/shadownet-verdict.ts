@@ -20,8 +20,8 @@ const schema = z.object({
     path: z.string(), status: z.number().int(), kind: z.enum(['rpc', 'blocked', 'unavailable', 'canceled'])
   }))
 })
-export function shadownetVerdict(value: unknown) {
-  const result = sandboxVerdict(value, 'network')
+export function shadownetVerdict(value: unknown, artifactSha256?: unknown) {
+  const result = sandboxVerdict(value, 'network', artifactSha256)
   const network = schema.parse(value)
   if (result.workflow === 'passed') {
     if (network.injections.length || !network.extensionOrigin || network.rpc.status !== 'verified' || network.calls.some(call => call.kind === 'blocked' || call.method !== 'GET')) {

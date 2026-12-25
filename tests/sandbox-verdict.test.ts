@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { consoleOrigin, observeSandboxHealth } from '../e2e/sandbox-health.ts'
 import { sandboxVerdict } from '../scripts/sandbox-verdict.ts'
+import baseline from '../baseline.json' with { type: 'json' }
 
 test('retains a confirmed transfer alongside dApp and wallet health findings', () => {
   const transfer = {
@@ -40,7 +41,7 @@ test('keeps a cancellation visible without counting it as a health failure', () 
       dapp: { status: 'clean', findings: [], canceledRequests: [] },
       wallet: { status: 'clean', findings: [], canceledRequests }
     }
-  }, 'network')
+  }, 'network', baseline.wallet.sha256)
   assert.equal(result.status, 'workflow-passed')
   assert.deepEqual(result.health?.wallet.canceledRequests, canceledRequests)
 })
@@ -75,4 +76,25 @@ test('third-origin and unknown-origin observer findings prevent a clean sandbox 
   assert.deepEqual(health().unattributed, [third, {
     kind: 'request-failed', detail: 'net::ERR_CONNECTION_REFUSED', endpoint: origin + '/rpc', method: 'GET'
   }])
+})
+
+test('a failed request for a file inside the wallet extension keeps its real address', () => {
+  const handlers = new Map<string, (value: unknown) => void>()
+  const context = { on: (event: string, handler: (value: unknown) => void) => { handlers.set(event, handler) } }
+  const wallet = 'chrome-extension://' + 'a'.repeat(32)
+  const health = observeSandboxHealth(context as never, 'http://127.0.0.1:1234', wallet)
+  handlers.get('requestfailed')!({
+    serviceWorker: () => null, frame: () => ({ url: () => wallet + '/confirm.html' }),
+    isNavigationRequest: () => false, url: () => wallet + '/favicon.png?size=32',
+    failure: () => ({ errorText: 'net::ERR_FILE_NOT_FOUND' }), method: () => 'GET'
+  })
+  handlers.get('console')!({
+    type: () => 'error', text: () => 'Failed to load resource: net::ERR_FILE_NOT_FOUND',
+    worker: () => null, page: () => ({ url: () => wallet + '/confirm.html' }), location: () => ({ url: wallet + '/favicon.ico' })
+  })
+  // The address used to read "null/favicon.png": URL.origin is "null" outside http and https.
+  assert.deepEqual(health().wallet.findings, [
+    { kind: 'request-failed', detail: 'net::ERR_FILE_NOT_FOUND', endpoint: wallet + '/favicon.png', method: 'GET' },
+    { kind: 'console-error', detail: 'Failed to load resource: net::ERR_FILE_NOT_FOUND', endpoint: wallet + '/favicon.ico' }
+  ])
 })

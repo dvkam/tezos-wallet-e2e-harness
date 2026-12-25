@@ -25,8 +25,43 @@ The verdict groups findings by class and keeps their raw records:
 The verdict reports each ambient finding with a `baselined` flag. Raw health
 can still be degraded on a passing run. Canceled requests stay in their own
 evidence lists. The Temple release matrix recomputes the lifecycle verdict
-from the raw attempts and reports the same four groups. Other Temple modes
-and hosted Kukai do not use this policy.
+from the raw attempts and reports the same four groups.
+
+## Network and transfer runs
+
+`temple:network`, `temple:transfer`, `temple:shadownet:network` and the
+bounded Shadownet transfer runs classify their health with the same rules and
+the same baseline entry as the lifecycle run. Their verdict carries
+`findings`, `blocking` and `reasons`. A wallet finding passes only as a
+reviewed ambient finding for the tested Temple archive. A run of an archive
+without a reviewed entry ends as `workflow-passed-without-ambient-baseline`,
+even with clean health. A side that reports a problem without recording a
+finding stays blocking.
+
+The runner passes the verified archive digest to these verdicts, and the
+release evaluator passes the digest of the declared pinned wallet when it
+recomputes them. The request-type and default-picker runs and hosted Kukai do
+not use this policy.
+
+## What the baseline does not hold
+
+The schema holds exact HTTPS endpoints with an HTTP status or a DNS failure.
+It cannot hold a network change, a TLS or CORS failure, a timeout or a file
+error inside the wallet extension. Those stay blocking wallet findings.
+
+Extension-local file errors stay out on purpose. Temple 2.0.34 asks its own
+extension origin for `favicon.ico` and `favicon.png` on its confirmation page
+and gets `net::ERR_FILE_NOT_FOUND` in every attempt. The archive ships
+neither file. The confirmation page builds both addresses as a fallback when
+the dApp sends no icon. No third party is involved, and the outcome is fixed
+by the wallet archive and the dApp metadata. That is a wallet defect, not an
+ambient service. A rule for it would turn the baseline into a list of
+accepted wallet defects. If such a finding must stop blocking, give it its own
+reviewed list with its own class in the verdict, and check each entry against
+the archive file list.
+
+The health observer records these requests with their real address,
+`chrome-extension://<id>/favicon.png`. It used to record `null/favicon.png`.
 
 ## Review a baseline change
 

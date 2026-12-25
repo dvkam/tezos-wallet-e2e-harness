@@ -163,6 +163,11 @@ test('findings group by class, kind, endpoint and status and keep the raw record
   ])
   assert.equal(new Set(summary.findings.map(group => group.fingerprint)).size, summary.findings.length)
   assert.deepEqual(summary.fingerprints, [...summary.findings.map(group => group.fingerprint)].sort())
+  // The same wallet file fails under two extension IDs: one group, one fingerprint, raw records untouched.
+  const local = (id: string) => ({ kind: 'request-failed', detail: 'net::ERR_FILE_NOT_FOUND', endpoint: 'chrome-extension://' + id.repeat(32) + '/favicon.png', method: 'GET' })
+  const moved = summarizeAttempts('temple', [attempt(0, passed(4)), attempt(1, passed(4))], { ...noFindings,
+    walletRequestHandling: [{ attempt: 0, source: 'wallet', finding: local('a') }, { attempt: 1, source: 'wallet', finding: local('b') }] })
+  assert.deepEqual(moved.findings.map(group => [group.endpoint, group.count, group.attempts]), [['chrome-extension://<extension>/favicon.png', 2, [0, 1]]])
   // Per-attempt counts do not change a fingerprint.
   const once = summarizeAttempts('temple', [attempt(5, passed(4))], { ...noFindings, ambientService: [{ attempt: 5, source: 'wallet', finding: http, baselined: false }] })
   assert.equal(once.findings[0]!.fingerprint, summary.findings[3]!.fingerprint)

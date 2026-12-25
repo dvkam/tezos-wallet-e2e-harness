@@ -421,21 +421,23 @@ export async function runWallet(argv: readonly string[]) {
           let verdict
           if (evidenceMode?.key === 'shadownet') {
             const { shadownetVerdict }: typeof import('./shadownet-verdict.ts') = await import(pathToFileURL(path.join(workspace, 'scripts', evidenceMode.verdict)).href)
-            report.shadownet = verdict = shadownetVerdict(evidence)
+            report.shadownet = verdict = shadownetVerdict(evidence, templeWallet?.sha256)
           } else if (evidenceMode?.key === 'requests') {
             const { requestsVerdict }: typeof import('./requests-verdict.ts') = await import(pathToFileURL(path.join(workspace, 'scripts', evidenceMode.verdict)).href)
             report.requests = verdict = requestsVerdict(evidence)
           } else if (evidenceMode?.key === 'boundedTransfer') {
             const { boundedTransferVerdict }: typeof import('./bounded-transfer-verdict.ts') = await import(pathToFileURL(path.join(workspace, 'scripts', evidenceMode.verdict)).href)
-            report.boundedTransfer = verdict = boundedTransferVerdict(evidence)
+            report.boundedTransfer = verdict = boundedTransferVerdict(evidence, templeWallet?.sha256)
           } else if (evidenceMode?.key === 'picker') {
             const { pickerVerdict }: typeof import('./picker-verdict.ts') = await import(pathToFileURL(path.join(workspace, 'scripts', evidenceMode.verdict)).href)
             report.picker = verdict = pickerVerdict(evidence)
           } else {
             if (mode !== 'network' && mode !== 'transfer') throw new Error('Unexpected sandbox mode: ' + mode)
             const { sandboxVerdict }: typeof import('./sandbox-verdict.ts') = await import(pathToFileURL(path.join(workspace, 'scripts/sandbox-verdict.ts')).href)
-            report.sandbox = verdict = sandboxVerdict(evidence, mode)
+            report.sandbox = verdict = sandboxVerdict(evidence, mode, templeWallet?.sha256)
           }
+          // One attempt, grouped and fingerprinted like a lifecycle run.
+          if ('findings' in verdict) report.summary = summarizeAttempts('temple', [{ attempt: 0, workflow: verdict.workflow }], verdict.findings)
           if (verdict.workflow === 'failed' && !workflowError) throw new Error('Sandbox workflow failed')
         } catch (error) {
           report[`${evidenceMode?.key ?? 'sandbox'}EvidenceError`] = String(error)
@@ -530,7 +532,8 @@ export async function runWallet(argv: readonly string[]) {
     process.off('SIGINT', interrupt)
     process.off('SIGTERM', interrupt)
     // Name what blocks a clean pass here, so the operator need not open the report for it.
-    for (const reason of report.status === 'workflow-passed' ? [] : report.lifecycle?.reasons ?? []) complain('  ' + reason)
+    const verdict = report.lifecycle ?? report.sandbox ?? report.shadownet ?? report.boundedTransfer
+    for (const reason of report.status === 'workflow-passed' || !verdict || !('reasons' in verdict) ? [] : verdict.reasons) complain('  ' + reason)
     for (const line of report.summary ? describeSummary(report.summary) : []) say('  ' + line)
     say(report.status + ': ' + directory)
     log.close()
