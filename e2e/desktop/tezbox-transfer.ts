@@ -18,6 +18,8 @@ import { startTezbox } from '../tezbox.ts'
 import { verifyRecipientDelta } from '../tezbox-transfer.ts'
 import { startTezboxHttpsProxy } from './https-proxy.ts'
 import { createRequestPacer } from './pacing.ts'
+import { decodePairingRequest } from './pairing-request.ts'
+import { desktopTransport, type PairingRequest } from '../../lib/desktop-transport.ts'
 import { createTezboxIndexer } from './tezbox-indexer.ts'
 
 // Registers the Tezbox transfer workflow for one desktop wallet. Each wallet's spec file calls this once.
@@ -34,7 +36,10 @@ test(label + ' adds the HTTPS Tezbox network and applies one approved Beacon tra
   const publicKey = await signer.publicKey()
   const password = 'Wallet-Test-1!' + randomBytes(16).toString('hex')
   const requests: { action: string; requestId: string; responseId: string }[] = []
-  const evidence: Record<string, unknown> = { runId, wallet: walletName, address, publicKey, requests, workflow: 'failed' }
+  const pairings: PairingRequest[] = []
+  const evidence: Record<string, unknown> = {
+    runId, wallet: walletName, address, publicKey, requests, workflow: 'failed', transport: { kind: desktopTransport, pairings }
+  }
   let phase = 'starting chain'
   let chain: Awaited<ReturnType<typeof startTezbox>> | undefined
   let tls: Awaited<ReturnType<typeof startTezboxHttpsProxy>> | undefined
@@ -108,6 +113,7 @@ test(label + ' adds the HTTPS Tezbox network and applies one approved Beacon tra
     }, { timeout: 60_000 }).toBe(true)
     const descriptor = (await state())?.p2pPairing?.descriptor
     if (!descriptor) throw new Error('Public P2P pairing payload is absent')
+    pairings.push(decodePairingRequest(descriptor))
     await active.pair(descriptor)
     await active.approve('permission', {
       expectedText: label + ' Tezbox test',

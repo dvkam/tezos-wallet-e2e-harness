@@ -2,6 +2,7 @@ import { z } from 'zod'
 import fixture from '../fixtures/account.json' with { type: 'json' }
 import amamiFixture from '../fixtures/amami.json' with { type: 'json' }
 import maroniFixture from '../fixtures/maroni.json' with { type: 'json' }
+import { desktopTransport } from '../lib/desktop-transport.ts'
 import { desktopWalletNames, type DesktopWalletName } from '../lib/desktop-wallets.ts'
 import {
   evaluateWalletVerdict,
@@ -93,10 +94,31 @@ export function declaredRelayObserved(artifact: Pick<DesktopArtifact, 'relayHost
   return !hosts.some(isRetiredRelay) && hosts.some(host => artifact.relayHosts.includes(host))
 }
 
+// The transport an attempt used: the pairing requests the dApp published, decoded by the runner.
+export const transportSchema = z.strictObject({
+  kind: z.literal(desktopTransport),
+  pairings: z.array(z.strictObject({ type: z.string(), version: z.string(), relayServer: z.string() }))
+})
+
+// Whether the evidence shows Beacon over a Matrix relay: every pairing is a P2P pairing request that names a
+// declared relay, there are as many as the workflow makes, and the wallet itself used a declared relay's Matrix client API.
+export function matrixP2pObserved(
+  artifact: Pick<DesktopArtifact, 'relayHosts'>, transport: z.infer<typeof transportSchema> | undefined,
+  walletEndpoints: string[], expectedPairings: number
+) {
+  if (!transport || transport.pairings.length !== expectedPairings) return false
+  if (!transport.pairings.every(pairing => pairing.type === 'p2p-pairing-request' && artifact.relayHosts.includes(pairing.relayServer))) return false
+  return walletEndpoints.some(endpoint => {
+    const url = URL.parse(endpoint)
+    return !!url && artifact.relayHosts.includes(url.hostname.toLowerCase()) && url.pathname.startsWith('/_matrix/client/')
+  })
+}
+
 export const desktopMeasurementSchema = z.looseObject({
   attempt: z.number().int().min(0),
   wallet: z.enum(desktopWalletNames),
   picker: z.literal('p2p'),
+  transport: transportSchema.optional(),
   workflow: z.enum(['passed', 'failed']),
   stage: z.string(),
   steps: z.array(z.string()).optional(),
@@ -164,6 +186,10 @@ export function desktopVerdictSpec(wallet: DesktopWalletName): WalletVerdictSpec
       }
       if (artifact && !declaredRelayObserved(artifact, attempt.walletEndpoints ?? [])) {
         reasons.push('Missing declared relay evidence or observed a retired papers.tech wallet relay')
+      }
+      // One pairing for each permission request: the rejected one and three grants.
+      if (artifact && !matrixP2pObserved(artifact, attempt.transport, attempt.walletEndpoints ?? [], 4)) {
+        reasons.push('Missing Matrix P2P transport evidence')
       }
       const requests = attempt.beaconRequests ?? []
       if (requests.length !== expectedBeaconOrder.length ||

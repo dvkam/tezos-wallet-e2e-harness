@@ -61,7 +61,7 @@ for (const wallet of desktopWalletNames) {
         chromium: 'Chromium', storeBrowser: 'Chrome', kukaiFilesSha256: hash, graphs: { stable: graph, candidate: graph } }]
     }).filter(row => row.wallet === wallet)
     assert.deepEqual(rows.map(row => row.id).filter(id => id.includes('/stable/')),
-      ['lifecycle', 'transfer', 'shadownet-transfer'].map(mode => 'linux/stable/' + wallet + '/' + mode))
+      ['lifecycle', 'transfer', 'shadownet-transfer', 'walletconnect', 'postmessage'].map(name => 'linux/stable/' + wallet + '/' + name))
     for (const row of rows) assert.equal(row.inputs.wallet.name, pin.name)
   })
 }

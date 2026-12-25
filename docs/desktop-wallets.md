@@ -62,6 +62,22 @@ Amami cancels every plain `http://` request in a packaged build, and its Add Net
 
 Amami's main process asks GitHub for a newer release at startup. The harness observes renderer traffic only, so that request is not in the evidence.
 
+## Transport
+
+The desktop wallet workflows use one transport: a Beacon P2P pairing request, handed to the wallet as a deep link and answered over a Matrix relay. Each attempt records it:
+
+```json
+"transport": { "kind": "matrix-p2p", "pairings": [{ "type": "p2p-pairing-request", "version": "3", "relayServer": "beacon-node-4.octez.io" }] }
+```
+
+The runner decodes each pairing descriptor the dApp publishes (Base58Check over JSON) itself and keeps only these public fields. A lifecycle attempt pairs four times, once for each permission request. A Tezbox transfer pairs once. The verdict requires that count, the `p2p-pairing-request` type, a relay from the pin, and at least one wallet request to a pinned relay's `/_matrix/client/` API. Relay discovery (`/_synapse/client/beacon/info`) alone does not count.
+
+No workflow drives WalletConnect or postMessage:
+
+- **WalletConnect.** Both packaged apps contain WalletConnect code (`wss://relay.walletconnect.org` is in the Maroni bundle, and Amami depends on `@reown/walletkit`). The harness has no workflow that pairs either wallet that way, and I have not established how either desktop UI starts such a pairing.
+- **postMessage.** Beacon's postMessage transport links a page to a browser extension. A desktop wallet has no such channel.
+
+The release matrix carries both as explicit `unsupported` rows for each wallet.
 ## Tezbox over HTTPS without a privileged port
 
 Both wallets need an HTTPS RPC URL, and neither network form has a separate port field. Earlier the harness bound its HTTPS proxy to `127.0.0.1:443`, which needs `authbind` or root. It no longer does.

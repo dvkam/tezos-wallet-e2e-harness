@@ -4,7 +4,9 @@ import { desktopTezboxNetwork, desktopTezboxRpc, tezboxTlsHost } from '../lib/de
 import { desktopWalletLabels, desktopWalletNames, type DesktopWalletName } from '../lib/desktop-wallets.ts'
 import { sandboxChain } from '../src/sandbox-chain.ts'
 import { classifyLifecycleFindings } from './ambient-findings.ts'
-import { declaredRelayObserved, desktopArtifactSchema, desktopArtifactSchemas, desktopPins } from './desktop-verdict.ts'
+import {
+  declaredRelayObserved, desktopArtifactSchema, desktopArtifactSchemas, desktopPins, matrixP2pObserved, transportSchema
+} from './desktop-verdict.ts'
 import { healthEvidenceSchema } from './verdict-core.ts'
 
 const mutez = z.string().regex(/^\d+$/)
@@ -28,6 +30,7 @@ const evidence = z.object({
   walletRuntimeVersion: z.string().min(1),
   consumerBrowserVersion: z.string().min(1),
   walletEndpoints: z.array(z.string()),
+  transport: transportSchema,
   // Where the wallet's HTTPS requests for the Tezbox host name were sent. The port is never a privileged one.
   httpsProxy: z.strictObject({ host: z.literal(tezboxTlsHost), address: z.literal('127.0.0.1'), port: z.number().int().min(1024).max(65535) }),
   network: z.object({ name: z.literal(desktopTezboxNetwork), rpcUrl: z.string().min(1), walletRpc: z.string().startsWith('/chains/main/') }),
@@ -72,6 +75,9 @@ export function desktopTezboxVerdict(wallet: DesktopWalletName, attempts: unknow
     if (findings.ambientService.some(finding => !finding.baselined)) reasons.push('Unbaselined ' + label + ' Tezbox ambient health findings')
     if (!declaredRelayObserved(data.artifact, data.walletEndpoints)) {
       reasons.push('Missing declared relay evidence or observed a retired papers.tech wallet relay')
+    }
+    if (!matrixP2pObserved(data.artifact, data.transport, data.walletEndpoints, 1)) {
+      reasons.push('Missing Matrix P2P transport evidence')
     }
     if (data.rejection.code !== desktopPins[wallet].rejection.operation.errorCode) {
       reasons.push('Rejection outcome differs from the behaviour declared in the ' + wallet + ' pin')

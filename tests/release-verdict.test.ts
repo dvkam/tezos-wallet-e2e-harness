@@ -16,8 +16,10 @@ import fixture from '../fixtures/account.json' with { type: 'json' }
 import { cleanKukaiAttempts, completeStats } from '../formal/kukai-fixture.ts'
 import { kukaiVerdict } from '../scripts/kukai-verdict.ts'
 import { desktopWalletNames } from '../lib/desktop-wallets.ts'
+import { desktopTezboxNetwork, desktopTezboxRpc } from '../lib/desktop-tezbox.ts'
+import { desktopTezboxVerdict } from '../scripts/desktop-tezbox-verdict.ts'
 import { desktopPins, desktopVerdict } from '../scripts/desktop-verdict.ts'
-import { completeAttempts, pinnedArtifact } from './desktop-fixture.ts'
+import { completeAttempts, pairedOverMatrix, pinnedArtifact } from './desktop-fixture.ts'
 
 const validAccount = { address: fixture.address, publicKey: fixture.publicKey, network: 'mainnet' }
 const validSigned = {
@@ -70,13 +72,24 @@ function runner(mode: string, lane: 'stable' | 'candidate' = 'stable') {
 test('declares the complete matrix for each platform and retains missing and blocked rows', () => {
   const twin = { ...plan, targets: [...plan.targets, { ...target, id: 'ubuntu-arm', requests: 'optional' as const }] }
   const declared = releaseRows(twin)
-  assert.equal(declared.length, 64)
+  assert.equal(declared.length, 80)
   assert.equal(declared.filter(row => row.priority === 'required').length, 60)
   assert.equal(declared.filter(row => row.mode === 'lifecycle' && row.attempts === 3).length, 16)
   assert.equal(declared.filter(row => row.priority === 'optional').length, 2)
-  for (const lane of ['stable', 'candidate']) for (const wallet of ['kukai', ...desktopWalletNames]) {
-    assert.deepEqual(declared.filter(row => row.id.startsWith(`linux/${lane}/${wallet}/`)).map(row => row.mode),
+  for (const lane of ['stable', 'candidate']) {
+    assert.deepEqual(declared.filter(row => row.id.startsWith(`linux/${lane}/kukai/`)).map(row => row.mode),
       ['lifecycle', 'transfer', 'shadownet-transfer'])
+    for (const wallet of desktopWalletNames) {
+      // Three workflows over Matrix P2P, then one row for each transport no workflow drives.
+      assert.deepEqual(declared.filter(row => row.id.startsWith(`linux/${lane}/${wallet}/`))
+        .map(row => [row.id.split('/').at(-1), row.mode, 'transport' in row ? row.transport : undefined, row.priority, row.attempts]), [
+        ['lifecycle', 'lifecycle', 'matrix-p2p', 'required', 3],
+        ['transfer', 'transfer', 'matrix-p2p', 'required', 1],
+        ['shadownet-transfer', 'shadownet-transfer', 'matrix-p2p', 'required', 1],
+        ['walletconnect', 'unsupported-transport', 'walletconnect', 'diagnostic', 0],
+        ['postmessage', 'unsupported-transport', 'postmessage', 'diagnostic', 0]
+      ])
+    }
   }
   assert.ok(!declared.some(row => /umami/i.test(JSON.stringify(row))), 'No release row may name Umami')
   for (const wallet of desktopWalletNames) {
@@ -230,7 +243,7 @@ test('bounded release policy: every priority/status combination through three ro
   verify([], 3)
 })
 
-function writeReportDir(mode: 'lifecycle' | 'requests', resultOverrides: object, rawArtifacts: Record<string, unknown>, browser = target.chromium) {
+function writeReportDir(mode: 'lifecycle' | 'requests' | 'transfer', resultOverrides: object, rawArtifacts: Record<string, unknown>, browser = target.chromium) {
   const dir = mkdtempSync(path.join(tmpdir(), 'release-matrix-test-'))
   const sourceFiles = '{}\n'
   const pkgJson = JSON.stringify({ name: 'demo' })
@@ -354,6 +367,134 @@ test('an Amami row passes on complete Amami evidence and fails on the wallet fin
   } finally {
     rmSync(clean.dir, { recursive: true, force: true })
     rmSync(degraded.dir, { recursive: true, force: true })
+  }
+})
+
+test('transports that no workflow drives are explicit unsupported rows that no report can fill', () => {
+  const unsupported = ['walletconnect', 'postmessage'].flatMap(transport => desktopWalletNames.map(wallet => `linux/stable/${wallet}/${transport}`))
+  const report = releaseVerdict(plan, [{ ...entry('maroni/walletconnect'), directory: 'anything' }], noLoad)
+  for (const id of unsupported) {
+    const row = report.rows.find(found => found.id === id)!
+    assert.equal(row.status, 'unsupported')
+    assert.equal(row.priority, 'diagnostic')
+    assert.match(row.reasons[0]!, id.endsWith('walletconnect') ? /no WalletConnect workflow/ : /cannot receive Beacon postMessage/)
+  }
+  // They are visible in every verdict and never decide it.
+  assert.equal(releaseStatus([{ priority: 'required', status: 'passed' }, { priority: 'diagnostic', status: 'unsupported' }]), 'passed')
+  const blocked = releaseVerdict(plan, [entry('maroni/shadownet-transfer'), entry('amami/shadownet-transfer')], noLoad)
+  for (const wallet of ['Maroni', 'Amami']) {
+    assert.deepEqual(blocked.rows.find(row => row.id === `linux/stable/${wallet.toLowerCase()}/shadownet-transfer`)?.reasons,
+      ['No bounded Shadownet transfer runner exists for ' + wallet])
+  }
+})
+
+function tezboxEvidence(wallet: (typeof desktopWalletNames)[number], runId: string) {
+  const artifact = pinnedArtifact(wallet)
+  const { health } = completeAttempts(wallet)[0]!
+  const rpcUrl = desktopTezboxRpc(wallet)
+  const address = 'address'
+  const publicKey = 'key'
+  const applied = { metadata: { operation_result: { status: 'applied' } }, source: address }
+  const walletRpc = '/chains/main/blocks/head/header'
+  const raw = {
+    wallet: wallet as string, artifact, runId, workflow: 'passed', address, publicKey,
+    walletRuntimeVersion: 'Electron', consumerBrowserVersion: '148.0.7778.0',
+    walletEndpoints: ['https://' + artifact.relayHosts[0] + '/_matrix/client/r0/sync'],
+    httpsProxy: { host: 'tezbox.test', address: '127.0.0.1', port: 41234 },
+    transport: pairedOverMatrix(wallet, 1),
+    network: { name: desktopTezboxNetwork, rpcUrl, walletRpc },
+    permission: { value: { address, publicKey, network: { name: desktopTezboxNetwork, rpcUrl, type: 'custom' }, scopes: ['operation_request'] } },
+    requests: ['permission', 'reject-transfer', 'transfer'].map((action, index) => ({ action, requestId: String(index), responseId: String(index) })),
+    rpc: [
+      { client: wallet as string, path: walletRpc, method: 'GET', status: 200 },
+      { client: 'dapp', path: '/chains/main/chain_id', method: 'GET', status: 200 },
+      { client: 'dapp', path: '/chains/main/blocks/0/hash', method: 'GET', status: 200 },
+      { client: wallet as string, path: '/injection/operation', method: 'POST', status: 200 }
+    ],
+    rejection: { code: 'ABORTED_ERROR', injectionAttempts: 0, recipientBalance: '1000000' },
+    transfer: { hash: operation, level: 80, recipientBefore: '1000000', recipientAfter: '1100000', receipt: { hash: operation, contents: [
+      { ...applied, kind: 'reveal', public_key: publicKey },
+      { ...applied, kind: 'transaction', destination: sandboxChain.recipient, amount: String(sandboxChain.amountMutez) }
+    ] } },
+    health, secretScan: { status: 'passed' }, cleanupErrors: []
+  }
+  return { artifact, raw }
+}
+
+test('a desktop wallet Tezbox transfer row is recomputed from its one raw measurement', () => {
+  const stats = { expected: 1, unexpected: 0, skipped: 0, flaky: 0 }
+  const { artifact, raw } = tezboxEvidence('maroni', sandboxRun)
+  const transferVerdict = desktopTezboxVerdict('maroni', [raw], stats, sandboxRun, artifact)
+  assert.deepEqual(transferVerdict, { status: 'workflow-passed', reasons: [] })
+  const directory = 'artifacts/maroni-tezbox-Maroni-adds-the-HTTPS-Tezbox-network/measurement.json'
+  const base = { status: 'workflow-passed', wallet: 'maroni', sandboxRun, attempts: [raw], transfer: transferVerdict, artifact, artifactAfter: artifact, stats }
+  const { dir, targetPlan, fullResult } = writeReportDir('transfer', base, { [directory]: raw }, 'Chromium 148.0.7778.0')
+  const evaluate = (row = 'maroni/transfer') => {
+    const submission = { ...entry(row), directory: dir }
+    return releaseVerdict(targetPlan, [submission], e => loadReport(e.directory)).rows.find(found => found.id === submission.row)!
+  }
+  const rewrite = (result: object, measurement: unknown = raw) => {
+    writeFileSync(path.join(dir, 'result.json'), JSON.stringify({ ...fullResult, ...result }))
+    writeFileSync(path.join(dir, directory), JSON.stringify(measurement))
+  }
+  try {
+    const passed = evaluate()
+    assert.equal(passed.status, 'passed')
+    assert.equal(passed.hash, operation)
+    assert.equal(passed.sandboxRun, sandboxRun)
+    assert.deepEqual([passed.dimensions?.operation, passed.dimensions?.rpc, passed.dimensions?.protocol], ['applied', 'clean', 'passed'])
+    assert.equal(passed.dimensions && 'transport' in passed.dimensions ? passed.dimensions.transport : undefined, 'matrix-p2p')
+    // The report belongs to Maroni's transfer row only.
+    assert.equal(evaluate('amami/transfer').status, 'failed')
+    assert.equal(evaluate('maroni/lifecycle').status, 'failed')
+
+    // A raw measurement that no longer matches what the runner judged.
+    rewrite({}, { ...raw, transfer: { ...raw.transfer, recipientAfter: '1100001' } })
+    assert.ok(evaluate().reasons.includes('Runner verdict disagrees with its artifact'))
+    // A runner that reported a pass over evidence that fails when recomputed.
+    const unpaired = { ...raw, transport: { kind: 'matrix-p2p', pairings: [] } }
+    rewrite({ attempts: [unpaired] }, unpaired)
+    const recomputed = evaluate()
+    assert.equal(recomputed.status, 'failed')
+    assert.ok(recomputed.reasons.includes('Runner verdict disagrees with its artifact'))
+    assert.ok(recomputed.reasons.includes('Runner did not report a clean workflow pass'))
+    assert.equal(recomputed.dimensions?.operation, 'not-proven')
+    // The artifact changed during the run, or is another wallet's.
+    rewrite({ artifactAfter: { ...artifact, executableSha256: hash } })
+    assert.ok(evaluate().reasons.includes('Raw artifact provenance does not match the declared wallet'))
+    rewrite({ artifact: pinnedArtifact('amami'), artifactAfter: pinnedArtifact('amami') })
+    assert.equal(evaluate().status, 'failed')
+    // The runner did not record a fresh chain.
+    rewrite({ sandboxRun: undefined })
+    assert.deepEqual(evaluate().reasons, ['Missing or malformed runner evidence'])
+    rewrite({})
+    assert.equal(evaluate().status, 'passed')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('two desktop wallet transfer rows cannot share one Tezbox chain', () => {
+  const stats = { expected: 1, unexpected: 0, skipped: 0, flaky: 0 }
+  const reports = desktopWalletNames.map(wallet => {
+    const { artifact, raw } = tezboxEvidence(wallet, sandboxRun)
+    const transferVerdict = desktopTezboxVerdict(wallet, [raw], stats, sandboxRun, artifact)
+    const file = `artifacts/${wallet}-tezbox-transfer/measurement.json`
+    return writeReportDir('transfer',
+      { status: transferVerdict.status, wallet, sandboxRun, attempts: [raw], transfer: transferVerdict, artifact, artifactAfter: artifact, stats },
+      { [file]: raw }, 'Chromium 148.0.7778.0')
+  })
+  try {
+    const submissions = desktopWalletNames.map((wallet, index) => ({ ...entry(wallet + '/transfer'), directory: reports[index]!.dir }))
+    const rows = releaseVerdict(reports[0]!.targetPlan, submissions, e => loadReport(e.directory)).rows
+      .filter(row => submissions.some(submission => submission.row === row.id))
+    assert.equal(rows.length, 2)
+    for (const row of rows) {
+      assert.equal(row.status, 'failed')
+      assert.ok(row.reasons.includes('Tezbox run reused across rows'))
+    }
+  } finally {
+    for (const report of reports) rmSync(report.dir, { recursive: true, force: true })
   }
 })
 

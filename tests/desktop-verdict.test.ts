@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { desktopWalletNames } from '../lib/desktop-wallets.ts'
 import { desktopArtifactSchemas, desktopPins, desktopVerdict } from '../scripts/desktop-verdict.ts'
-import { completeAttempts, passedStats, pinnedArtifact } from './desktop-fixture.ts'
+import { completeAttempts, pairedOverMatrix, passedStats, pinnedArtifact } from './desktop-fixture.ts'
 
 test('three incomplete desktop wallet attempts remain diagnostic failures with their stages', () => {
   const attempts = [0, 1, 2].map(attempt => ({
@@ -132,6 +132,31 @@ test('the verified artifact must embed exactly the pinned Taquito and Beacon rel
       const attempts = completeAttempts(wallet).map(attempt => ({ ...attempt, artifact }))
       assert.equal(desktopVerdict(wallet, attempts, passedStats).status, 'diagnostic-failed')
     }
+  }
+})
+test('each attempt must show Beacon over a Matrix relay: four P2P pairings and wallet Matrix traffic', () => {
+  const reason = 'Missing Matrix P2P transport evidence'
+  for (const wallet of desktopWalletNames) {
+    const relay = desktopPins[wallet].relayHosts[0]!
+    const pairing = pairedOverMatrix(wallet, 4).pairings[0]!
+    for (const change of [
+      { transport: undefined },
+      { transport: pairedOverMatrix(wallet, 3) },
+      { transport: pairedOverMatrix(wallet, 5) },
+      { transport: { kind: 'matrix-p2p', pairings: [pairing, pairing, pairing, { ...pairing, type: 'postmessage-pairing-request' }] } },
+      { transport: { kind: 'matrix-p2p', pairings: [pairing, pairing, pairing, { ...pairing, relayServer: 'beacon-node-1.sky.papers.tech' }] } },
+      // Relay discovery alone is not a Matrix session.
+      { walletEndpoints: ['https://' + relay + '/_synapse/client/beacon/info'] }
+    ]) {
+      const attempts = completeAttempts(wallet)
+      Object.assign(attempts[0]!, change)
+      const result = desktopVerdict(wallet, attempts, passedStats)
+      assert.equal(result.status, 'diagnostic-failed')
+      assert.ok(result.reasons.includes(reason), JSON.stringify(change))
+    }
+    // No other transport can be claimed for a desktop wallet attempt.
+    const claimed = completeAttempts(wallet).map(attempt => ({ ...attempt, transport: { ...attempt.transport, kind: 'walletconnect' } }))
+    assert.equal(desktopVerdict(wallet, claimed, passedStats).status, 'diagnostic-failed')
   }
 })
 test('each attempt must reach a declared relay and no retired papers.tech relay', () => {
