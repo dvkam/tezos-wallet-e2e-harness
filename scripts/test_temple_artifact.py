@@ -57,6 +57,11 @@ class ArtifactVerificationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'SHA256'):
             verify(self.archive, self.extracted, self.sha, '1.0')
 
+    def test_names_a_missing_archive(self):
+        self.archive.unlink()
+        with self.assertRaisesRegex(ValueError, 'archive is missing: .*wallet.zip. Run npm run wallet:acquire'):
+            verify(self.archive, self.extracted, self.sha, '1.0')
+
     def test_rejects_traversal_archive(self):
         with zipfile.ZipFile(self.archive, 'a') as target:
             target.writestr('../outside.js', b'escape')

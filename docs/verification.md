@@ -168,6 +168,8 @@ Both commands refuse a `wire.json` from another lane. A budget below its own rec
 
 ## Exit codes and statuses
 
+An artifact check that is stopped at its time limit fails with `ChildTimeLimit`. The message names the command, the limit and the host load. It says nothing about the artifact.
+
 - Deterministic check `consumer:check` exits `0` on `harness-checks-passed` and `1` on any test, graph, build, formal check, interruption, or cleanup failure.
 - Real-wallet runners exit `0` only on `workflow-passed`. The pinned Temple, Kukai, and Umami lifecycle runners can pass with [reviewed ambient findings](ambient-baseline.md). Any non-green status exits `1`:
   - `workflow-passed-with-dapp-errors`
