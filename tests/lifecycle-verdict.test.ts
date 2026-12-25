@@ -115,3 +115,57 @@ test('verifies Temple signatures from recorded bytes and supports discriminated 
   }
   assert.throws(() => lifecycleVerdict([failedStep, withStepResults[1]], twoAttemptStats, digest, 2), /steps/i)
 })
+
+test('a workflow pass that cannot qualify names every blocking class with its count', () => {
+  const endpoint = 'https://share.templewallet.com/v1/verify'
+  const ambient = { kind: 'http-error', detail: '404', method: 'GET', endpoint }
+  const favicon = { kind: 'request-failed', detail: 'net::ERR_FILE_NOT_FOUND', method: 'GET', endpoint: 'null/favicon.ico' }
+  const degraded = (index: number, findings: unknown[]) => ({
+    ...attempt(index),
+    signed: { requestedPayload: fixture.payload, response: { signature: validSignature } },
+    signingTypeContract: { expected: 'micheline', observed: null },
+    health: { ...attempt(index).health, wallet: { ...clean, status: 'degraded', findings } }
+  })
+  const result = templeLifecycleReport([degraded(0, [ambient, favicon]), degraded(1, [ambient, ambient]), degraded(2, [favicon])], stats, digest)
+  assert.equal(result.status, 'workflow-passed-with-wallet-findings')
+  assert.deepEqual(result.blocking, [
+    { class: 'wallet-request-handling', count: 2, attempts: [0, 2] },
+    { class: 'ambient-service-unbaselined', count: 3, attempts: [0, 1] },
+    { class: 'contract', count: 3, attempts: [0, 1, 2] }
+  ])
+  assert.deepEqual(result.reasons, [
+    'Wallet request-handling findings: 2 in attempts 0, 2',
+    'Unbaselined ambient service findings: 3 in attempts 0, 1',
+    'Contract findings: 3 in attempts 0, 1, 2'
+  ])
+
+  const unattributed = { ...attempt(1), health: { ...attempt(1).health, unattributed: [{ kind: 'page-error', detail: 'third origin' }] } }
+  const dapp = { ...attempt(2), health: { ...attempt(2).health, dapp: { ...clean, status: 'failed', findings: [{ detail: 'pageerror' }] } } }
+  const mixed = templeLifecycleReport([attempt(0), unattributed, dapp], stats, 'a'.repeat(64))
+  assert.equal(mixed.status, 'workflow-passed-with-dapp-errors')
+  assert.deepEqual(mixed.reasons, [
+    'dApp findings: 1 in attempt 2',
+    'Unattributed findings: 1 in attempt 1',
+    'No reviewed ambient baseline matches the wallet artifact'
+  ])
+
+  const cleanRun = templeLifecycleReport([attempt(0), attempt(1), attempt(2)], stats, digest)
+  assert.equal(cleanRun.status, 'workflow-passed')
+  assert.deepEqual(cleanRun.reasons, [])
+  assert.deepEqual(cleanRun.blocking, [])
+})
+
+test('a failed workflow keeps its evidence reasons and adds the blocking classes', () => {
+  const protocol = { kind: 'console-error', detail: 'No matching request found!' }
+  const failed = { ...attempt(0), workflow: 'failed', steps: lifecycleSteps.slice(0, -1), health: {
+    ...attempt(0).health, wallet: { ...clean, status: 'degraded', findings: [protocol] }
+  } }
+  const report = templeLifecycleReport([failed, attempt(1), attempt(2)], { ...stats, expected: 2, unexpected: 1 }, digest)
+  assert.equal(report.status, 'diagnostic-failed')
+  assert.deepEqual(report.blocking, [{ class: 'wallet-protocol', count: 1, attempts: [0] }])
+  assert.deepEqual(report.reasons, [
+    'Invalid run statistics: require 3 passing attempt(s) with zero skips, failures, or retries',
+    'Attempt 0 did not pass',
+    'Wallet protocol findings: 1 in attempt 0'
+  ])
+})

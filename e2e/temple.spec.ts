@@ -23,6 +23,7 @@ test('Temple stable permission, signing and disconnect', async ({}, info) => {
   let tracing = false
   const measurements: Record<string, unknown> = {
     wallet: 'temple',
+    ...(process.env.WALLET_RUN_ID ? { runId: process.env.WALLET_RUN_ID } : {}),
     attempt: info.repeatEachIndex,
     workflow: 'failed',
     picker: process.env.TEMPLE_PICKER ?? 'custom',

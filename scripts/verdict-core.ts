@@ -1,13 +1,15 @@
 import { z } from 'zod'
 import fixture from '../fixtures/account.json' with { type: 'json' }
 import { deriveAddress, verifySignature } from '../lib/oracle.ts'
-import { classifyCapturedFindings, classifyLifecycleFindings, hasBlockingWalletFindings } from './ambient-findings.ts'
+import { blockingClasses, classifyCapturedFindings, classifyLifecycleFindings, describeBlockingClass, hasBlockingWalletFindings } from './ambient-findings.ts'
 
 export type WalletName = 'temple' | 'kukai' | 'umami'
 
+// Older measurements carry no timing. A recorded timing must be well formed.
+const stepTiming = { startedAt: z.iso.datetime().optional(), durationMs: z.number().int().min(0).optional() }
 export const stepResultSchema = z.discriminatedUnion('status', [
-  z.object({ step: z.string().min(1), status: z.literal('passed'), detail: z.unknown().optional() }),
-  z.object({ step: z.string().min(1), status: z.literal('failed'), error: z.string().optional(), detail: z.unknown().optional() }),
+  z.object({ step: z.string().min(1), status: z.literal('passed'), detail: z.unknown().optional(), ...stepTiming }),
+  z.object({ step: z.string().min(1), status: z.literal('failed'), error: z.string().optional(), detail: z.unknown().optional(), ...stepTiming }),
   z.object({ step: z.string().min(1), status: z.literal('skipped'), reason: z.string().optional() })
 ])
 export type StepResult = z.infer<typeof stepResultSchema>
@@ -262,11 +264,13 @@ export function evaluateWalletVerdict<TAttempt extends BaseWalletAttempt>(
     const findings = fallbackContracts.length
       ? { ...captured, protocol: [...fallbackContracts, ...captured.protocol] }
       : captured
+    const blocking = blockingClasses(findings)
     return {
       workflow: 'failed' as const,
       status: 'diagnostic-failed' as WalletVerdictStatus,
       attempts: rawAttempts,
-      reasons,
+      reasons: [...reasons, ...blocking.map(describeBlockingClass)],
+      blocking,
       findings
     }
   }
@@ -324,13 +328,16 @@ export function evaluateWalletVerdict<TAttempt extends BaseWalletAttempt>(
 
   const digests = spec.artifactDigests(attempts, options.artifactSha256)
   const findings = classifyLifecycleFindings(spec.wallet, digests, rawAttempts, contractFindings)
+  // The status names one class. The reasons name every blocking class and its count.
+  const blocking = blockingClasses(findings)
 
   if (reasons.length > 0) {
     return {
       workflow: 'failed' as const,
       status: 'diagnostic-failed' as WalletVerdictStatus,
       attempts: rawAttempts,
-      reasons,
+      reasons: [...reasons, ...blocking.map(describeBlockingClass)],
+      blocking,
       findings
     }
   }
@@ -351,7 +358,8 @@ export function evaluateWalletVerdict<TAttempt extends BaseWalletAttempt>(
     workflow: 'passed' as const,
     status,
     attempts: rawAttempts,
-    reasons,
+    reasons: blocking.map(describeBlockingClass),
+    blocking,
     findings
   }
 }

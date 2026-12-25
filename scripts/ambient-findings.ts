@@ -118,3 +118,42 @@ export function hasBlockingWalletFindings(findings: ReturnType<typeof classifyLi
     findings.walletRequestHandling.some(entry => entry.source === 'wallet') ||
     findings.ambientService.some(entry => !entry.baselined)
 }
+
+const blockingLabels = {
+  dapp: 'dApp findings',
+  'wallet-protocol': 'Wallet protocol findings',
+  'wallet-request-handling': 'Wallet request-handling findings',
+  'ambient-service-unbaselined': 'Unbaselined ambient service findings',
+  unattributed: 'Unattributed findings',
+  contract: 'Contract findings'
+} as const
+export type BlockingClass = {
+  class: keyof typeof blockingLabels | 'ambient-baseline-missing'
+  count: number
+  attempts: number[]
+}
+
+// Every class that keeps a verdict from a clean pass, with its count. The status names only the first.
+export function blockingClasses(findings: ReturnType<typeof classifyLifecycleFindings>): BlockingClass[] {
+  const from = (source: string) => [...findings.protocol, ...findings.walletRequestHandling].filter(entry => entry.source === source)
+  const groups: [keyof typeof blockingLabels, readonly { attempt: number }[]][] = [
+    ['dapp', findings.dapp],
+    ['wallet-protocol', findings.protocol.filter(entry => entry.source === 'wallet')],
+    ['wallet-request-handling', findings.walletRequestHandling.filter(entry => entry.source === 'wallet')],
+    ['ambient-service-unbaselined', findings.ambientService.filter(entry => !entry.baselined)],
+    ['unattributed', from('unattributed')],
+    ['contract', from('contract')]
+  ]
+  const classes: BlockingClass[] = groups.filter(([, entries]) => entries.length).map(([name, entries]) => ({
+    class: name,
+    count: entries.length,
+    attempts: [...new Set(entries.map(entry => entry.attempt))].sort((a, b) => a - b)
+  }))
+  if (!findings.baselineMatched) classes.push({ class: 'ambient-baseline-missing', count: 1, attempts: [] })
+  return classes
+}
+
+export function describeBlockingClass(entry: BlockingClass) {
+  if (entry.class === 'ambient-baseline-missing') return 'No reviewed ambient baseline matches the wallet artifact'
+  return blockingLabels[entry.class] + ': ' + entry.count + ' in attempt' + (entry.attempts.length === 1 ? ' ' : 's ') + entry.attempts.join(', ')
+}

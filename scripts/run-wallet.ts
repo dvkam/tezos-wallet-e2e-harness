@@ -1,4 +1,4 @@
-import { execFile, fork, spawn, type ChildProcess } from 'node:child_process'
+import { execFile, fork, type ChildProcess } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { renameSync, writeFileSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, readdir, rm } from 'node:fs/promises'
@@ -12,7 +12,8 @@ import { kukaiTezboxKind } from '../lib/kukai-tezbox.mjs'
 import { cleanupOwnedBrowsers } from './adapter-cleanup.ts'
 import { publishAdapterResult } from './adapter-publication.ts'
 import { parseRepeatCount, parseRunArgs, prepareWorkspace, sha256, type ConsumerLane } from './consumer-workspace.ts'
-import type { RunReport, RunStatus } from './run-report.ts'
+import { openRunLog, runLogged, signalGroup, teeOutput } from './run-child.ts'
+import { runReportSchemaVersion, type RunReport, type RunStage, type RunStatus } from './run-report.ts'
 
 const sourceRoot = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
 const adapterTargets = ['kukai', 'kukai-hosted', 'kukai-tezbox', 'umami', 'umami-fork', 'umami-tezbox', 'umami-fork-tezbox', 'maroni', 'maroni-tezbox'] as const
@@ -60,6 +61,7 @@ function parseWalletArgs(argv: readonly string[]): {
 }
 
 export async function runWallet(argv: readonly string[]) {
+  const started = Date.now()
   process.chdir(sourceRoot)
   const { kind, target, lane, repeatsOverride } = parseWalletArgs(argv)
   const isAdapter = kind === 'adapter'
@@ -97,8 +99,22 @@ export async function runWallet(argv: readonly string[]) {
   const artifactRoot = path.resolve(process.env.WALLET_ARTIFACT_ROOT ?? '.artifacts')
   const variantRoot = path.resolve(process.env.KUKAI_TEZBOX_ARTIFACT_ROOT ?? path.join(artifactRoot, 'kukai-tezbox'))
 
+  // The log keeps every line the run prints: runner notes with a time, child output as written.
+  const log = openRunLog(path.join(directory, 'run.log'))
+  const say = (text: string) => { console.log(text); log.note(text) }
+  const complain = (text: string) => { console.error(text); log.note(text) }
+  // A closed terminal must not stop cleanup. The log still receives the output.
+  const ignoreClosedTerminal = () => {}
+  process.stdout.on('error', ignoreClosedTerminal)
+  process.stderr.on('error', ignoreClosedTerminal)
+
   const report: RunReport = {
     status: 'running' as RunStatus,
+    schemaVersion: runReportSchemaVersion,
+    runId: randomUUID(),
+    startedAt: new Date(started).toISOString(),
+    log: path.basename(log.file),
+    stages: [],
     lane,
     node: process.version,
     os: { type: os.type(), release: os.release(), architecture: os.arch() },
@@ -117,7 +133,8 @@ export async function runWallet(argv: readonly string[]) {
     report.qualifiesPublished = false
   }
   if (sandboxRun) report.sandboxRun = sandboxRun
-  console.log('Report directory: ' + directory)
+  say('Report directory: ' + directory)
+  log.note('run ' + report.runId + ': ' + target + ' --lane ' + lane)
 
   let workspace: string | undefined
   let temporaryDirectory: string | undefined
@@ -127,13 +144,6 @@ export async function runWallet(argv: readonly string[]) {
   let interrupted = false
   const servers: { process: ChildProcess; closed: Promise<void> }[] = []
 
-  function signalGroup(pid: number, signal: NodeJS.Signals) {
-    try {
-      process.kill(-pid, signal)
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error
-    }
-  }
   function interrupt() {
     interrupted = true
     if (child?.pid) {
@@ -151,6 +161,7 @@ export async function runWallet(argv: readonly string[]) {
     ...process.env,
     ...(temporaryDirectory ? { TMPDIR: temporaryDirectory } : {}),
     WALLET_REPORT_DIR: directory,
+    WALLET_RUN_ID: report.runId,
     WALLET_PROFILE_ROOT: profiles,
     WALLET_ARTIFACT_ROOT: artifactRoot,
     WALLET_APP_ORIGIN: report.appOrigin ?? '',
@@ -178,25 +189,33 @@ export async function runWallet(argv: readonly string[]) {
   async function run(stage: string, command: string, args: string[]) {
     if (interrupted) throw new Error('Run interrupted')
     report.stage = stage
+    const record: RunStage = { stage, startedAt: new Date().toISOString(), outcome: 'running' }
+    report.stages.push(record)
     writeFileSync(path.join(directory, 'progress.json.tmp'), JSON.stringify(report, null, 2) + '\n')
     renameSync(path.join(directory, 'progress.json.tmp'), path.join(directory, 'progress.json'))
-    await new Promise<void>((resolve, reject) => {
-      const spawned = child = spawn(command, args, {
-        detached: true,
+    log.note('stage ' + stage + ' started: ' + [command, ...args].join(' '))
+    const began = performance.now()
+    try {
+      const { code, signal, outputHeld } = await runLogged(command, args, {
         cwd: workspace,
-        stdio: 'inherit',
-        env: childEnv()
+        env: childEnv(),
+        log,
+        onSpawn: spawned => { child = spawned },
+        onExit: () => { child = undefined }
       })
-      spawned.once('error', reject)
-      spawned.once('close', (code, signal) => {
-        const pid = spawned.pid
-        // A worker can exit before its subprocesses. Reap its owned process group.
-        if (pid) signalGroup(pid, 'SIGKILL')
-        child = undefined
-        if (code === 0 && !interrupted) resolve()
-        else reject(new Error(stage + ' failed (' + (signal ?? code) + ')'))
-      })
-    })
+      record.exit = signal ?? code
+      if (outputHeld) record.outputHeldAfterExit = true
+      if (code !== 0 || interrupted) throw new Error(stage + ' failed (' + (signal ?? code) + ')')
+      record.outcome = 'passed'
+    } catch (error) {
+      record.outcome = interrupted ? 'interrupted' : 'failed'
+      throw error
+    } finally {
+      child = undefined
+      record.durationMs = Math.round(performance.now() - began)
+      log.note('stage ' + stage + ' ' + record.outcome + ' after ' + record.durationMs + ' ms' +
+        (record.outputHeldAfterExit ? '; a surviving process still held its output' : ''))
+    }
   }
 
   async function startServer(script: string, cwd: string) {
@@ -205,8 +224,9 @@ export async function runWallet(argv: readonly string[]) {
       cwd,
       env: childEnv(),
       detached: true,
-      stdio: ['ignore', 'inherit', 'inherit', 'ipc']
+      stdio: ['ignore', 'pipe', 'pipe', 'ipc']
     })
+    teeOutput(server, log)
     const closed = new Promise<void>(resolve => server.once('close', () => resolve()))
     servers.push({ process: server, closed })
     return await new Promise<string>((resolve, reject) => {
@@ -344,7 +364,7 @@ export async function runWallet(argv: readonly string[]) {
         : ['test', '--config=playwright.' + (evidenceMode?.config ?? 'sandbox') + '.config.ts']
       report.stage = 'preview'
       report.appOrigin = await startServer('scripts/temple-preview.mjs', workspace)
-      console.log('Preview: ' + report.appOrigin)
+      say('Preview: ' + report.appOrigin)
       let workflowError: unknown
       try {
         sandboxAttempted = sandboxRun !== undefined
@@ -425,13 +445,13 @@ export async function runWallet(argv: readonly string[]) {
       report.status = report.lifecycle?.status ?? report.shadownet?.status ?? report.requests?.status ??
         report.picker?.status ?? report.boundedTransfer?.status ?? report.sandbox?.status ?? 'failed'
       if (report.status !== 'workflow-passed') {
-        console.error(report.status + '. See the separate workflow and health results in ' + directory)
+        complain(report.status + '. See the separate workflow and health results in ' + directory)
       }
     }
   } catch (error) {
     report.status = interrupted ? 'interrupted' : 'failed'
     report.error = String(error)
-    console.error(report.error)
+    complain(report.error)
   } finally {
     for (const server of servers.reverse()) {
       try {
@@ -495,10 +515,17 @@ export async function runWallet(argv: readonly string[]) {
         report.status = 'failed'
       }
     }
+    report.endedAt = new Date().toISOString()
+    report.durationMs = Date.now() - started
     process.exitCode = publishAdapterResult(report, interrupted, path.join(directory, 'result.json'))
     process.off('SIGINT', interrupt)
     process.off('SIGTERM', interrupt)
-    console.log(report.status + ': ' + directory)
+    // Name what blocks a clean pass here, so the operator need not open the report for it.
+    for (const reason of report.status === 'workflow-passed' ? [] : report.lifecycle?.reasons ?? []) complain('  ' + reason)
+    say(report.status + ': ' + directory)
+    log.close()
+    process.stdout.off('error', ignoreClosedTerminal)
+    process.stderr.off('error', ignoreClosedTerminal)
   }
 }
 
