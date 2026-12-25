@@ -179,6 +179,19 @@ Maroni (`dvkam/maroni`) and Amami (`melon-dog/amami`) are desktop wallets. One a
 
    The runner adds `https://tezbox.test/<wallet>` through the wallet's Add Network form. The URL has no port. The runner starts an HTTPS proxy on a free loopback port and starts the wallet with Chromium's `--host-resolver-rules=MAP tezbox.test 127.0.0.1:<port>`, so the wallet's requests for that name reach the proxy. The runner creates a CA and trusts it only in the test profile. It leaves certificate checks on and does not patch the wallet. The proxy serves the wallet's background TzKT reads for this test only. It reads the funded account balance and head level from Tezbox and returns empty lists for unused views. The transfer uses Tezbox RPC, not the indexer fixture. Check `result.json` for the transfer verdict and the raw measurement for wallet health.
 
+## How to test Taquito without a wallet
+
+`sdk:chain` runs Taquito operations and pure functions against Tezbox for one lane, with the same isolated workspace, lockfile and installed-graph check as the wallet runners. It reads every receipt from the node, not from Taquito.
+
+```sh
+npm run sdk:chain -- --lane stable
+npm run sdk:chain -- --lane candidate
+npm run sdk:chain -- --lane remote
+npm run sdk:chain:diff -- --stable <report> --candidate <report> --remote <report>
+```
+
+`sdk:chain:diff` compares the three reports case by case and exits nonzero on a regression or a case that did not run. See [the SDK chain suite](docs/sdk-chain.md).
+
 ## Reports and verdicts
 
 Each runner prints its report directory under `reports/`. That directory contains `result.json`, `run.log`, `installed-graph.json`, `source-files.json`, copied lane manifests, `playwright.json`, raw measurement files, and Playwright traces. `result.json` carries the run ID, start and end times, stage timings and the lifecycle verdict with the reasons that block a clean pass. `run.log` keeps the output of the run. See [the report fields](docs/verification.md). Open a trace with `npx playwright show-trace <path-to-trace.zip>`.
@@ -227,6 +240,7 @@ It installs the lane, builds it, measures the three routes and writes `wire.json
 - [Temple default picker](docs/temple-picker.md) covers Chrome Web Store and unpacked picker runs.
 - [Temple request types](docs/request-types.md) covers RAW sign, forged-genesis OPERATION sign, and rejected operation checks.
 - [Bounded Shadownet transfer](docs/bounded-shadownet-transfer.md) covers local controls, live transfer opt-in, and read-only reconciliation.
+- [SDK chain suite](docs/sdk-chain.md) covers the Taquito cases on Tezbox, the lane differential, and the controls.
 - [Taquito risk map](docs/taquito-risk-map.md) lists the changes between `v25.2.0` and `d2cba65d` and the case that covers each.
 - [Kukai notes](docs/kukai.md) covers source build reproducibility, pinned lifecycle findings, hosted checks, and the local Tezbox variant.
 - [Desktop wallet notes](docs/desktop-wallets.md) covers the Maroni and Amami pins, UI profiles, pairing, rejection behaviour, and findings.
