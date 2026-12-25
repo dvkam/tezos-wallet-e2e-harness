@@ -64,6 +64,7 @@ for (const wallet of desktopWalletNames) test(wallet + ' HTTPS requires its run 
       }])
       assert.deepEqual(await get('/indexer/v1/blocks?limit=1'), [200, '[{"level":23,"cycle":1}]'])
       assert.deepEqual(await get('/indexer/v1/tokens/balances'), [200, '[]'])
+      assert.deepEqual(await get('/indexer/v1/contracts/count?kind=smart_contract'), [200, '0'])
       assert.equal((await get('/indexer/v1/accounts?address.in=unknown'))[0], 404)
       assert.equal((await get('/indexer/v1/unknown'))[0], 404)
       assert.equal((await get('/indexer/v1/blocks', 'POST'))[0], 404)

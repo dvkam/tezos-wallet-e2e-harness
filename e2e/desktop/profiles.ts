@@ -161,7 +161,8 @@ const amami: DesktopProfile = {
     await dialog.getByRole('button', { name: 'Allow', exact: true }).click()
   },
   async dismiss(dialog) {
-    await dialog.getByRole('button', { name: 'Close', exact: true }).click()
+    // Amami shows toasts inside the dialog layer, each with its own Close button. Take the dialog's.
+    await dialog.getByRole('button', { name: 'Close', exact: true }).and(dialog.locator(':not([role="status"] *)')).click()
   },
   async enterSigningPassword(dialog, password) {
     await dialog.getByTestId('password').fill(password)

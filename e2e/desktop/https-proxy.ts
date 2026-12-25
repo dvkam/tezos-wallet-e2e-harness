@@ -9,7 +9,7 @@ import type { DesktopWalletName } from '../../lib/desktop-wallets.ts'
 
 export async function startTezboxHttpsProxy(
   wallet: DesktopWalletName, profileRoot: string, upstreamOrigin: string,
-  indexer?: (url: URL) => Promise<unknown[] | undefined>
+  indexer?: (url: URL) => Promise<unknown[] | number | undefined>
 ) {
   const upstream = new URL(upstreamOrigin)
   if (upstream.origin !== upstreamOrigin || upstream.protocol !== 'http:' || upstream.hostname !== '127.0.0.1' || !upstream.port) {

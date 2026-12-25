@@ -12,7 +12,7 @@ const emptySandboxCollections = new Set([
 
 export function createTezboxIndexer(rpc: (path: string) => Promise<unknown>, fundedAccount: string) {
   const address = account.parse(fundedAccount)
-  return async (url: URL): Promise<unknown[] | undefined> => {
+  return async (url: URL): Promise<unknown[] | number | undefined> => {
     const { pathname, searchParams } = url
     if (pathname === '/indexer/v1/blocks') {
       const { level_info: { level, cycle } } = block.parse(await rpc('/chains/main/blocks/head/metadata'))
@@ -24,5 +24,7 @@ export function createTezboxIndexer(rpc: (path: string) => Promise<unknown>, fun
     }
     // The freshly funded account has no delegation, tokens or stake, and the scenario deploys no multisigs.
     if (emptySandboxCollections.has(pathname)) return []
+    // Amami asks for the number of such contracts as well as the list.
+    if (pathname === '/indexer/v1/contracts/count') return 0
   }
 }
