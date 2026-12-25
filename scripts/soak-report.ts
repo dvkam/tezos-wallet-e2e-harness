@@ -26,11 +26,12 @@ export function percentiles(values: readonly number[]) {
 function countAttempts(report: Record<string, unknown>, measured: { total: number; passed: number }) {
   const stats = record(report.stats)
   const [expected, unexpected, flaky] = [stats.expected, stats.unexpected, stats.flaky].map(number)
-  if (expected === undefined || unexpected === undefined) return { ...measured, failed: measured.total - measured.passed, measured: measured.total, counted: null }
+  if (expected === undefined || unexpected === undefined) return { ...measured, failed: measured.total - measured.passed, measured: measured.total, disputed: 0, counted: null }
   const counted = expected + unexpected + (flaky ?? 0)
   const total = Math.max(measured.total, counted)
   const passed = Math.min(measured.passed, expected)
-  return { total, passed, failed: total - passed, measured: measured.total, counted }
+  // Playwright failed an attempt whose measurement says it passed, for example in its cleanup.
+  return { total, passed, failed: total - passed, measured: measured.total, disputed: measured.passed - passed, counted }
 }
 
 export type SoakInput = { directory: string; report: unknown }
@@ -198,7 +199,8 @@ export function describeSoak(soak: SoakReport) {
     soakNote,
     ...soak.runs.map(run => 'Run ' + run.directory + ': ' + run.attempts.passed + ' of ' + run.attempts.total + ' passed, status ' + (run.status ?? 'unknown') +
       (run.attempts.counted === null ? ', no Playwright counts' : '') +
-      (run.attempts.measured < run.attempts.total ? ', ' + (run.attempts.total - run.attempts.measured) + ' failed without a measurement' : '')),
+      (run.attempts.measured < run.attempts.total ? ', ' + (run.attempts.total - run.attempts.measured) + ' failed without a measurement' : '') +
+      (run.attempts.disputed ? ', ' + run.attempts.disputed + ' failed in Playwright although the measurement says passed' : '')),
     ...(soak.attemptDurationMs ? ['Passed attempt, steps only: p50 ' + seconds(soak.attemptDurationMs.p50) + ', p95 ' + seconds(soak.attemptDurationMs.p95) +
       ', max ' + seconds(soak.attemptDurationMs.max)] : []),
     ...soak.steps.map(step => 'Step "' + step.step + '": ' + step.passed + ' passed, ' + step.failed + ' failed' +

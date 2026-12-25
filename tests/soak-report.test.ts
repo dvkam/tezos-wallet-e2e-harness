@@ -124,6 +124,7 @@ test('attempts that Playwright failed count as failed, with or without a measure
   // Every measurement says passed, but one attempt failed after its last step.
   const late = soakReport([run('/reports/late', [attempt(0, 1000), attempt(1, 1000), attempt(2, 1000)], stats(2, 1))])
   assert.deepEqual(late.attempts, { total: 3, passed: 2, failed: 1, passRate: 0.6667, measured: 3 })
+  assert.ok(describeSoak(late).includes('Run late: 2 of 3 passed, status failed, 1 failed in Playwright although the measurement says passed'))
   // One run with a surplus never makes up for another run's failure.
   const both = soakReport([run('/reports/late', [attempt(0, 1000), attempt(1, 1000)], stats(1, 1)), run('/reports/fine', [attempt(0, 1000)])])
   assert.deepEqual([both.attempts.total, both.attempts.passed], [3, 2])
