@@ -238,6 +238,7 @@ test('Umami released desktop permission, signing and disconnect',async ({},info)
   }catch(error:unknown){
     // For a thrown error, Playwright sets info.status only after this function returns, so record the failure here.
     failed=true
+    measurement.error=(session?.redact?.(String(error))??String(error)).split('\n')[0]
     throw error
   }finally{
     const cleanupErrors:string[]=[]

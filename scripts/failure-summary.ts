@@ -70,15 +70,22 @@ export function normalizeError(text: string) {
   const first = lines.findIndex(line => line.trim() !== '')
   const head = first < 0 ? '' : scrub(lines[first]!)
   const detail: string[] = []
+  // The element the call was about. Without it, two buttons of one step look like one failure.
+  // An assertion names it itself. An action only names it in its call log.
+  const locator = lines.map(line => /^\s*Locator: +(\S.*)$/.exec(line)?.[1]).find(Boolean) ??
+    lines.map(line => /^\s*- waiting for (\S.*)$/.exec(line)?.[1]).find(Boolean)
+  if (locator) detail.push('Locator: ' + scrub(locator))
+  const limit = detail.length + 6
   for (const line of first < 0 ? [] : lines.slice(first + 1)) {
     if (/^\s*call log:/i.test(line)) break
     // Changed lines of an assertion diff, or its expected and received values.
     // The two count headers of a diff say nothing about the failure.
     const changed = /^([-+]) {2,}(\S.*)$/.exec(line)
     const value = /^(Expected|Received)(?: \w+)?: +(\S.*)$/.exec(line)
-    if (detail.length >= 6) continue
+    if (detail.length >= limit) continue
     if (changed) detail.push(changed[1] + ' ' + scrub(changed[2]!))
-    else if (value) detail.push(value[1] + ': ' + scrub(value[2]!))
+    // A short number that is the whole value, such as an HTTP status, is the failure itself.
+    else if (value) detail.push(value[1] + ': ' + (/^-?\d{1,4}$/.test(value[2]!) ? value[2]! : scrub(value[2]!)))
   }
   return { head, detail }
 }
@@ -104,12 +111,22 @@ function findingStatus(kind: string, finding: Record<string, unknown>) {
   return resource ? (resource[1] ?? resource[2])! : scrub(detail).slice(0, 200)
 }
 
+// What went wrong outside the recorded steps. It is part of the failure, so a failed cleanup or
+// evidence scan is never listed as the known failure of a step.
+function outsideSteps(value: Record<string, unknown>) {
+  const cleanup = Array.isArray(value.cleanupErrors) ? value.cleanupErrors.map(error => 'cleanup: ' + normalizeError(text(error) ?? '').head) : []
+  const scan = record(value.secretScan).status
+  return [...cleanup, ...(scan === undefined || scan === 'passed' ? [] : ['evidence scan: ' + text(scan)])]
+}
+
 export function summarizeAttempts(wallet: string, values: readonly unknown[], findings: ClassifiedFindings): RunSummary {
   const attempts = values.map(record)
   const failures = new Map<string, FailureGroup>()
   let passed = 0
   for (const [index, value] of attempts.entries()) {
-    if (value.workflow === 'passed') {
+    const outside = outsideSteps(value)
+    // The workflow is marked as passed before the last screenshot and the cleanup.
+    if (value.workflow === 'passed' && value.error === undefined && outside.length === 0) {
       passed++
       continue
     }
@@ -118,7 +135,11 @@ export function summarizeAttempts(wallet: string, values: readonly unknown[], fi
     const failed = results.find(result => result.status === 'failed')
     const step = typeof failed?.step === 'string' ? failed.step : null
     const raw = text(failed?.error) ?? text(value.error)
-    const { head, detail } = raw ? normalizeError(raw) : { head: 'No failed step recorded', detail: [] }
+    const { head, detail: described } = raw ? normalizeError(raw) : { head: 'No failed step recorded', detail: [] }
+    // With no failed step, the wallet adapters still say how far the attempt got.
+    const position = failed ? [] : (['stage', 'action', 'phase'] as const)
+      .flatMap(name => typeof value[name] === 'string' ? [name + ': ' + scrub(value[name])] : [])
+    const detail = [...described, ...position, ...outside]
     const key = fingerprint(['failure', wallet, step, head, ...detail])
     const group = failures.get(key) ?? { fingerprint: key, step, error: head, detail, count: 0, attempts: [] }
     group.count++

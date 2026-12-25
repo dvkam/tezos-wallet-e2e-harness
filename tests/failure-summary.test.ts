@@ -30,7 +30,8 @@ test('an error normalizes to the same text across attempts, colours, numbers and
     detail: ['- "status": "passed",', '+ "status": "pending",']
   })
   assert.deepEqual(normalizeError(disconnectError(1)), first)
-  assert.deepEqual(normalizeError(popupError), { head: 'Error: locator.click: Target page, context or browser has been closed', detail: [] })
+  assert.deepEqual(normalizeError(popupError), { head: 'Error: locator.click: Target page, context or browser has been closed',
+    detail: ["Locator: getByTestId('ConfirmPage/SignAction/RejectButton')"] })
   // The onboarding poll that timed out in report temple-lifecycle-K5Sh0I.
   assert.deepEqual(normalizeError('Error: ' + ansi('expect(') + 'received' + ansi(').') + 'toBe' + ansi('(') + 'expected' + ansi(') // Object.is equality') +
     '\n\nExpected: \u001b[32mtrue\u001b[39m\nReceived: \u001b[31mfalse\u001b[39m\n\nCall Log:\n- Timeout 5000ms exceeded while waiting on the predicate'),
@@ -55,9 +56,9 @@ test('attempts that fail the same way share one fingerprint and group by first f
       detail: ['- "status": "passed",', '+ "status": "pending",'], count: 3, attempts: [0, 1, 4]
     },
     {
-      fingerprint: fingerprint(['failure', 'temple', 'reject signing', 'Error: locator.click: Target page, context or browser has been closed']),
+      fingerprint: fingerprint(['failure', 'temple', 'reject signing', 'Error: locator.click: Target page, context or browser has been closed', "Locator: getByTestId('ConfirmPage/SignAction/RejectButton')"]),
       step: 'reject signing', error: 'Error: locator.click: Target page, context or browser has been closed',
-      detail: [], count: 1, attempts: [2]
+      detail: ["Locator: getByTestId('ConfirmPage/SignAction/RejectButton')"], count: 1, attempts: [2]
     }
   ])
   assert.match(summary.failures[0]!.fingerprint, /^fp1-[0-9a-f]{16}$/)
@@ -74,6 +75,47 @@ test('a failed attempt without a failed step is still counted', () => {
     { step: null, error: 'Error: browserType.launchPersistentContext: Timeout <n>ms exceeded.', attempts: [1] },
     { step: null, error: 'No failed step recorded', attempts: [0] }
   ])
+})
+
+// Error texts as Playwright 1.64.1 writes them.
+const notVisible = (id: string) => 'Error: ' + ansi('expect(') + '\u001b[31mlocator\u001b[39m' + ansi(').') + 'toBeVisible' + ansi('(') + ansi(')') +
+  " failed\n\nLocator: getByTestId('" + id + "')\nExpected: visible\nTimeout: 500ms\nError: element(s) not found\n\nCall log:\n" +
+  ansi("  - waiting for getByTestId('" + id + "')") + '\n'
+const notClicked = (id: string) => 'TimeoutError: locator.click: Timeout 500ms exceeded.\nCall log:\n' + ansi("  - waiting for getByTestId('" + id + "')") + '\n'
+
+test('failures on different elements or values of one step stay apart', () => {
+  const groups = (...errors: string[]) => summarizeAttempts('temple', errors.map((error, index) => failedAt(index, 1, error, 900)), noFindings).failures.length
+  const [confirm, success] = ['ConfirmPage/SignAction/ConfirmButton', 'Toast/Success'] as const
+  assert.equal(groups(notVisible(confirm), notVisible(success)), 2)
+  assert.equal(groups(notClicked(confirm), notClicked(success)), 2)
+  assert.equal(groups(notVisible(confirm), notVisible(confirm)), 1)
+  assert.deepEqual(normalizeError(notVisible(success)).detail, ["Locator: getByTestId('Toast/Success')", 'Expected: visible'])
+  const status = (received: number) => 'Error: expect(received).toBe(expected) // Object.is equality\n\nExpected: 200\nReceived: ' + received
+  assert.equal(groups(status(500), status(404)), 2)
+})
+
+test('only the first failed step names the failure', () => {
+  const later = attempt(0, [...passed(1), { step: 'sign', status: 'failed', error: 'Error: first' }, { step: 'disconnect', status: 'failed', error: 'Error: later' }], 'failed')
+  assert.deepEqual(summarizeAttempts('temple', [later], noFindings).failures.map(({ step, error }) => ({ step, error })), [{ step: 'sign', error: 'Error: first' }])
+})
+
+test('a failure outside the recorded steps is named by its stage, cleanup and evidence scan', () => {
+  const startup = { attempt: 0, workflow: 'failed', stage: 'wallet-startup', action: null, stepResults: [], cleanupErrors: [], secretScan: { status: 'passed' } }
+  const signing = { ...startup, attempt: 1, stage: 'signing', action: 'approve', stepResults: passed(2) }
+  const scan = { ...startup, attempt: 2, stage: 'completed', stepResults: passed(4), secretScan: { status: 'failed' }, cleanupErrors: ['Sensitive evidence scan failed'] }
+  const summary = summarizeAttempts('umami', [startup, signing, scan, { ...startup, attempt: 3 }], noFindings)
+  assert.deepEqual(summary.failures.map(({ error, detail, attempts }) => ({ error, detail, attempts })), [
+    { error: 'No failed step recorded', detail: ['stage: wallet-startup'], attempts: [0, 3] },
+    { error: 'No failed step recorded', detail: ['stage: signing', 'action: approve'], attempts: [1] },
+    { error: 'No failed step recorded', detail: ['stage: completed', 'cleanup: Sensitive evidence scan failed', 'evidence scan: failed'], attempts: [2] }
+  ])
+  // A failed scan next to a known step failure is another failure, not one more of the known ones.
+  const known = failedAt(0, 2, popupError, 812)
+  assert.equal(summarizeAttempts('umami', [known, { ...known, attempt: 1, secretScan: { status: 'failed' } }], noFindings).failures.length, 2)
+  // The workflow is marked as passed before the last screenshot, the cleanup and the scan.
+  for (const late of [{ error: 'Error: page.screenshot: Target page has been closed' }, { cleanupErrors: ['Error: close failed'] }, { secretScan: { status: 'failed' } }]) {
+    assert.deepEqual(summarizeAttempts('temple', [{ ...attempt(0, passed(4)), ...late }], noFindings).attempts, { total: 1, passed: 0, failed: 1 })
+  }
 })
 
 test('findings group by class, kind, endpoint and status and keep the raw records untouched', () => {
@@ -116,6 +158,10 @@ test('findings group by class, kind, endpoint and status and keep the raw record
   // Per-attempt counts do not change a fingerprint.
   const once = summarizeAttempts('temple', [attempt(5, passed(4))], { ...noFindings, ambientService: [{ attempt: 5, source: 'wallet', finding: http, baselined: false }] })
   assert.equal(once.findings[0]!.fingerprint, summary.findings[3]!.fingerprint)
+  // A review of the ambient baseline changes the class of a finding, not its identity.
+  const reviewed = summarizeAttempts('temple', [attempt(5, passed(4))], { ...noFindings, ambientService: [{ attempt: 5, source: 'wallet', finding: http, baselined: true }] })
+  assert.equal(reviewed.findings[0]!.class, 'ambient-service-baselined')
+  assert.equal(reviewed.findings[0]!.fingerprint, once.findings[0]!.fingerprint)
 })
 
 test('the printed summary names each group once', () => {
