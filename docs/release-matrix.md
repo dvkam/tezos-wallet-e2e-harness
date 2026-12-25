@@ -19,6 +19,19 @@ Declare the matrix before collecting local acceptance evidence. Each platform ne
 
 A lifecycle bundle counts as one row. It requires three attempts with no skips or retries. You can declare the Temple request-type suite as optional or diagnostic. The report includes its result, but it cannot change the release verdict. Hosted deployments and WalletConnect under the audit override do not qualify these rows.
 
+## Soak evidence
+
+Three attempts qualify a row. They say little about how often it fails. For that, run a larger sample and summarize it:
+
+```bash
+xvfb-run -a npm run temple:lifecycle -- --lane candidate --repeats 20
+node scripts/soak-report.ts reports/temple-lifecycle-EXAMPLE --out soak-temple-candidate.json
+```
+
+`soak-report.ts` takes one or more lifecycle run directories of the same wallet and lane, with any attempt counts. It reports the pass rate, duration percentiles for each step, failure fingerprints with their rates, and ambient drift: which background service failures appear in every attempt and which come and go, by origin. Percentiles are observed values by nearest rank. Runs from different source snapshots or wallet artifacts are allowed and flagged with `sameSource: false`.
+
+A soak report carries `kind: "soak"` and `qualifies: false`. You may link it under `evidence` of a row. The evaluator never reads it. A run directory with any attempt count other than three fails its lifecycle row, and so does a directory that holds only a soak report. `tests/soak-report.test.ts` pins both.
+
 ## Qualification state
 
 The table records known blockers, not verdicts for a new declaration. Without evidence, a row evaluates as `unrun`.
