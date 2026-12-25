@@ -12,6 +12,8 @@ const reject = 'ConfirmPage/SignAction/RejectButton'
 const scripts = {
   'closed-during-click': "button.addEventListener('click', () => alert('click'))",
   'closed-before-click': "button.addEventListener('mousemove', () => alert('mousemove'), { once: true })",
+  // The page clicks its own button and closes. The wallet never got the click of the test.
+  'clicks-itself': "button.addEventListener('mousemove', () => { button.click(); alert('mousemove') }, { once: true })",
   'closes-after-click': "button.addEventListener('click', () => fetch('/ack').then(() => window.close()))",
   'stays-open': "button.addEventListener('click', () => { document.title = 'clicked' })"
 }
@@ -85,6 +87,12 @@ test('a window that closes before the button receives the click still fails', as
       await assert.rejects(clickUntilClosed(confirmation, reject), /locator\.click: Target page, context or browser has been closed/)
     })
   }
+})
+
+test('a click made by the page itself is no proof', async () => {
+  await withConfirmation('clicks-itself', async confirmation => {
+    await assert.rejects(clickUntilClosed(confirmation, reject), /locator\.click: Target page, context or browser has been closed/)
+  })
 })
 
 test('a click that leaves the window open fails without a second click', async () => {
