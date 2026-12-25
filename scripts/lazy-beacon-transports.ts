@@ -1,10 +1,17 @@
+import { readFileSync } from 'node:fs'
 import type { Plugin } from 'vite'
 
 const communicationClient = '/node_modules/@ecadlabs/beacon-transport-walletconnect/dist/esm/communication-client/WalletConnectCommunicationClient.js'
 const signClientImport = /^import Client from '@walletconnect\/sign-client';\r?\n/m
 const initialization = /(async initSignClientWithTimeout\([^)]*\) \{[^{}]*?\btry \{)(\r?\n)( +)/
 const dappClient = '/node_modules/@ecadlabs/beacon-dapp/dist/esm/dapp-client/DAppClient.js'
-const pairingInfo = /^( +)const p2pPeerInfo = ((?:new Promise|attempt\.information)\([^\r\n]*\r?\n[\s\S]*?^\1\}\))(;\r?\n\1const (?:walletConnectPeerInfo = createLazyPromise|postmessagePeerInfo = attempt\.information)\()/m
+const pairingInfo = /^( +)const p2pPeerInfo = ((?:new Promise|attempt\.information)\([^\r\n]*\r?\n[\s\S]*?^\1\}\))(;\r?\n\1const walletConnectPeerInfo = createLazyPromise\()/m
+
+// The remote lane tests unreleased SDK code, so its pages must bundle that code unchanged.
+export function usesSourceBuiltSdk(manifestFile = 'package.json'): boolean {
+  const manifest = JSON.parse(readFileSync(manifestFile, 'utf8')) as { dependencies: Record<string, string> }
+  return manifest.dependencies['@ecadlabs/beacon-dapp']?.startsWith('file:') ?? false
+}
 
 export function lazyBeaconTransports(): Plugin {
   return {

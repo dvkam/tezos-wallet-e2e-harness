@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url'
 import { brotliDecompressSync, gunzipSync, zstdDecompressSync } from 'node:zlib'
 import { build, preview } from 'vite'
 import { inlineImageName } from '../scripts/externalize-inline-images.ts'
+import { usesSourceBuiltSdk } from '../scripts/lazy-beacon-transports.ts'
 import { acceptedEncodings } from '../scripts/precompressed-assets.ts'
 
 test('ranks supported encodings by quality and excludes q=0', () => {
@@ -54,6 +55,8 @@ test('Vite emits sidecars and both previews negotiate compressed assets and reva
         const signClientPath = '/node_modules/@walletconnect/sign-client/'
         const signClientChunks = chunks.filter(chunk => Object.keys(chunk.modules).some(id => id.includes(signClientPath)))
         assert(signClientChunks.length > 0, 'Expected SignClient chunk in bundle')
+        // The remote lane bundles the SDK as built, so nothing is deferred there.
+        if (usesSourceBuiltSdk()) return
         const dynamicChunks = new Set(chunks.filter(chunk => chunk.isDynamicEntry).map(chunk => chunk.fileName))
         for (const name of dynamicChunks) {
           const chunk = bundle[name]

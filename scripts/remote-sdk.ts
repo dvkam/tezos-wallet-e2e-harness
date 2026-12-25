@@ -1,6 +1,6 @@
 import { execFileSync, type StdioOptions } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -64,7 +64,8 @@ function parsePackageTarballs(
   rawTarballs: unknown,
   version: string,
   nameFn: (pkg: string, version: string) => string,
-  label: string
+  label: string,
+  allowUnpinned: boolean
 ): { packages: string[]; tarballs: Record<string, string> } {
   if (!Array.isArray(rawPackages) || rawPackages.length === 0) {
     throw new Error(`${label}.packages must be a non-empty array`)
@@ -74,6 +75,8 @@ function parsePackageTarballs(
   if (uniquePackages.size !== packages.length) {
     throw new Error(`${label}.packages contains duplicate entries`)
   }
+  // While pins are being refreshed, the old tarball names no longer fit the new version or package list.
+  if (allowUnpinned) return { packages, tarballs: {} }
   const tarballObj = assertRecord(rawTarballs, `${label}.tarballs`)
   const expectedNames = new Set(packages.map(pkg => nameFn(pkg, version)))
   const actualKeys = Object.keys(tarballObj)
@@ -91,14 +94,14 @@ function parsePackageTarballs(
   return { packages, tarballs }
 }
 
-export function parseRemoteSdkConfig(raw: unknown): RemoteSdkConfig {
+export function parseRemoteSdkConfig(raw: unknown, { allowUnpinned = false } = {}): RemoteSdkConfig {
   const obj = assertRecord(raw, 'remote-sdk.json')
   const taquito = assertRecord(obj.taquito, 'taquito')
   const beacon = assertRecord(obj.beacon, 'beacon')
   const taquitoVersion = assertString(taquito.version, 'taquito.version', safeVersionPattern)
   const beaconVersion = assertString(beacon.version, 'beacon.version', safeVersionPattern)
-  const taquitoSet = parsePackageTarballs(taquito.packages, taquito.tarballs, taquitoVersion, taquitoTarballName, 'taquito')
-  const beaconSet = parsePackageTarballs(beacon.packages, beacon.tarballs, beaconVersion, beaconTarballName, 'beacon')
+  const taquitoSet = parsePackageTarballs(taquito.packages, taquito.tarballs, taquitoVersion, taquitoTarballName, 'taquito', allowUnpinned)
+  const beaconSet = parsePackageTarballs(beacon.packages, beacon.tarballs, beaconVersion, beaconTarballName, 'beacon', allowUnpinned)
   // Published packages in the @taquito scope that the monorepo does not build, such as the Sapling WASM.
   if (!Array.isArray(taquito.registryPackages)) throw new Error('taquito.registryPackages must be an array')
   const registryPackages = taquito.registryPackages.map((item, i) =>
@@ -125,8 +128,8 @@ export function parseRemoteSdkConfig(raw: unknown): RemoteSdkConfig {
   }
 }
 
-export function loadRemoteSdkConfig(): RemoteSdkConfig {
-  return parseRemoteSdkConfig(JSON.parse(readFileSync(path.join(root, 'fixtures/remote-sdk.json'), 'utf8')))
+export function loadRemoteSdkConfig(options: { allowUnpinned?: boolean } = {}): RemoteSdkConfig {
+  return parseRemoteSdkConfig(JSON.parse(readFileSync(path.join(root, 'fixtures/remote-sdk.json'), 'utf8')), options)
 }
 
 export function remoteSdkDir(config = loadRemoteSdkConfig()): string {
@@ -155,7 +158,7 @@ with gzip.GzipFile(filename='', mode='wb', fileobj=buf, mtime=0, compresslevel=9
         for member, data in entries:
             info = tarfile.TarInfo(name=member.name)
             info.type = member.type
-            info.mode = member.mode
+            info.mode = 0o755 if member.isdir() or member.mode & 0o111 else 0o644
             info.uid = 0
             info.gid = 0
             info.uname = ''
@@ -290,6 +293,10 @@ export function validateRemoteGraph(value: unknown, inventory: unknown, config =
     if (!expected || !pkg.path.startsWith('node_modules/')) throw new Error('Installed package not in the lock: ' + pkg.path)
     const expectedName = expected.name ?? pkg.path.slice(pkg.path.lastIndexOf('node_modules/') + 'node_modules/'.length)
     if (pkg.name !== expectedName) throw new Error('Installed package name differs from lock at ' + pkg.path)
+    const importName = pkg.path.slice(pkg.path.lastIndexOf('node_modules/') + 'node_modules/'.length)
+    if (/^@(?:taquito\/|ecadlabs\/beacon-)/.test(importName) && pkg.name !== importName) {
+      throw new Error('Another package is installed in place of an SDK package at ' + pkg.path)
+    }
     if (pkg.version !== expected.version) throw new Error('Installed version differs from lock at ' + pkg.path)
     if (!expected.integrity || !expected.integrity.startsWith('sha512-')) {
       throw new Error('Weak or missing integrity digest at ' + pkg.path)
@@ -317,6 +324,8 @@ export function validateRemoteGraph(value: unknown, inventory: unknown, config =
       }
     } else if (!isRegistryTarballUrl(expected.resolved)) {
       throw new Error('Invalid registry tarball URL at ' + pkg.path)
+    } else if (pkg.name.startsWith('@taquito/') && !expected.resolved.startsWith(`https://registry.npmjs.org/${pkg.name}/-/`)) {
+      throw new Error('Unexpected registry source for ' + pkg.name + ' at ' + pkg.path)
     }
     return { ...pkg, resolved: expected.resolved, integrity: expected.integrity }
   })
@@ -329,16 +338,44 @@ export function validateRemoteGraph(value: unknown, inventory: unknown, config =
 // Build logs go to stderr, so stdout stays the JSON summary.
 const buildOutput: StdioOptions = ['ignore', 2, 2]
 
+// The caller's git variables could redirect the checkout or change the commit stamped into Taquito.
+function buildEnv(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
+  const inherited = Object.entries(process.env).filter(([name]) =>
+    !/^GIT_(?:DIR|WORK_TREE|INDEX_FILE|OBJECT_DIRECTORY|COMMON_DIR|NAMESPACE|COMMIT|TRACE.*)$/.test(name))
+  return { ...Object.fromEntries(inherited), ...extra }
+}
+
 // Fetches one exact commit, so a moved branch cannot change what gets built.
 function checkoutCommit(repo: string, commit: string, directory: string): number {
   mkdirSync(directory, { recursive: true })
-  const git = (...args: string[]) => execFileSync('git', args, { cwd: directory, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] }).trim()
+  const git = (...args: string[]) => execFileSync('git', ['-c', 'core.autocrlf=false', ...args],
+    { cwd: directory, env: buildEnv(), encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] }).trim()
   git('init', '--quiet')
   git('fetch', '--quiet', '--depth', '1', repo, commit)
   git('checkout', '--quiet', '--detach', 'FETCH_HEAD')
   const head = git('rev-parse', 'HEAD')
   if (head !== commit) throw new Error(`Checked out ${head} instead of the pinned commit ${commit}`)
   return Number(git('show', '-s', '--format=%ct', 'HEAD'))
+}
+
+// Every public package in the source tree must be pinned, so none can quietly come from npm instead.
+export function assertSourcePackages(publicNames: readonly string[], scope: string, packages: readonly string[], registryPackages: readonly string[] = []) {
+  const pinned = new Set(packages.map(pkg => scope + pkg))
+  const present = new Set(publicNames)
+  const unpinned = [...present].filter(name => !pinned.has(name))
+  const absent = [...pinned].filter(name => !present.has(name))
+  const shadowed = registryPackages.filter(pkg => present.has(scope + pkg))
+  if (unpinned.length || absent.length || shadowed.length) {
+    throw new Error(`Pinned ${scope} packages do not match the source tree: ` + JSON.stringify({ unpinned, absent, shadowed }))
+  }
+}
+
+function publicPackageNames(source: string): string[] {
+  return readdirSync(path.join(source, 'packages'), { withFileTypes: true })
+    .filter(entry => entry.isDirectory() && existsSync(path.join(source, 'packages', entry.name, 'package.json')))
+    .map(entry => JSON.parse(readFileSync(path.join(source, 'packages', entry.name, 'package.json'), 'utf8')) as { name: string; private?: boolean })
+    .filter(manifest => !manifest.private)
+    .map(manifest => manifest.name)
 }
 
 function packPackages(directories: string[], scratch: string, destination: (name: string, version: string) => string, commitEpoch: number) {
@@ -356,19 +393,28 @@ function packPackages(directories: string[], scratch: string, destination: (name
 function buildTaquito(config: RemoteSdkConfig['taquito'], dir: string, scratch: string) {
   const source = path.join(scratch, 'taquito')
   const commitEpoch = checkoutCommit(config.repo, config.commit, source)
-  const env = { ...process.env, NX_DAEMON: 'false', NX_SKIP_NX_CACHE: 'true', NX_NO_CLOUD: 'true' }
+  assertSourcePackages(publicPackageNames(source), '@taquito/', config.packages, config.registryPackages)
+  const env = buildEnv({ NX_DAEMON: 'false', NX_SKIP_NX_CACHE: 'true', NX_NO_CLOUD: 'true', GIT_COMMIT: config.commit })
   const npm = (...args: string[]) => execFileSync('npm', args, { cwd: source, env, stdio: buildOutput })
   npm('ci', '--ignore-scripts', '--no-audit', '--no-fund')
   npm('run', 'version-stamp')
+  const directories = config.packages.map(pkg => path.join(source, 'packages', pkg === 'taquito' ? pkg : 'taquito-' + pkg))
+  // The stamping script exits 0 even when it could not read the commit.
+  for (const directory of directories) {
+    if (!readFileSync(path.join(directory, 'src/version.ts'), 'utf8').includes(config.commit)) {
+      throw new Error('Taquito was not stamped with the pinned commit: ' + path.basename(directory))
+    }
+  }
   npm('run', 'build')
-  packPackages(config.packages.map(pkg => path.join(source, 'packages', pkg === 'taquito' ? pkg : 'taquito-' + pkg)), scratch,
+  packPackages(directories, scratch,
     (name, version) => expectedTarball(name, '@taquito/', config, version, dir, taquitoTarballName), commitEpoch)
 }
 
 function buildBeacon(config: RemoteSdkConfig['beacon'], dir: string, scratch: string) {
   const source = path.join(scratch, 'beacon')
   const commitEpoch = checkoutCommit(config.repo, config.commit, source)
-  const env = { ...process.env, NPM11_DIR: path.join(scratch, 'npm11') }
+  assertSourcePackages(publicPackageNames(source), '@ecadlabs/', config.packages)
+  const env = buildEnv({ NPM11_DIR: path.join(scratch, 'npm11') })
   execFileSync('./scripts/npm11.sh', ['ci', '--ignore-scripts'], { cwd: source, env, stdio: buildOutput })
   execFileSync('npm', ['run', 'build:packages'], { cwd: source, env, stdio: buildOutput })
   packPackages(config.packages.map(pkg => path.join(source, 'packages', pkg)), scratch,
@@ -407,6 +453,11 @@ export function acquireRemoteSdk(config = loadRemoteSdkConfig(), { allowUnpinned
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const acquire = process.argv.includes('--acquire')
   const allowUnpinned = process.argv.includes('--allow-unpinned')
-  const result = acquire ? acquireRemoteSdk(undefined, { allowUnpinned }) : verifyRemoteSdk()
-  console.log(JSON.stringify(result, null, 2))
+  const result = acquire ? acquireRemoteSdk(loadRemoteSdkConfig({ allowUnpinned }), { allowUnpinned }) : verifyRemoteSdk()
+  const tarballs = (packages: Record<string, { file: string; integrity: string }>) =>
+    Object.fromEntries(Object.values(packages).map(({ file, integrity }) => [file, integrity]))
+  // While refreshing pins, print the two `tarballs` maps in the form fixtures/remote-sdk.json uses.
+  console.log(JSON.stringify(acquire && allowUnpinned
+    ? { taquito: { tarballs: tarballs(result.taquito.packages) }, beacon: { tarballs: tarballs(result.beacon.packages) } }
+    : result, null, 2))
 }

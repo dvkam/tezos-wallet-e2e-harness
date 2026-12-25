@@ -86,7 +86,11 @@ export async function prepareWorkspace({ sourceRoot, lane, reportDirectory, extr
     }
     if (isRemoteLane(lane)) {
       const config = loadRemoteSdkConfig()
-      verifyRemoteSdk(config)
+      const verified = verifyRemoteSdk(config)
+      await writeFile(path.join(reportDirectory, 'remote-sdk.json'), JSON.stringify({
+        taquito: { repo: config.taquito.repo, ...verified.taquito },
+        beacon: { repo: config.beacon.repo, ...verified.beacon }
+      }, null, 2) + '\n')
       const sdkDestination = path.join(workspace, '.remote-sdk')
       await mkdir(sdkDestination, { recursive: true })
       const sdkSource = remoteSdkDir(config)

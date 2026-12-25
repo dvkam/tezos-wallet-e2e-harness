@@ -73,6 +73,7 @@ export const umamiAdapter: WalletAdapter<UmamiLaunchOptions, UmamiAdapterSession
         }
         return
       }
+      await expect(dialog).toContainText(options?.expectedText ?? 'Umami lifecycle test')
       if (approve) {
         await options?.onBeforeUnlock?.()
         try {

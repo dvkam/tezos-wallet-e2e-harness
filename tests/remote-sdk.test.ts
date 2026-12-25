@@ -1,7 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { beaconTarballName, loadRemoteSdkConfig, parseRemoteSdkConfig, taquitoTarballName, validateRemoteGraph, verifyRemoteSdk } from '../scripts/remote-sdk.ts'
+import { createHash } from 'node:crypto'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { assertSourcePackages, beaconTarballName, loadRemoteSdkConfig, parseRemoteSdkConfig, taquitoTarballName, validateRemoteGraph, verifyRemoteSdk } from '../scripts/remote-sdk.ts'
 import { parseRunArgs } from '../scripts/consumer-workspace.ts'
+import { usesSourceBuiltSdk } from '../scripts/lazy-beacon-transports.ts'
 
 const config = loadRemoteSdkConfig()
 const taquitoTarball = taquitoTarballName('taquito', config.taquito.version)
@@ -129,9 +134,7 @@ test('parseRemoteSdkConfig rejects unsafe versions, unsafe package names, and mi
 })
 
 test('verifyRemoteSdk allows unpinned hashes only when allowUnpinned is true', async () => {
-  const { mkdtempSync, mkdirSync, rmSync, writeFileSync } = await import('node:fs')
-  const { tmpdir } = await import('node:os')
-  const path = await import('node:path')
+  const { mkdirSync } = await import('node:fs')
   const scratch = mkdtempSync(path.join(tmpdir(), 'remote-sdk-test-'))
   const prevRoot = process.env.WALLET_ARTIFACT_ROOT
   try {
@@ -145,12 +148,76 @@ test('verifyRemoteSdk allows unpinned hashes only when allowUnpinned is true', a
       writeFileSync(path.join(dir, beaconTarballName(pkg, config.beacon.version)), 'replacement-beacon-' + pkg)
     }
     assert.throws(() => verifyRemoteSdk(config), /Remote Taquito tarball integrity mismatch/)
+    // With matching Taquito hashes, the Beacon hashes must still be checked.
+    const taquitoMatches = structuredClone(config)
+    for (const pkg of config.taquito.packages) {
+      taquitoMatches.taquito.tarballs[taquitoTarballName(pkg, config.taquito.version)] =
+        'sha512-' + createHash('sha512').update('replacement-taquito-' + pkg).digest('base64')
+    }
+    assert.throws(() => verifyRemoteSdk(taquitoMatches), /Remote Beacon tarball integrity mismatch/)
     const unpinned = verifyRemoteSdk(config, { allowUnpinned: true })
     assert.match(unpinned.taquito.packages['@taquito/taquito']!.integrity, /^sha512-/)
     assert.match(unpinned.beacon.packages['@ecadlabs/beacon-dapp']!.integrity, /^sha512-/)
   } finally {
     if (prevRoot === undefined) delete process.env.WALLET_ARTIFACT_ROOT
     else process.env.WALLET_ARTIFACT_ROOT = prevRoot
+    rmSync(scratch, { recursive: true, force: true })
+  }
+})
+
+test('validateRemoteGraph compares every installed package with its lock entry', () => {
+  const changed = (patch: Partial<(typeof validInventory)[number]>) => [{ ...validInventory[0]!, ...patch }, ...validInventory.slice(1)]
+  assert.throws(() => validateRemoteGraph(validLock, changed({ version: '25.1.1' }), config), /Installed version differs from lock/)
+  assert.throws(() => validateRemoteGraph(validLock, changed({ name: '@taquito/rpc' }), config), /Installed package name differs from lock/)
+  const extra = [...validInventory, { path: 'node_modules/extra', name: 'extra', version: '1.0.0' }]
+  assert.throws(() => validateRemoteGraph(validLock, extra, config), /Installed package not in the lock/)
+  const unresolved = structuredClone(validLock)
+  delete (unresolved.packages['node_modules/buffer'] as { resolved?: string }).resolved
+  assert.throws(() => validateRemoteGraph(unresolved, validInventory, config), /Missing resolved provenance/)
+})
+
+test('validateRemoteGraph rejects a published Beacon package and another package installed under an SDK name', () => {
+  const published = structuredClone(validLock)
+  published.packages['node_modules/@ecadlabs/beacon-dapp'].resolved = 'https://registry.npmjs.org/@ecadlabs/beacon-dapp/-/beacon-dapp-4.9.0-ecad.tgz'
+  assert.throws(() => validateRemoteGraph(published, validInventory, config), /Unexpected remote Beacon provenance or integrity/)
+
+  for (const location of ['node_modules/@taquito/rpc', 'node_modules/@ecadlabs/beacon-core']) {
+    const aliased = { packages: { ...validLock.packages, [location]: { ...validLock.packages['node_modules/buffer'], name: 'buffer' } } }
+    const inventory = [...validInventory, { path: location, name: 'buffer', version: '6.0.3' }]
+    assert.throws(() => validateRemoteGraph(aliased, inventory, config), /in place of an SDK package/)
+  }
+
+  const location = 'node_modules/@taquito/sapling-wasm'
+  const elsewhere = { packages: { ...validLock.packages, [location]: { version: '0.3.0', resolved: 'https://registry.npmjs.org/buffer/-/buffer-6.0.3.tgz', integrity: 'sha512-wasm==' } } }
+  assert.throws(() => validateRemoteGraph(elsewhere, [...validInventory, { path: location, name: '@taquito/sapling-wasm', version: '0.3.0' }], config), /Unexpected registry source/)
+})
+
+test('assertSourcePackages requires the pins to list exactly the public packages in the source tree', () => {
+  const names = ['@taquito/core', '@taquito/rpc']
+  assertSourcePackages(names, '@taquito/', ['core', 'rpc'], ['sapling-wasm'])
+  assert.throws(() => assertSourcePackages(names, '@taquito/', ['rpc']), /"unpinned":\["@taquito\/core"\]/)
+  assert.throws(() => assertSourcePackages(names, '@taquito/', ['core', 'rpc', 'signer']), /"absent":\["@taquito\/signer"\]/)
+  assert.throws(() => assertSourcePackages(names, '@taquito/', ['rpc'], ['core']), /"shadowed":\["core"\]/)
+})
+
+test('a version bump loads while pins are refreshed, and only then', () => {
+  const bumped = structuredClone(config)
+  bumped.taquito.version = '25.3.0'
+  assert.throws(() => parseRemoteSdkConfig(bumped), /Unexpected tarball key in taquito\.tarballs/)
+  assert.equal(parseRemoteSdkConfig(bumped, { allowUnpinned: true }).taquito.version, '25.3.0')
+})
+
+test('only a lane with local SDK tarballs bundles the SDK unchanged', () => {
+  const scratch = mkdtempSync(path.join(tmpdir(), 'remote-sdk-manifest-test-'))
+  try {
+    const manifest = (version: string) => {
+      const file = path.join(scratch, 'package.json')
+      writeFileSync(file, JSON.stringify({ dependencies: { '@ecadlabs/beacon-dapp': version } }))
+      return file
+    }
+    assert.equal(usesSourceBuiltSdk(manifest(`file:.remote-sdk/${beaconDappTarball}`)), true)
+    assert.equal(usesSourceBuiltSdk(manifest('4.9.0-ecad')), false)
+  } finally {
     rmSync(scratch, { recursive: true, force: true })
   }
 })

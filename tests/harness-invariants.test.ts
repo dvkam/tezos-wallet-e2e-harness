@@ -63,14 +63,18 @@ test('root and consumer lane manifests pin exact versions and share scripts, dev
         `file:.remote-sdk/${taquitoTarballName('taquito', remoteConfig.taquito.version)}`,
         `${lane} taquito must match fixtures/remote-sdk.json`
       )
-      for (const pkg of remoteConfig.beacon.packages) {
-        const expectedTarball = `file:.remote-sdk/${beaconTarballName(pkg, remoteConfig.beacon.version)}`
-        assert.equal(lanePkg.overrides?.['@ecadlabs/' + pkg], expectedTarball, `${lane} override for @ecadlabs/${pkg} drifted`)
+      const isSdk = (name: string) => name.startsWith('@ecadlabs/beacon-') || name.startsWith('@taquito/')
+      for (const [dep, version] of Object.entries(lanePkg.dependencies)) {
+        if (!isSdk(dep)) assert.match(String(version), EXACT_SEMVER, `${manifestPath} must pin exact version for ${dep}, got ${version}`)
       }
-      for (const pkg of remoteConfig.taquito.packages) {
-        const expectedTarball = `file:.remote-sdk/${taquitoTarballName(pkg, remoteConfig.taquito.version)}`
-        assert.equal(lanePkg.overrides?.['@taquito/' + pkg], expectedTarball, `${lane} override for @taquito/${pkg} drifted`)
-      }
+      // Any other override would test the SDK with dependencies its packages do not ask for.
+      assert.deepEqual(lanePkg.overrides, {
+        ...baseOverrides,
+        ...Object.fromEntries(remoteConfig.beacon.packages.map(pkg =>
+          ['@ecadlabs/' + pkg, `file:.remote-sdk/${beaconTarballName(pkg, remoteConfig.beacon.version)}`])),
+        ...Object.fromEntries(remoteConfig.taquito.packages.map(pkg =>
+          ['@taquito/' + pkg, `file:.remote-sdk/${taquitoTarballName(pkg, remoteConfig.taquito.version)}`]))
+      }, `${manifestPath} overrides drifted from fixtures/remote-sdk.json and root package.json`)
       // npm keeps the old integrity when a tarball changes under the same filename.
       const pinned: Record<string, string> = { ...remoteConfig.taquito.tarballs, ...remoteConfig.beacon.tarballs }
       const local = Object.entries(laneLock.packages as Record<string, { resolved?: string; integrity?: string }>)
@@ -78,9 +82,6 @@ test('root and consumer lane manifests pin exact versions and share scripts, dev
       assert.ok(local.length > 0, `${lockPath} must resolve the SDK from local tarballs`)
       for (const [location, entry] of local) {
         assert.equal(entry.integrity, pinned[path.posix.basename(entry.resolved!)], `${lockPath} has a stale integrity at ${location}`)
-      }
-      for (const [key, value] of Object.entries(baseOverrides)) {
-        assert.deepEqual(lanePkg.overrides?.[key], value, `${manifestPath} base override ${key} drifted from root package.json`)
       }
     } else {
       for (const [dep, version] of Object.entries({ ...lanePkg.dependencies, ...lanePkg.devDependencies })) {

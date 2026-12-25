@@ -30,13 +30,17 @@ Acquire and verify wallet artifacts before running real-wallet commands:
 npm run wallet:acquire && npm run wallet:verify
 npm run kukai:acquire && npm run kukai:verify
 npm run umami:acquire && npm run umami:verify
+npm run maroni:acquire && npm run maroni:verify
+npm run sdk:acquire && npm run sdk:verify
 ```
 
-Those commands prepare three pinned artifacts:
+Those commands prepare four pinned wallets and the SDK packages for the `remote` lane:
 
 - Temple `2.0.34` unpacked Chrome extension archive under `.artifacts/temple/`
 - Kukai source build from commit `1b79adc438dd4b54f1526c489fcd154e1302f802` under `.artifacts/kukai/`
 - Umami `2.3.8` Debian package `umami_2.3.8_amd64.deb` unpacked under `.artifacts/umami/unpacked/`
+- Maroni `0.1.0` Debian package built from commit `095405bcf773cbb3415eb6db9ce7f049f1a1a948`; the download needs an authenticated `gh`, or set `MARONI_DEB` to a local copy
+- 18 Taquito and 12 Beacon packages built from source under `.artifacts/remote-sdk/`, which takes several minutes
 
 For Tezbox sandbox runs, pull the pinned image once:
 
@@ -52,7 +56,7 @@ Keep at least 4 GiB free on the temporary workspace filesystem and the `reports/
 | --- | --- | --- | --- |
 | `stable` | `4.8.5-ecad` | `25.1.1` | Default lane |
 | `candidate` | `4.9.0-ecad` | `25.2.0` | Latest published npm release lane |
-| `remote` | `4.9.0-ecad` (built from `ecadlabs/beacon-sdk-taquito-patches@ffe3153e7b6464373e8676000582ea74a3f5a86d`) | `25.2.0` (built from `ecadlabs/taquito@d2cba65d6618bda6990e5e35ab986470840b53e5`) | Unreleased dApp-side patch lane. `sdk:acquire` builds all 18 Taquito and 12 Beacon packages from those commits and repacks them deterministically; every tarball is SHA-512-pinned in `fixtures/remote-sdk.json` and resolved via `file:.remote-sdk/*.tgz`. |
+| `remote` | `4.9.0-ecad` (built from `ecadlabs/beacon-sdk-taquito-patches@ffe3153e7b6464373e8676000582ea74a3f5a86d`) | `25.2.0` (built from `ecadlabs/taquito@d2cba65d6618bda6990e5e35ab986470840b53e5`) | Unreleased dApp-side patch lane. `sdk:acquire` builds all 18 Taquito and 12 Beacon packages from those commits and repacks them deterministically; every tarball is SHA-512-pinned in `fixtures/remote-sdk.json`. The lane installs the 10 Taquito and 8 Beacon packages its pages need via `file:.remote-sdk/*.tgz`; it does not load the other 12, so it cannot find regressions in them. Its pages bundle the SDK as built, while the other lanes defer unused Beacon transports (`scripts/lazy-beacon-transports.ts`). |
 | `historical` | `4.8.4-ecad` | `25.1.0` | Older baseline and disconnect reproducer |
 
 The root `package-lock.json` is the development installation. Runners copy runnable sources plus `consumers/<lane>/package.json` and `consumers/<lane>/package-lock.json` into an isolated temporary workspace, run `npm ci --ignore-scripts`, verify the installed dependency graph, build, run tests, and delete the workspace and browser profiles on exit.
@@ -66,9 +70,9 @@ To update a lane:
 
 To refresh the experimental `remote` lane pins:
 
-1. Update the full 40-character `commit` and the `version` of `taquito` or `beacon` in `fixtures/remote-sdk.json`. `ref` names the branch the commit was taken from. Add new packages to `packages`; list published packages in the `@taquito` scope that the monorepo does not build in `registryPackages`.
-2. Run `npm run sdk:acquire -- --allow-unpinned`. It checks out both commits in temporary folders, builds and deterministically repacks every package, removes the folders, and prints the replacement SHA-512 SRI hashes.
-3. Replace `taquito.tarballs` and `beacon.tarballs` in `fixtures/remote-sdk.json` with the printed SHA-512 hashes, and update any versioned tarball filenames in `consumers/remote/package.json` and `laneVersions.remote` in `scripts/consumer-workspace.ts`.
+1. Update the full 40-character `commit` and the `version` of `taquito` or `beacon` in `fixtures/remote-sdk.json`. `ref` names the branch the commit was taken from. Add new packages to `packages`; list published packages in the `@taquito` scope that the monorepo does not build in `registryPackages`. The build stops if these lists do not match the source tree.
+2. Run `npm run sdk:acquire -- --allow-unpinned`. It checks out both commits in temporary folders, builds and deterministically repacks every package, removes the folders, and prints both replacement `tarballs` maps. The old `tarballs` entries are ignored in this mode.
+3. Replace `taquito.tarballs` and `beacon.tarballs` in `fixtures/remote-sdk.json` with the printed maps. Update the tarball filenames and package list in `consumers/remote/package.json`, `laneVersions.remote` in `scripts/consumer-workspace.ts`, and the commits named in this file and in `README.md`.
 4. In a temporary copy of `consumers/remote` with the new tarballs in `.remote-sdk`, delete every `node_modules/@taquito/*` and `node_modules/@ecadlabs/beacon-*` entry from `package-lock.json`, then run `npm install --package-lock-only --ignore-scripts --no-audit --no-fund` with Node `24.22.1` and copy the lockfile back. Without the deletion npm keeps the old hashes, because the filenames do not change.
 5. Run `npm run sdk:verify && npm test && npm run consumer:check -- --lane remote`, then run `xvfb-run -a npm run maroni:lifecycle -- --lane remote`.
 
@@ -81,6 +85,7 @@ All real-wallet commands default to `--lane stable`. Pass `-- --lane candidate`,
 | Command | Scope | Prerequisites |
 | --- | --- | --- |
 | `npm run consumer:check -- --lane <lane>` | Isolated install, graph attestation, build, `npm test`, `verify:publication`, `verify:adapters`, `verify:umami` | Node `24.22.1`, Python 3 |
+| `npm run sdk:acquire && npm run sdk:verify` | Build the `remote` lane's SDK packages from the pinned commits and check every hash | Git, npm, Python 3 |
 | `npm run verify:runner` | Temple runner interruption and cleanup control | Node `24.22.1` |
 | `npm run verify:adapter-runner` | Adapter runner interruption and cleanup control | Node `24.22.1` |
 | `npm run verify:umami-cleanup` | Umami process and profile cleanup control | Node `24.22.1` |
@@ -98,12 +103,15 @@ All real-wallet commands default to `--lane stable`. Pass `-- --lane candidate`,
 | `xvfb-run -a npm run kukai:hosted` | Single-attempt compatibility check against `https://wallet.kukai.app` | Chromium, Xvfb |
 | `xvfb-run -a npm run kukai:tezbox` | Local Tezbox transfer check using the Kukai source variant | Kukai Tezbox variant, Chromium, Xvfb, Docker |
 | `xvfb-run -a npm run umami:diagnostics` | Three fresh-profile pinned Umami diagnostic lifecycle attempts | Umami artifact, Chromium, Xvfb |
+| `npm run maroni:acquire && npm run maroni:verify` | Download and check the pinned Maroni package | Authenticated `gh`, or `MARONI_DEB` |
+| `xvfb-run -a npm run maroni:lifecycle` | Three fresh-profile diagnostic Maroni attempts through the Umami adapter | Maroni artifact, Chromium, Xvfb |
+| `authbind --deep xvfb-run -a npm run maroni:tezbox` | Diagnostic local Tezbox transfer with Maroni | Maroni artifact, Chromium, Xvfb, Docker, `authbind`, `certutil` |
 | `npm run build && node --test tests/beacon-picker-images.browser.mjs` | On-demand Beacon picker image loading and Matrix P2P readiness check | Chromium |
 | `npm run build && npm run wire:measure` | Browser-to-preview TCP wire-byte benchmark for `/`, `/sandbox.html`, and `/shadownet.html` | Chromium |
 
 Each runner prints its report directory under `reports/`. That directory holds `result.json`, `installed-graph.json`, `source-files.json`, copied lane manifests, `playwright.json`, `artifacts/*/trace.zip`, and raw measurement files such as `measurement.json`, `sandbox.json`, `shadownet.json`, `requests.json`, `picker.json`, or `bounded-transfer.json`. Inspect a trace with `npx playwright show-trace <trace.zip>`.
 
-GitHub Actions in `.github/workflows/harness-checks.yml` runs `consumer:check` and `verify:runner` on `stable` and `candidate`. Green CI validates the test suite and formal checks, not wallet release readiness.
+GitHub Actions in `.github/workflows/harness-checks.yml` runs `consumer:check` and `verify:runner` on `stable` and `candidate`. A third job builds both SDKs from source with `sdk:acquire`, compares them with the pins, and runs `consumer:check` on `remote`. Green CI validates the test suite and formal checks, not wallet release readiness.
 
 ## Exit codes and statuses
 
@@ -122,7 +130,7 @@ Protocol and operation outcomes stay separate from health findings. An applied t
 
 ## Earlier wallet observations
 
-These observations came from Temple `2.0.34` on Ubuntu 24.04 with Node `24.22.1`. Only exact matches in `fixtures/ambient-baseline.json` can pass without failing a lifecycle run.
+These observations came from Temple `2.0.34` on Ubuntu 24.04 with Node `24.22.1`. Only exact matches in `fixtures/ambient-baseline.json` can pass without failing a lifecycle run. The `candidate` observations below were recorded with Beacon `4.9.0-ecad-beta.0` and Taquito `25.2.0-beta1`, before that lane moved to `4.9.0-ecad` and `25.2.0`.
 
 - Stable and historical lifecycle disconnect. All three attempts reached signing and rejection recovery, then hung on disconnect.
 - Candidate lifecycle disconnect. All three attempts completed disconnect and account absence after reload, while wallet health and signing-metadata findings kept the exit nonzero.

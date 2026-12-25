@@ -40,7 +40,7 @@ npm run consumer:check -- --lane remote
 
 ## How to run wallet workflows
 
-All wallet commands default to the `stable` lane. Append `-- --lane candidate`, `-- --lane remote`, or `-- --lane historical` to select another lane. `stable` and `candidate` are the release-gating consumer lanes; `remote` is an experimental patch-testing lane checked in CI (`Deterministic checks / remote`) using SHA-512-pinned tarballs (`file:.remote-sdk/*.tgz`) of all 18 Taquito and 12 Beacon packages. `npm run sdk:acquire` builds them from two exact source commits, so the lane depends on GitHub and npm but on no preview storage (see [the maintainer runbook](docs/verification.md) for the pin-refresh steps). Run real-wallet commands one at a time because they share public Beacon relays and RPC endpoints.
+All wallet commands default to the `stable` lane. Append `-- --lane candidate`, `-- --lane remote`, or `-- --lane historical` to select another lane. `stable` and `candidate` are the release-gating consumer lanes; `remote` is an experimental patch-testing lane checked in CI (`Deterministic checks / remote`) using SHA-512-pinned tarballs (`file:.remote-sdk/*.tgz`) of all 18 Taquito and 12 Beacon packages, of which the lane loads the 18 its pages need. `npm run sdk:acquire` builds them from two exact source commits, so the lane depends on GitHub and npm but on no preview storage (see [the maintainer runbook](docs/verification.md) for the pin-refresh steps). Run real-wallet commands one at a time because they share public Beacon relays and RPC endpoints.
 
 ### Temple
 

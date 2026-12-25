@@ -157,13 +157,15 @@ test('Umami released desktop permission, signing and disconnect',async ({},info)
     })
     const signedRequests:{id:string;signature:string;requestedPayload:string;signingType:unknown}[]=[]
     const signDialogTitle=/Sign Payload Request|Umami lifecycle test\/dApp Pairing Request/
+    // Maroni names the dApp in the dialog body, Umami in the title.
+    const signRequester=/Umami lifecycle test asks you to sign this payload|Umami lifecycle test\/dApp Pairing Request/
     async function approveSigning() {
       const dialog=umamiDialog(wallet.page,signDialogTitle)
       await expect(dialog).toBeHidden()
       const signed=await paced(async()=>{
         await log.during('signing-popup',async()=>{
           await invoke('sign')
-          await awaitWalletDialog('sign',dialog,signDialogTitle)
+          await awaitWalletDialog('sign',dialog,signRequester)
           await writeFile(info.outputPath('signing-ui.txt'),await dialog.ariaSnapshot())
         })
         await log.during('signing-unlock',async()=>{
@@ -207,7 +209,7 @@ test('Umami released desktop permission, signing and disconnect',async ({},info)
         await expect(dialog).toBeHidden()
         await invoke('sign')
         await activeSession.reject('sign',{
-          awaitDialog:(current:Locator)=>awaitWalletDialog('sign',current,signDialogTitle)
+          awaitDialog:(current:Locator)=>awaitWalletDialog('sign',current,signRequester)
         })
         await completed('sign','rejected','ABORTED_ERROR')
         await expect(dialog).toBeHidden()
