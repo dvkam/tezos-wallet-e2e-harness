@@ -34,8 +34,8 @@ export function parseRepeatCount(raw: string | undefined, fallback = 3): number 
 }
 export const sha256 = (data: string | Uint8Array) => createHash('sha256').update(data).digest('hex')
 
-// These directories contain the runnable harness. Never snapshot .env files, profiles or reports.
-const directories = ['src', 'e2e', 'lib', 'tests', 'scripts', 'public', 'fixtures', 'formal', 'consumers']
+// These directories contain the runnable harness and the docs its tests check. Never snapshot .env files, profiles or reports.
+const directories = ['src', 'e2e', 'lib', 'tests', 'scripts', 'public', 'fixtures', 'formal', 'consumers', 'docs']
 const rootFiles = ['index.html', 'sandbox.html', 'shadownet.html', 'requests.html', 'kukai-tezbox.html', 'desktop-tezbox.html', 'playwright.shadownet.config.ts', 'playwright.requests.config.ts', 'baseline.json', 'tsconfig.json', 'vite.config.ts', 'playwright.config.ts', 'playwright.sandbox.config.ts']
 
 async function filesBelow(directory: string, prefix = ''): Promise<string[]> {
