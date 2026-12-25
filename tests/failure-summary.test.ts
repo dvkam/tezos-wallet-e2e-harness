@@ -31,6 +31,10 @@ test('an error normalizes to the same text across attempts, colours, numbers and
   })
   assert.deepEqual(normalizeError(disconnectError(1)), first)
   assert.deepEqual(normalizeError(popupError), { head: 'Error: locator.click: Target page, context or browser has been closed', detail: [] })
+  // The onboarding poll that timed out in report temple-lifecycle-K5Sh0I.
+  assert.deepEqual(normalizeError('Error: ' + ansi('expect(') + 'received' + ansi(').') + 'toBe' + ansi('(') + 'expected' + ansi(') // Object.is equality') +
+    '\n\nExpected: \u001b[32mtrue\u001b[39m\nReceived: \u001b[31mfalse\u001b[39m\n\nCall Log:\n- Timeout 5000ms exceeded while waiting on the predicate'),
+    { head: 'Error: expect(received).toBe(expected) // Object.is equality', detail: ['Expected: true', 'Received: false'] })
   assert.equal(normalizeError('TimeoutError: page.waitForFunction: Timeout 20000ms exceeded.').head,
     'TimeoutError: page.waitForFunction: Timeout <n>ms exceeded.')
   assert.equal(normalizeError('Error: request 4eb1ed62-f796-be0b-8ac1-3a3ddc00142d to chrome-extension://hokgonglenoomhbplkjfolbonkamdacp/confirm.html failed for tz1VQA4RP4fLjEEMW2FR4pE9kAg5abb5h5GL').head,

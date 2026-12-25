@@ -72,9 +72,13 @@ export function normalizeError(text: string) {
   const detail: string[] = []
   for (const line of first < 0 ? [] : lines.slice(first + 1)) {
     if (/^\s*call log:/i.test(line)) break
-    // Changed lines of an assertion diff. Its two count headers say nothing about the failure.
+    // Changed lines of an assertion diff, or its expected and received values.
+    // The two count headers of a diff say nothing about the failure.
     const changed = /^([-+]) {2,}(\S.*)$/.exec(line)
-    if (changed && detail.length < 6) detail.push(changed[1] + ' ' + scrub(changed[2]!))
+    const value = /^(Expected|Received)(?: \w+)?: +(\S.*)$/.exec(line)
+    if (detail.length >= 6) continue
+    if (changed) detail.push(changed[1] + ' ' + scrub(changed[2]!))
+    else if (value) detail.push(value[1] + ': ' + scrub(value[2]!))
   }
   return { head, detail }
 }
