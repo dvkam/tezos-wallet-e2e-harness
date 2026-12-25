@@ -1,5 +1,6 @@
 import type { boundedTransferVerdict } from './bounded-transfer-verdict.ts'
 import type { ConsumerLane } from './consumer-workspace.ts'
+import type { RunSummary } from './failure-summary.ts'
 import type { kukaiHostedVerdict } from './kukai-hosted-verdict.ts'
 import type { kukaiTezboxVerdict } from './kukai-tezbox-verdict.ts'
 import type { kukaiVerdict } from './kukai-verdict.ts'
@@ -61,6 +62,7 @@ export type RunReport = {
   attempts?: unknown[]
   lifecycleAttempts?: unknown[]
   lifecycle?: LifecycleVerdict
+  summary?: RunSummary
   shadownet?: ReturnType<typeof shadownetVerdict>
   requests?: ReturnType<typeof requestsVerdict>
   boundedTransfer?: ReturnType<typeof boundedTransferVerdict>

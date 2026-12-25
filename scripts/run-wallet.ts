@@ -12,6 +12,7 @@ import { kukaiTezboxKind } from '../lib/kukai-tezbox.mjs'
 import { cleanupOwnedBrowsers } from './adapter-cleanup.ts'
 import { publishAdapterResult } from './adapter-publication.ts'
 import { parseRepeatCount, parseRunArgs, prepareWorkspace, sha256, type ConsumerLane } from './consumer-workspace.ts'
+import { describeSummary, summarizeAttempts } from './failure-summary.ts'
 import { openRunLog, runLogged, signalGroup, teeOutput } from './run-child.ts'
 import { runReportSchemaVersion, type RunReport, type RunStage, type RunStatus } from './run-report.ts'
 
@@ -354,6 +355,9 @@ export async function runWallet(argv: readonly string[]) {
         const module: typeof import('./umami-verdict.ts') = await import(verdictURL)
         report.lifecycle = module.umamiVerdict(report.attempts, stats, repeats)
       }
+      if (adapterWallet && report.lifecycle && 'findings' in report.lifecycle) {
+        report.summary = summarizeAttempts(adapterWallet, report.attempts, report.lifecycle.findings)
+      }
       if (!hosted) {
         report.artifactAfter = await verifyAdapterArtifact()
         if (JSON.stringify(report.artifact) !== JSON.stringify(report.artifactAfter)) {
@@ -396,6 +400,7 @@ export async function runWallet(argv: readonly string[]) {
           const { templeLifecycleReport }: typeof import('./lifecycle-verdict.ts') =
             await import(pathToFileURL(path.join(workspace, 'scripts/lifecycle-verdict.ts')).href)
           const lifecycle = report.lifecycle = templeLifecycleReport(attempts, report.stats, templeWallet?.sha256, repeats)
+          report.summary = summarizeAttempts('temple', attempts, lifecycle.findings)
           if (lifecycle.status === 'diagnostic-failed') {
             report.lifecycleEvidenceError = lifecycle.reasons.join('; ')
             if (!workflowError) workflowError = new Error(report.lifecycleEvidenceError)
@@ -526,6 +531,7 @@ export async function runWallet(argv: readonly string[]) {
     process.off('SIGTERM', interrupt)
     // Name what blocks a clean pass here, so the operator need not open the report for it.
     for (const reason of report.status === 'workflow-passed' ? [] : report.lifecycle?.reasons ?? []) complain('  ' + reason)
+    for (const line of report.summary ? describeSummary(report.summary) : []) say('  ' + line)
     say(report.status + ': ' + directory)
     log.close()
     process.stdout.off('error', ignoreClosedTerminal)
