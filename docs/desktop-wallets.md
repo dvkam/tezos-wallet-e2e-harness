@@ -110,6 +110,30 @@ The harness relies on the resolver rule only for the requests the wallet page ma
 
 On first start Amami restored two accounts for the public test mnemonic, the fixture address and its second derived address. The permission step selects the fixture address by typing it.
 
+## Why the Maroni profile uses locators and not `window.maroniApi`
+
+Decision: the harness keeps driving Maroni with Playwright role, label and test ID locators over CDP. It does not call `window.maroniApi`.
+
+What the API is, on the pinned build (probed over CDP on archive `4c7643e3…`, and read from source at `095405b`):
+
+- It exists. Its methods are `list`, `target`, `invoke`, `setValue`, `press`, `pressKey`, `pressGlobalKey`, `hover`, `scroll`, `setFiles`, `commands`, `dispatch`, `state` and `subscribe`.
+- `commands()` returns 12 commands: `nav.home`, `nav.tokens`, `nav.nfts`, `nav.activity`, `app.status`, `wallet.lock`, `receive.open`, `send.open`, `search.open`, `batch.open`, `activity.openExport` and `security.open`. Maroni's source says of them that none signs, sends, reveals a secret or changes a setting.
+- `state()` returns counters and flags. Before onboarding it returned `isOnboarded: false, accountCount: 0, vaultLocked: true`. After, `isOnboarded: true, accountCount: 2, vaultLocked: false`. `dispatch('app.status')` returned `screen: "home", isLocked: false, network: "mainnet", accountCount: 2`.
+- `list()` returns every interactive element on the page with a role, a label and an id. On the seed phrase screen it returned 20 controls.
+
+Why it does not replace the locators:
+
+1. **No command does what the workflows need.** Importing a seed phrase, allowing or closing a permission request, signing, closing a signing request and adding a network have no command. That is Maroni's design, so it will not change by accident.
+2. **Control ids are not addresses.** An id is `control-<random 128-bit value>-<n>`. The random part is new on every page load and `n` follows the order in which `list()` first saw the element. A driver cannot name a control ahead of time. It has to search `list()` by role and label, which are the same two keys a Playwright locator uses. The API adds a step and no stability.
+3. **The secret fields are not told apart.** `list()` reported the twelve seed phrase inputs as twelve controls with role `text` and the one label `Seed phrase word`. They can only be picked by position, as now.
+4. **`invoke` and `setValue` send synthetic events.** A person's click is a trusted browser event, and so is a Playwright click over CDP. `invoke` calls `element.click()` and dispatches untrusted events. An untrusted `invoke` of `Submit` did complete onboarding in the probe, so it works today, but Maroni reads `event.isTrusted` in several places (form controls, command confirmation, the idle lock), and Maroni's own end-to-end driver uses `target(id)` only to find an element and then clicks it with Playwright. A release gate should send the input a person sends. Playwright also refuses to click a control that is hidden, disabled or covered by another element. `invoke` checks that the control is enabled and not hidden, and not whether a person could reach it.
+5. **Amami has no such API.** One adapter drives both wallets through one mechanism. Using `maroniApi` would give Maroni a second mechanism that Amami cannot share, and a difference between the two wallets' results could then come from the driver.
+6. **It would put Maroni's automation layer inside the thing under test.** A bug in `maroniApi` would look like a wallet failure, and a real UI fault could be bypassed.
+
+What would change the decision: a command for each wallet-side step that goes through the same confirmation a person gives, or stable control names. Neither exists at `095405b`.
+
+`state()` is a sound way to observe the app without reading its text. The workflows do not need it today: they already wait on the wallet's own headings and on the dApp's results. `tests/desktop-wallets.test.ts` fails if the desktop wallet sources start calling `maroniApi`, so a change here has to be deliberate.
+
 ## What each wallet does when a request is closed
 
 Each pin declares this under `rejection`, with a link to the source lines. Every run checks the real wallet against the declaration and records the observed error code and account in `permissionRejectionContract`, `signingRejectionContract` and the Tezbox `rejection` record. The verdict fails if an observed code differs from the pin.
