@@ -5,7 +5,7 @@ import { once } from 'node:events'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { acquireRunLock, RunLockHeld, type RunLockHolder } from '../scripts/run-mutex.ts'
+import { acquireRunLock, RunLockHeld, RunLockOrphaned, runProcesses, type RunLockHolder } from '../scripts/run-mutex.ts'
 
 const run = (runId: string, target = 'lifecycle') =>
   ({ runId, target, lane: 'candidate', startedAt: '2026-12-25T08:00:00.000Z', directory: '/reports/temple-' + target + '-' + runId })
@@ -30,8 +30,11 @@ test('a second real-wallet run is refused with a message that names the holder',
   assert.throws(() => acquireRunLock(file, run('second', 'requests')), (error: unknown) => {
     assert.ok(error instanceof RunLockHeld)
     assert.deepEqual(error.holder, first.holder)
-    assert.equal(error.message, 'Another real-wallet run holds the run lock: lifecycle --lane candidate, run first, pid ' + process.pid +
-      ', started 2026-12-25T08:00:00.000Z, report /reports/temple-lifecycle-first. Wait for it to finish or stop it. Lock file: ' + file)
+    // The holder is named with its PID, its command and its age.
+    assert.match(error.message, new RegExp('^Another real-wallet run holds the run lock: lifecycle --lane candidate, run first, pid ' + process.pid +
+      ' \\(.*node.*, up \\d+ (s|min)\\), started 2026-12-25T08:00:00\\.000Z, report /reports/temple-lifecycle-first\\. ' +
+      'Wait for it to finish or stop it\\. Lock file: '))
+    assert.ok(error.message.endsWith(file))
     return true
   })
   // The refused run changed nothing.
@@ -60,6 +63,38 @@ test('a lock left by a dead run is taken over and the takeover is reported', () 
   assert.equal(JSON.parse(readFileSync(file, 'utf8')).runId, 'next')
   next.release()
 }))
+
+test('a dead runner whose processes still run keeps the lock, and they are named', async () => {
+  const directory = mkdtempSync(path.join(tmpdir(), 'run-mutex-orphan-'))
+  const file = path.join(directory, 'real-wallet.lock')
+  // What a killed runner leaves behind: a child that still carries the run ID in its environment.
+  const orphan = spawn(process.execPath, ['-e', "console.log('ready'); setInterval(() => {}, 1000)", 'orphaned-preview-server'],
+    { detached: true, stdio: ['ignore', 'pipe', 'ignore'], env: { ...process.env, WALLET_RUN_ID: 'dead-run' } })
+  try {
+    await once(orphan.stdout!, 'data')
+    acquireRunLock(file, run('probe')).release()
+    const stale = deadHolder(file)
+    assert.deepEqual(runProcesses('dead-run').map(item => item.pid), [orphan.pid])
+    assert.throws(() => acquireRunLock(file, run('next')), (error: unknown) => {
+      assert.ok(error instanceof RunLockOrphaned)
+      assert.deepEqual(error.processes.map(item => item.pid), [orphan.pid])
+      assert.match(error.message, new RegExp('^The run lock belongs to run dead-run \\(lifecycle --lane candidate, report /reports/temple-lifecycle-dead-run\\)\\. ' +
+        'Its runner, pid ' + stale.pid + ', is gone, but 1 of its processes still runs: pid ' + orphan.pid +
+        ' \\(.*orphaned-preview-server, up \\d+ s\\)\\. Stop them, then start again\\. Lock file: '))
+      return true
+    })
+    // Nothing was taken over.
+    assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), stale)
+    process.kill(-orphan.pid!, 'SIGKILL')
+    await once(orphan, 'close')
+    const next = acquireRunLock(file, run('next'))
+    assert.deepEqual(next.replaced, stale)
+    next.release()
+  } finally {
+    try { process.kill(-orphan.pid!, 'SIGKILL') } catch { /* already gone */ }
+    rmSync(directory, { recursive: true, force: true })
+  }
+})
 
 test('a live process that reused the PID of a dead holder does not keep the lock', () => withLock(file => {
   acquireRunLock(file, run('probe')).release()

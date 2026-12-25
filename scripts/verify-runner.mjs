@@ -29,8 +29,10 @@ const env = { ...process.env, WALLET_RUN_LOCK: lockFile }
   assert.ok(directory, refusedOutput)
   const report = JSON.parse(await readFile(path.join(directory, 'result.json'), 'utf8'))
   assert.equal(report.status, 'failed')
-  assert.equal(report.error, 'RunLockHeld: Another real-wallet run holds the run lock: temple lifecycle --lane candidate, run verify-runner-holder, pid ' +
-    process.pid + ', started ' + holder.holder.startedAt + ', report ' + sentinel + '. Wait for it to finish or stop it. Lock file: ' + lockFile)
+  assert.ok(report.error.startsWith('RunLockHeld: Another real-wallet run holds the run lock: temple lifecycle --lane candidate, run verify-runner-holder, pid ' +
+    process.pid + ' ('), report.error)
+  assert.match(report.error, /verify-runner\.mjs, up \d+ (s|min)\)/)
+  assert.ok(report.error.endsWith(', started ' + holder.holder.startedAt + ', report ' + sentinel + '. Wait for it to finish or stop it. Lock file: ' + lockFile), report.error)
   assert.deepEqual(report.stages, [])
   assert.equal(report.temporaryWorkspace, undefined)
   await assert.rejects(stat(path.join(directory, 'profiles')), { code: 'ENOENT' })

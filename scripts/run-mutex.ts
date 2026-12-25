@@ -1,7 +1,8 @@
 import { randomBytes } from 'node:crypto'
-import { linkSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { linkSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 // One real-wallet run at a time on a machine. Such runs share public relays, RPC endpoints and
 // wallet services, so a second run can make the first one fail for reasons no report explains.
@@ -16,14 +17,64 @@ export type RunLockHolder = {
   host: string
 }
 
+export type RunProcess = { pid: number; command: string; ageSeconds?: number }
+
+// What a person needs to find a process: its PID, its command and how long it has been running.
+export function describeProcess(pid: number): RunProcess {
+  let command = ''
+  let ageSeconds: number | undefined
+  try {
+    command = readFileSync('/proc/' + pid + '/cmdline', 'utf8').split('\0').join(' ').trim().slice(0, 160)
+    const ticks = Number(startTicks(pid))
+    const uptime = Number(readFileSync('/proc/uptime', 'utf8').split(' ')[0])
+    // Linux reports start times in clock ticks, 100 per second on every supported platform.
+    if (Number.isFinite(ticks) && Number.isFinite(uptime)) ageSeconds = Math.max(0, Math.round(uptime - ticks / 100))
+  } catch { /* the process is gone or belongs to another user */ }
+  return { pid, command, ...(ageSeconds === undefined ? {} : { ageSeconds }) }
+}
+const age = (seconds: number | undefined) => seconds === undefined ? '' : ', up ' + (seconds < 120 ? seconds + ' s' : Math.round(seconds / 60) + ' min')
+const named = (item: RunProcess) => 'pid ' + item.pid + ' (' + (item.command || 'command unknown') + age(item.ageSeconds) + ')'
+
+// Every process the runner starts carries its run ID in the environment. Those that outlive
+// the runner still carry it: a browser, a desktop wallet, a preview server.
+export function runProcesses(runId: string): RunProcess[] {
+  const needle = Buffer.from('WALLET_RUN_ID=' + runId + '\0')
+  const found: RunProcess[] = []
+  let names: string[]
+  try { names = readdirSync('/proc') } catch { return found }
+  for (const name of names) {
+    if (!/^\d+$/.test(name) || Number(name) === process.pid) continue
+    try {
+      const environment = readFileSync('/proc/' + name + '/environ')
+      if (Buffer.concat([environment, Buffer.from('\0')]).includes(needle)) found.push(describeProcess(Number(name)))
+    } catch { /* gone, or not ours to read */ }
+  }
+  return found
+}
+
 export class RunLockHeld extends Error {
   holder: RunLockHolder
   constructor(file: string, holder: RunLockHolder) {
     super('Another real-wallet run holds the run lock: ' + holder.target + ' --lane ' + holder.lane + ', run ' + holder.runId +
-      ', pid ' + holder.pid + ', started ' + holder.startedAt + ', report ' + holder.directory +
+      ', ' + named(describeProcess(holder.pid)) + ', started ' + holder.startedAt + ', report ' + holder.directory +
       '. Wait for it to finish or stop it. Lock file: ' + file)
     this.name = 'RunLockHeld'
     this.holder = holder
+  }
+}
+
+// The runner is gone but processes it started are still running. They may still use the shared
+// services, so the lock is not taken over. The message names them instead of leaving a silent wait.
+export class RunLockOrphaned extends Error {
+  holder: RunLockHolder
+  processes: RunProcess[]
+  constructor(file: string, holder: RunLockHolder, processes: RunProcess[]) {
+    super('The run lock belongs to run ' + holder.runId + ' (' + holder.target + ' --lane ' + holder.lane + ', report ' + holder.directory +
+      '). Its runner, pid ' + holder.pid + ', is gone, but ' + processes.length + ' of its processes still ' +
+      (processes.length === 1 ? 'runs' : 'run') + ': ' + processes.map(named).join('; ') + '. Stop them, then start again. Lock file: ' + file)
+    this.name = 'RunLockOrphaned'
+    this.holder = holder
+    this.processes = processes
   }
 }
 
@@ -79,6 +130,13 @@ function link(staged: string, target: string) {
   }
 }
 
+// A live holder keeps the lock. So does a dead one whose processes are still running.
+function refuse(file: string, holder: RunLockHolder) {
+  if (alive(holder)) throw new RunLockHeld(file, holder)
+  const left = runProcesses(holder.runId)
+  if (left.length) throw new RunLockOrphaned(file, holder, left)
+}
+
 const pause = (milliseconds: number) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, milliseconds) }
 
 export function acquireRunLock(file: string, run: Pick<RunLockHolder, 'runId' | 'target' | 'lane' | 'startedAt' | 'directory'>) {
@@ -100,7 +158,7 @@ export function acquireRunLock(file: string, run: Pick<RunLockHolder, 'runId' | 
       if (link(staged, file)) return held()
       const current = read(file)
       if (current === undefined) continue
-      if (alive(current)) throw new RunLockHeld(file, current)
+      refuse(file, current)
       // The holder is gone. Only one run may remove its lock, or two could remove each other's.
       if (!link(staged, takeover)) {
         const other = read(takeover)
@@ -112,7 +170,7 @@ export function acquireRunLock(file: string, run: Pick<RunLockHolder, 'runId' | 
       }
       try {
         const again = read(file)
-        if (again !== undefined && alive(again)) throw new RunLockHeld(file, again)
+        if (again !== undefined) refuse(file, again)
         rmSync(file, { force: true })
         if (link(staged, file)) return held(again ?? current)
       } finally {
@@ -122,5 +180,24 @@ export function acquireRunLock(file: string, run: Pick<RunLockHolder, 'runId' | 
     throw new Error('Could not take the run lock at ' + file)
   } finally {
     rmSync(staged, { force: true })
+  }
+}
+
+// node scripts/run-mutex.ts [lock file]: who holds the run lock, and is anything of that run still alive?
+function isMainModule() {
+  try { return Boolean(process.argv[1]) && realpathSync(process.argv[1]!) === realpathSync(fileURLToPath(import.meta.url)) }
+  catch { return false }
+}
+if (isMainModule()) {
+  const file = process.argv[2] ? path.resolve(process.argv[2]) : defaultRunLock()
+  try {
+    const holder = read(file)
+    console.log(JSON.stringify(holder === undefined ? { file, state: 'free' } : {
+      file, state: alive(holder) ? 'held' : runProcesses(holder.runId).length ? 'orphaned' : 'stale',
+      holder, runner: alive(holder) ? describeProcess(holder.pid) : null, processes: runProcesses(holder.runId)
+    }, null, 2))
+  } catch (error) {
+    console.error(String(error))
+    process.exitCode = 2
   }
 }
