@@ -39,7 +39,7 @@ Those commands prepare four pinned wallets and the SDK packages for the `remote`
 - Temple `2.0.34` unpacked Chrome extension archive under `.artifacts/temple/`
 - Kukai source build from commit `1b79adc438dd4b54f1526c489fcd154e1302f802` under `.artifacts/kukai/`
 - Umami `2.3.8` Debian package `umami_2.3.8_amd64.deb` unpacked under `.artifacts/umami/unpacked/`
-- Maroni `0.1.0` Debian package built from commit `095405bcf773cbb3415eb6db9ce7f049f1a1a948`; the download needs an authenticated `gh`, or set `MARONI_DEB` to a local copy
+- Maroni `0.1.0` Debian package built from commit `095405bcf773cbb3415eb6db9ce7f049f1a1a948`, from its [test-build prerelease](https://github.com/dvkam/maroni/releases/tag/test-build-095405b)
 - 18 Taquito and 12 Beacon packages built from source under `.artifacts/remote-sdk/`, which takes several minutes
 
 For Tezbox sandbox runs, pull the pinned image once:
@@ -80,7 +80,7 @@ If you edit files covered by `formal/coverage.json`, namely `scripts/consumer-gr
 
 ## Workflows
 
-All real-wallet commands default to `--lane stable`. Pass `-- --lane candidate`, `-- --lane remote`, or `-- --lane historical` to select another lane. Run real-wallet commands sequentially with zero retries. Note that `maroni:lifecycle` and `maroni:tezbox` are currently diagnostic Umami-adapter runs (`wallet: "umami"`, `qualifiesPublished: false`) against a pinned Maroni `095405b` build whose embedded wallet dependencies are published npm releases (`@ecadlabs/beacon-wallet@4.9.0-ecad`, `@taquito/*@25.2.0`); the GitHub Actions `.deb` artifact requires authenticated `gh` CLI and expires after 7 days (`2027-01-01`), so keep a local copy and pass `MARONI_DEB` once expired.
+All real-wallet commands default to `--lane stable`. Pass `-- --lane candidate`, `-- --lane remote`, or `-- --lane historical` to select another lane. Run real-wallet commands sequentially with zero retries. Note that `maroni:lifecycle` and `maroni:tezbox` are currently diagnostic Umami-adapter runs (`wallet: "umami"`, `qualifiesPublished: false`) against a pinned Maroni `095405b` build whose embedded wallet dependencies are published npm releases (`@ecadlabs/beacon-wallet@4.9.0-ecad`, `@taquito/*@25.2.0`).
 
 | Command | Scope | Prerequisites |
 | --- | --- | --- |
@@ -103,7 +103,7 @@ All real-wallet commands default to `--lane stable`. Pass `-- --lane candidate`,
 | `xvfb-run -a npm run kukai:hosted` | Single-attempt compatibility check against `https://wallet.kukai.app` | Chromium, Xvfb |
 | `xvfb-run -a npm run kukai:tezbox` | Local Tezbox transfer check using the Kukai source variant | Kukai Tezbox variant, Chromium, Xvfb, Docker |
 | `xvfb-run -a npm run umami:diagnostics` | Three fresh-profile pinned Umami diagnostic lifecycle attempts | Umami artifact, Chromium, Xvfb |
-| `npm run maroni:acquire && npm run maroni:verify` | Download and check the pinned Maroni package | Authenticated `gh`, or `MARONI_DEB` |
+| `npm run maroni:acquire && npm run maroni:verify` | Download and check the pinned Maroni package | Network access, or `MARONI_DEB` |
 | `xvfb-run -a npm run maroni:lifecycle` | Three fresh-profile diagnostic Maroni attempts through the Umami adapter | Maroni artifact, Chromium, Xvfb |
 | `authbind --deep xvfb-run -a npm run maroni:tezbox` | Diagnostic local Tezbox transfer with Maroni | Maroni artifact, Chromium, Xvfb, Docker, `authbind`, `certutil` |
 | `npm run build && node --test tests/beacon-picker-images.browser.mjs` | On-demand Beacon picker image loading and Matrix P2P readiness check | Chromium |

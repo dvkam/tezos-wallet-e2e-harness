@@ -17,7 +17,6 @@ Some workflows require extra tools:
 
 - Local Tezbox chain runs need Docker and the pinned Tezbox image `ghcr.io/tez-capital/tezbox:tezos-v25.2@sha256:02896feb500cd5383bb9985d6812db579aebf13bace2f78a5f97a8866efe3caf`.
 - Building Kukai from source needs Node `22.23.4`.
-- Downloading the pinned Maroni GitHub Actions artifact with `npm run maroni:acquire` needs authenticated GitHub CLI (`gh`), unless `MARONI_DEB` points to a local copy of the verified `.deb`.
 
 ## Quick start
 
@@ -131,15 +130,13 @@ All wallet commands default to the `stable` lane. Append `-- --lane candidate`, 
 
 ### Maroni (diagnostic Umami-adapter runs and legacy Umami)
 
-1. Acquire and verify the pinned Maroni `0.1.0` Linux amd64 package from [Maroni's desktop-deb workflow](https://github.com/dvkam/maroni/actions/runs/51747385570) (or point `MARONI_DEB` at a local copy of the pinned `.deb`):
+1. Acquire and verify the pinned Maroni `0.1.0` Linux amd64 package from [Maroni's test-build prerelease](https://github.com/dvkam/maroni/releases/tag/test-build-095405b) (or point `MARONI_DEB` at a local copy of the pinned `.deb`):
 
    ```sh
    npm run maroni:acquire && npm run maroni:verify
    ```
 
-   [The Maroni pin](fixtures/maroni-fork.json) records the source commit (`095405bcf773cbb3415eb6db9ce7f049f1a1a948`), archive SHA-256, executable, Actions run/artifact metadata, and Octez relay hosts.
-
-   **Artifact expiry warning:** `dvkam/maroni` does not publish GitHub Releases yet. `npm run maroni:acquire` downloads a 7-day GitHub Actions artifact using authenticated `gh` CLI (it expires on `2027-01-01`). Keep a local copy of the verified `maroni_0.1.0_amd64.deb` and pass `MARONI_DEB=/path/to/maroni_0.1.0_amd64.deb` once the Actions artifact expires.
+   [The Maroni pin](fixtures/maroni-fork.json) records the source commit (`095405bcf773cbb3415eb6db9ce7f049f1a1a948`), archive SHA-256, download URL, executable, and Octez relay hosts.
 
 2. Run the diagnostic Maroni lifecycle (pass `--repeats N` to run repeated simulations, and `--lane remote` to test unreleased dApp-side Taquito and Beacon SDK patches):
 
