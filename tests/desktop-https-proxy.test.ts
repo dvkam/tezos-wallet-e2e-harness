@@ -5,7 +5,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
-import { desktopTezboxRpc, tezboxTlsPort } from '../lib/desktop-tezbox.ts'
+import { desktopTezboxRpc, tezboxTlsHost } from '../lib/desktop-tezbox.ts'
 import { desktopWalletNames } from '../lib/desktop-wallets.ts'
 import { createTezboxProxy } from '../e2e/tezbox.ts'
 import { startTezboxHttpsProxy } from '../e2e/desktop/https-proxy.ts'
@@ -14,11 +14,9 @@ import { sandboxChain } from '../src/sandbox-chain.ts'
 
 for (const wallet of desktopWalletNames) test(wallet + ' HTTPS requires its run CA, proxies only its own Tezbox path and gates injection', async () => {
   const other = desktopWalletNames.find(name => name !== wallet)
-  assert.equal(tezboxTlsPort, 443)
-  assert.equal(new URL(desktopTezboxRpc(wallet)).port, '')
-  assert.equal(new URL(desktopTezboxRpc(wallet)).pathname, '/' + wallet)
-  const driver = await readFile(new URL('../e2e/desktop/driver.ts', import.meta.url), 'utf8')
-  assert.doesNotMatch(driver, /ignore-certificate-errors|allow-insecure-localhost|setCertificateVerifyProc|['"]certificate-error['"]/)
+  // The URL typed into the wallet's network form is HTTPS on the default port, with no port in it.
+  const rpc = new URL(desktopTezboxRpc(wallet))
+  assert.deepEqual([rpc.protocol, rpc.hostname, rpc.port, rpc.pathname], ['https:', tezboxTlsHost, '', '/' + wallet])
   const root = await mkdtemp(path.join(tmpdir(), 'test-desktop-https-'))
   const upstream = createServer((req, res) => res.end(JSON.stringify(req.url)))
   const listen = async (server: typeof upstream) => {
@@ -36,8 +34,11 @@ for (const wallet of desktopWalletNames) test(wallet + ' HTTPS requires its run 
       if (path.endsWith('/balance')) return '12345'
       return { level_info: { level: 23, cycle: 1 } }
     }, address)
-    const tls = await startTezboxHttpsProxy(wallet, root, 'http://127.0.0.1:' + await listen(proxy), 0, indexer)
+    const tls = await startTezboxHttpsProxy(wallet, root, 'http://127.0.0.1:' + await listen(proxy), indexer)
     try {
+      // The proxy takes whatever free port the system gives it. That is never a privileged port.
+      assert.ok(tls.port >= 1024 && tls.port <= 65535, 'unprivileged proxy port, got ' + tls.port)
+      assert.equal(tls.host, tezboxTlsHost)
       const ca = await readFile(tls.ca)
       const get = (path: string, method = 'GET', trusted = true, servername = tls.host) =>
         new Promise<[number | undefined, string]>((resolve, reject) => {
@@ -84,4 +85,19 @@ for (const wallet of desktopWalletNames) test(wallet + ' HTTPS requires its run 
     upstream.close()
     await rm(root, { recursive: true, force: true })
   }
+})
+
+test('the wallet reaches the proxy through a resolver rule that carries the port, with certificate checks on', async () => {
+  const sources = Object.fromEntries(await Promise.all(
+    ['driver.ts', 'https-proxy.ts', 'tezbox-transfer.ts', 'lifecycle.ts', 'profiles.ts', '../adapters/desktop-adapter.ts'].map(async name =>
+      [name, await readFile(new URL('../e2e/desktop/' + name, import.meta.url), 'utf8')] as const)))
+  const driver = sources['driver.ts']!
+  assert.match(driver, /'--host-resolver-rules=MAP ' \+ tls\.host \+ ' 127\.0\.0\.1:' \+ tls\.port/)
+  assert.match(driver, /tls\.port < 1024/)
+  // The run CA is added to a profile-local NSS store. Nothing turns verification off or accepts another certificate.
+  assert.match(driver, /certutil', \['-A', '-d', nss, '-n', 'Tezbox run CA', '-t', 'C,,', '-i', tls\.ca\]/)
+  const disabled = /ignore-certificate-errors|allow-insecure-localhost|allow-running-insecure-content|disable-web-security|setCertificateVerifyProc|['"]certificate-error['"]|NODE_TLS_REJECT_UNAUTHORIZED|rejectUnauthorized|ignoreHTTPSErrors|--ignore-urlfetcher-cert-requests/
+  for (const [name, source] of Object.entries(sources)) assert.doesNotMatch(source, disabled, name)
+  // Nothing in the desktop wallet path asks for a privileged port or for authbind.
+  for (const [name, source] of Object.entries(sources)) assert.doesNotMatch(source, /authbind|listen\(443|:443\b/, name)
 })

@@ -4,11 +4,11 @@ import { request } from 'node:http'
 import { createServer } from 'node:https'
 import path from 'node:path'
 import { promisify } from 'node:util'
-import { tezboxTlsHost, tezboxTlsPort } from '../../lib/desktop-tezbox.ts'
+import { tezboxTlsHost } from '../../lib/desktop-tezbox.ts'
 import type { DesktopWalletName } from '../../lib/desktop-wallets.ts'
 
 export async function startTezboxHttpsProxy(
-  wallet: DesktopWalletName, profileRoot: string, upstreamOrigin: string, port: number = tezboxTlsPort,
+  wallet: DesktopWalletName, profileRoot: string, upstreamOrigin: string,
   indexer?: (url: URL) => Promise<unknown[] | undefined>
 ) {
   const upstream = new URL(upstreamOrigin)
@@ -75,16 +75,14 @@ export async function startTezboxHttpsProxy(
     })
     await new Promise<void>((resolve, reject) => {
       proxy.once('error', reject)
-      proxy.listen(port, '127.0.0.1', resolve)
+      // Port 0 asks the system for a free unprivileged port.
+      proxy.listen(0, '127.0.0.1', resolve)
     })
     const address = proxy.address()
     if (!address || typeof address === 'string') throw new Error('Tezbox HTTPS proxy has no TCP address')
     return { ca, port: address.port, host: tezboxTlsHost, close }
   } catch (error) {
     await close()
-    if (error instanceof Error && 'code' in error && error.code === 'EACCES') {
-      throw new Error('Binding 127.0.0.1:443 requires permission. See the desktop wallet Tezbox instructions.', { cause: error })
-    }
     throw error
   }
 }
