@@ -6,6 +6,7 @@ import { laneVersions } from './consumer-workspace.ts'
 //   node scripts/run-temple.ts wire --lane candidate          install the lane, build, measure and check
 //   node scripts/wire-budget.ts check <lane> [measurement]    check a saved measurement, or one on standard input
 //   node scripts/wire-budget.ts record <lane> <measurement> [headroom percent]   print a lane entry for fixtures/wire-budget.json
+// check and record refuse a saved run of another lane.
 
 type RouteBudget = { recordedBytes: number; budgetBytes: number }
 type LaneBudget = { recordedAt: string; harnessCommit: string; headroomPercent?: number; routes: Record<string, RouteBudget> }
@@ -45,6 +46,13 @@ export function parseWireBudget(input: unknown): WireBudget {
     lanes[name] = value as LaneBudget
   }
   return { schemaVersion: 1, lanes }
+}
+
+// The measurement in a file saved by "run", or a bare measurement. A file that names its lane is only good for that lane.
+export function savedMeasurement(input: unknown, lane: string) {
+  const saved = record(input)
+  if (saved.lane !== undefined && saved.lane !== lane) throw new Error('This measurement is from the ' + String(saved.lane) + ' lane, not ' + lane)
+  return saved.measurement ?? input
 }
 
 function totals(measurement: unknown) {
@@ -147,14 +155,14 @@ if (isMainModule()) {
       if (result.status !== 'within-budget') process.exitCode = 1
     } else if (command === 'check') {
       const saved = JSON.parse(readFileSync(file ?? 0, 'utf8'))
-      const result = compareWireBudget(recordedBudget(), lane, saved.measurement ?? saved)
+      const result = compareWireBudget(recordedBudget(), lane, savedMeasurement(saved, lane))
       console.log(describeWire(result).join('\n'))
       if (result.status !== 'within-budget') process.exitCode = 1
     } else if (command === 'record' && file) {
       const saved = JSON.parse(readFileSync(file, 'utf8'))
       const harnessCommit = process.env.WIRE_HARNESS_COMMIT ?? ''
       if (!/^[a-f0-9]{40}$/.test(harnessCommit)) throw new Error('Set WIRE_HARNESS_COMMIT to the commit that produced the measurement')
-      console.log(JSON.stringify({ [lane]: recordWireBudget(saved.measurement ?? saved, {
+      console.log(JSON.stringify({ [lane]: recordWireBudget(savedMeasurement(saved, lane), {
         harnessCommit, recordedAt: new Date().toISOString().slice(0, 10), headroomPercent: extra === undefined ? 2 : Number(extra)
       }) }, null, 2))
     } else {

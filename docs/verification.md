@@ -164,7 +164,7 @@ WIRE_HARNESS_COMMIT=$(git rev-parse HEAD) node scripts/wire-budget.ts record can
 node scripts/wire-budget.ts check candidate reports/temple-wire-EXAMPLE/wire.json
 ```
 
-A budget below its own recording is rejected. The `remote` lane has no budget yet.
+Both commands refuse a `wire.json` from another lane. A budget below its own recording is rejected. The `remote` lane has no budget yet.
 
 ## Exit codes and statuses
 

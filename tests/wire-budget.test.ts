@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
 import { test } from 'node:test'
-import { compareWireBudget, describeWire, parseWireBudget, recordWireBudget } from '../scripts/wire-budget.ts'
+import { compareWireBudget, describeWire, parseWireBudget, recordWireBudget, savedMeasurement } from '../scripts/wire-budget.ts'
 import recorded from '../fixtures/wire-budget.json' with { type: 'json' }
 
 const load = (path: string, totalBytes: number) => ({ path, sentBytes: 1000, receivedBytes: totalBytes - 1000, totalBytes, requests: [] })
@@ -54,6 +58,37 @@ test('one byte over a budget fails and names the route', () => {
   assert.equal(result.routes[0]!.headroomBytes, -1)
   assert.deepEqual(result.reasons, ['/ is 1 bytes over its budget of 388000'])
   assert.equal(describeWire(result)[0], 'Wire bytes, candidate lane: over budget')
+})
+
+test('a saved run is only good for its own lane', () => {
+  const saved = { lane: 'stable', status: 'within-budget', measurement: measurement(1, 2, 3) }
+  assert.equal(savedMeasurement(saved, 'stable'), saved.measurement)
+  assert.throws(() => savedMeasurement(saved, 'candidate'), /from the stable lane, not candidate/)
+  assert.equal(savedMeasurement(saved.measurement, 'candidate'), saved.measurement)
+})
+
+test('check and record refuse a saved run of another lane on the command line', () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'wire-budget-'))
+  try {
+    const file = path.join(root, 'wire.json')
+    const loads = Object.entries(recorded.lanes.stable.routes).map(([route, { recordedBytes }]) => load(route, recordedBytes))
+    const cli = (command: string, lane: string, saved: unknown) => {
+      writeFileSync(file, JSON.stringify(saved))
+      return spawnSync(process.execPath, ['scripts/wire-budget.ts', command, lane, file],
+        { encoding: 'utf8', env: { ...process.env, WIRE_HARNESS_COMMIT: 'a'.repeat(40) } })
+    }
+    const saved = { lane: 'stable', measurement: { loads } }
+    for (const command of ['check', 'record']) {
+      assert.equal(cli(command, 'stable', saved).status, 0, command)
+      const other = cli(command, 'candidate', saved)
+      assert.deepEqual([other.status, other.stdout], [2, ''], command)
+      assert.match(other.stderr, /from the stable lane, not candidate/)
+    }
+    // A bare measurement names no lane.
+    assert.equal(cli('record', 'candidate', saved.measurement).status, 0)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
 })
 
 test('a lane or route without a recorded budget cannot pass, and neither can a missing measurement', () => {
