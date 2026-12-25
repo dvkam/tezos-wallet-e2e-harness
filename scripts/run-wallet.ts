@@ -14,6 +14,7 @@ import { publishAdapterResult } from './adapter-publication.ts'
 import { parseRepeatCount, parseRunArgs, prepareWorkspace, sha256, type ConsumerLane } from './consumer-workspace.ts'
 import { describeSummary, summarizeAttempts } from './failure-summary.ts'
 import { openRunLog, runLogged, signalGroup, teeOutput } from './run-child.ts'
+import { removeOwnedContainers } from './sandbox-cleanup.ts'
 import { acquireRunLock, defaultRunLock, describeRunProcess, needsRunLock, runProcesses } from './run-mutex.ts'
 import { runReportSchemaVersion, type RunReport, type RunStage, type RunStatus } from './run-report.ts'
 
@@ -501,10 +502,7 @@ export async function runWallet(argv: readonly string[]) {
     }
     if (sandboxAttempted && sandboxRun) {
       try {
-        const docker = (...args: string[]) => promisify(execFile)('docker', args, { timeout: 10_000 })
-        const { stdout } = await docker('ps', '-aq', '--filter', 'label=tezos-wallet-e2e.run=' + sandboxRun)
-        const ids = stdout.trim().split(/\s+/).filter(Boolean)
-        if (ids.length) await docker('rm', '-f', ...ids)
+        report.sandboxCleanup = await removeOwnedContainers(sandboxRun)
       } catch (error) {
         report.sandboxCleanupError = String(error)
         report.status = 'failed'
