@@ -91,4 +91,6 @@ and hosted Kukai do not use this policy.
   with Taquito `d2cba65d6618bda6990e5e35ab986470840b53e5` and Beacon
   `ffe3153e7b6464373e8676000582ea74a3f5a86d`. Every attempt passed all nine
   steps with zero protocol, dApp, wallet request-handling, or ambient findings,
-  so the rules list is empty. [Debian workflow run](https://github.com/dvkam/maroni/actions/runs/51747385570)
+  so the rules list is empty. That run still used the build-time rewrites of the
+  SDK. Run `maroni-lifecycle-XLrJvR` repeated it on the same commits with the SDK
+  bundled as built, with the same result. [Debian workflow run](https://github.com/dvkam/maroni/actions/runs/51747385570)
