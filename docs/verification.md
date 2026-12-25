@@ -106,7 +106,8 @@ All real-wallet commands default to `--lane stable`. Pass `-- --lane candidate`,
 | `npm run amami:acquire && npm run amami:verify` | Download and check the pinned Amami package | Network access, or `AMAMI_DEB` |
 | `xvfb-run -a npm run maroni:lifecycle` | Three fresh-profile pinned Maroni lifecycle attempts | Maroni artifact, Chromium, Xvfb |
 | `xvfb-run -a npm run amami:lifecycle` | Three fresh-profile pinned Amami lifecycle attempts | Amami artifact, Chromium, Xvfb |
-| `authbind --deep xvfb-run -a npm run maroni:tezbox` | Local Tezbox transfer with Maroni | Maroni artifact, Chromium, Xvfb, Docker, `authbind`, `certutil` |
+| `xvfb-run -a npm run maroni:tezbox` | Local Tezbox transfer with Maroni, through an HTTPS proxy on a free loopback port | Maroni artifact, Chromium, Xvfb, Docker, OpenSSL 3, `certutil` |
+| `xvfb-run -a npm run amami:tezbox` | Local Tezbox transfer with Amami, through the same proxy | Amami artifact, Chromium, Xvfb, Docker, OpenSSL 3, `certutil` |
 | `npm run build && node --test tests/beacon-picker-images.browser.mjs` | On-demand Beacon picker image loading and Matrix P2P readiness check. It does not apply to a `remote` build, which keeps the images inline | Chromium |
 | `node scripts/verify-interruption.mjs browser temple lifecycle --lane candidate` | Interrupt a real run while its browser is open and prove that no owned process, profile, workspace or run lock is left. `tezbox temple network` covers the container, `electron adapter maroni` the desktop wallet | Wallet artifact, Chromium, Xvfb, Docker for `tezbox` |
 | `node --test tests/confirm-click.browser.ts` | Confirmation click when the wallet window closes during the click, with controls for a window that closes too early or stays open | Chromium |
@@ -150,7 +151,7 @@ The lock file holds the run ID, target, lane, start time, report directory, PID 
 
 A run that ends while one of its processes is still running lists it in `survivingProcesses` in `result.json` and prints it.
 
-Ports: the runner serves the built app on a free port. A Playwright run started without the runner now does the same. The Tezbox proxy and the published Tezbox RPC port are free ports too. Two fixed ports remain. The Kukai Tezbox variant has `http://127.0.0.1:18732` compiled into the wallet build, so that port is part of the variant's identity. The Maroni and Amami Tezbox proxy needs port 443 because the wallet's network form takes no port.
+Ports: the runner serves the built app on a free port. A Playwright run started without the runner now does the same. The Tezbox proxy and the published Tezbox RPC port are free ports too. One fixed port remains. The Kukai Tezbox variant has `http://127.0.0.1:18732` compiled into the wallet build, so that port is part of the variant's identity. The Maroni and Amami HTTPS proxy takes a free port too: the wallet is given a URL with no port and Chromium's resolver rule sends the host name to the proxy's port.
 
 ## Wire budget
 

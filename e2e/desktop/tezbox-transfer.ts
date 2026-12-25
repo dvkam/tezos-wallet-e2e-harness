@@ -7,7 +7,7 @@ import { generateMnemonic } from '@scure/bip39'
 import { wordlist } from '@scure/bip39/wordlists/english.js'
 import { InMemorySigner } from '@taquito/signer'
 import { z } from 'zod'
-import { desktopTezboxNetwork, desktopTezboxRpc, tezboxTlsHost, tezboxTlsPort } from '../../lib/desktop-tezbox.ts'
+import { desktopTezboxNetwork, desktopTezboxRpc, tezboxTlsHost } from '../../lib/desktop-tezbox.ts'
 import { desktopWalletLabels, type DesktopWalletName } from '../../lib/desktop-wallets.ts'
 import { desktopTezboxReceipt } from '../../scripts/desktop-tezbox-verdict.ts'
 import { desktopPins } from '../../scripts/desktop-verdict.ts'
@@ -44,7 +44,8 @@ test(label + ' adds the HTTPS Tezbox network and applies one approved Beacon tra
   try {
     const tezbox = chain = await startTezbox({ wallet: walletName, runId })
     tls = await startTezboxHttpsProxy(walletName, z.string().parse(process.env.WALLET_PROFILE_ROOT), tezbox.origin,
-      tezboxTlsPort, createTezboxIndexer(tezbox.rpc, address))
+      createTezboxIndexer(tezbox.rpc, address))
+    evidence.httpsProxy = { host: tls.host, address: '127.0.0.1', port: tls.port }
     phase = 'onboard'
     const active = session = await desktopAdapter(walletName).launch({
       logPrefix: info.outputPath('wallet-process'), mnemonic, password, address, tls

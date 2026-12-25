@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util'
 import { z } from 'zod'
-import { desktopTezboxNetwork, desktopTezboxRpc } from '../lib/desktop-tezbox.ts'
+import { desktopTezboxNetwork, desktopTezboxRpc, tezboxTlsHost } from '../lib/desktop-tezbox.ts'
 import { desktopWalletLabels, desktopWalletNames, type DesktopWalletName } from '../lib/desktop-wallets.ts'
 import { sandboxChain } from '../src/sandbox-chain.ts'
 import { classifyLifecycleFindings } from './ambient-findings.ts'
@@ -28,6 +28,8 @@ const evidence = z.object({
   walletRuntimeVersion: z.string().min(1),
   consumerBrowserVersion: z.string().min(1),
   walletEndpoints: z.array(z.string()),
+  // Where the wallet's HTTPS requests for the Tezbox host name were sent. The port is never a privileged one.
+  httpsProxy: z.strictObject({ host: z.literal(tezboxTlsHost), address: z.literal('127.0.0.1'), port: z.number().int().min(1024).max(65535) }),
   network: z.object({ name: z.literal(desktopTezboxNetwork), rpcUrl: z.string().min(1), walletRpc: z.string().startsWith('/chains/main/') }),
   permission: z.object({ value: z.object({
     address: z.string(), publicKey: z.string(),

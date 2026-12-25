@@ -4,7 +4,7 @@ import { z } from 'zod'
 import { mkdtemp, mkdir, writeFile, rename, rm } from 'node:fs/promises'
 import path from 'node:path'
 import { chromium, expect, type Browser } from '@playwright/test'
-import { tezboxTlsHost, tezboxTlsPort } from '../../lib/desktop-tezbox.ts'
+import { tezboxTlsHost } from '../../lib/desktop-tezbox.ts'
 import { desktopWalletLabels, type DesktopWalletName } from '../../lib/desktop-wallets.ts'
 import { desktopArtifactSchemas, desktopPins } from '../../scripts/desktop-verdict.ts'
 import { ledgerSchema, processIdentity, stopOwnedWallet } from '../../scripts/desktop-cleanup.ts'
@@ -92,7 +92,9 @@ export async function launchDesktopWallet(wallet: DesktopWalletName, outputDirec
   try {
     const tlsFlags: string[] = []
     if (tls) {
-      if (tls.host !== tezboxTlsHost || tls.port !== tezboxTlsPort) throw new Error('Expected the default Tezbox HTTPS endpoint')
+      if (tls.host !== tezboxTlsHost || !Number.isInteger(tls.port) || tls.port < 1024 || tls.port > 65535) {
+        throw new Error('Expected the Tezbox HTTPS proxy on an unprivileged loopback port')
+      }
       const home = path.join(profile, 'home')
       const nss = 'sql:' + path.join(home, '.pki/nssdb')
       const run = promisify(execFile)
@@ -100,7 +102,9 @@ export async function launchDesktopWallet(wallet: DesktopWalletName, outputDirec
       await run('certutil', ['-N', '--empty-password', '-d', nss], { timeout: 5000 })
       await run('certutil', ['-A', '-d', nss, '-n', 'Tezbox run CA', '-t', 'C,,', '-i', tls.ca], { timeout: 5000 })
       Object.assign(environment, { HOME: home, NODE_EXTRA_CA_CERTS: tls.ca })
-      tlsFlags.push('--no-proxy-server', '--host-resolver-rules=MAP ' + tls.host + ' 127.0.0.1')
+      // The replacement carries the proxy port. The URL the wallet uses keeps the default HTTPS port, and the
+      // certificate is still checked against the host name.
+      tlsFlags.push('--no-proxy-server', '--host-resolver-rules=MAP ' + tls.host + ' 127.0.0.1:' + tls.port)
     }
     const child = spawn(binary, ['--user-data-dir=' + path.join(profile, 'browser'), '--remote-debugging-address=127.0.0.1', '--remote-debugging-port=0', ...tlsFlags], { env: environment, detached: true, stdio: ['ignore', 'pipe', 'pipe'] })
     child.once('error', error => { spawnError = error })

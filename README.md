@@ -17,7 +17,7 @@ Some workflows require extra tools:
 
 - Local Tezbox chain runs need Docker and the pinned Tezbox image `ghcr.io/tez-capital/tezbox:tezos-v25.2@sha256:02896feb500cd5383bb9985d6812db579aebf13bace2f78a5f97a8866efe3caf`.
 - Building Kukai from source needs Node `22.23.4`.
-- Maroni and Amami run only on Linux x64. Their checks need `dpkg-deb`.
+- Maroni and Amami run only on Linux x64. Their checks need `dpkg-deb`. Their Tezbox runs also need OpenSSL 3 and `certutil` from `libnss3-tools`.
 
 ## Quick start
 
@@ -170,14 +170,14 @@ Maroni (`dvkam/maroni`) and Amami (`melon-dog/amami`) are desktop wallets. One a
 
    Amami 0.20.0 does not pass this lifecycle reliably. Its SDK can send the disconnect before the rejection response, which leaves the dApp's signing request pending.
 
-3. For Tezbox, pull the pinned image in the [Temple instructions](#temple). Install OpenSSL 3, `libnss3-tools`, and `authbind`. If port 443 needs elevation and no `authbind` rule exists for it, grant your test account permission once. Run the test as your account, not as root.
+3. For Tezbox, pull the pinned image in the [Temple instructions](#temple) and install OpenSSL 3 and `libnss3-tools`. No privileged port, `authbind` or root is needed.
 
    ```sh
-   test ! -e /etc/authbind/byport/443 && sudo install -o "$(id -un)" -m 500 /dev/null /etc/authbind/byport/443
-   authbind --deep xvfb-run -a npm run maroni:tezbox -- --lane candidate
+   xvfb-run -a npm run maroni:tezbox -- --lane candidate
+   xvfb-run -a npm run amami:tezbox -- --lane candidate
    ```
 
-   The runner adds `https://tezbox.test/maroni` through the wallet's Add Network form. Electron resolves the hostname to the proxy on `127.0.0.1:443`. Run one desktop wallet Tezbox test at a time. The runner creates a CA and trusts it only in the test profile. The form has no explicit port. The runner leaves certificate checks on and does not patch the wallet. The proxy serves the wallet's background TzKT reads for this test only. It reads the funded account balance and head level from Tezbox and returns empty lists for unused views. The transfer uses Tezbox RPC, not the indexer fixture. Check `result.json` for the transfer verdict and the raw measurement for wallet health.
+   The runner adds `https://tezbox.test/<wallet>` through the wallet's Add Network form. The URL has no port. The runner starts an HTTPS proxy on a free loopback port and starts the wallet with Chromium's `--host-resolver-rules=MAP tezbox.test 127.0.0.1:<port>`, so the wallet's requests for that name reach the proxy. The runner creates a CA and trusts it only in the test profile. It leaves certificate checks on and does not patch the wallet. The proxy serves the wallet's background TzKT reads for this test only. It reads the funded account balance and head level from Tezbox and returns empty lists for unused views. The transfer uses Tezbox RPC, not the indexer fixture. Check `result.json` for the transfer verdict and the raw measurement for wallet health.
 
 ## Reports and verdicts
 
