@@ -12,6 +12,8 @@ type PeerConfig = {
   matrixNodes?: Record<string, string[]>
   walletConnect?: { projectId: string; relayUrl: string }
   origin?: string
+  /** Hosts besides loopback that this peer may reach. Only the public relay smoke sets it. */
+  allowHosts?: string[]
   network?: { type: string }
   dappOptions?: Record<string, unknown>
   /** Wallet only: answer requests itself, or forward them and wait for a respond command. */
@@ -26,7 +28,7 @@ if ((role !== 'dapp' && role !== 'wallet' && role !== 'walletconnect') || !laneD
 const config = JSON.parse(configText) as PeerConfig
 const send = (message: Record<string, unknown>) => { if (process.connected) process.send!(message) }
 // The parent hears of every refused connection at once, so the record survives the end of this process.
-const guard = installNetGuard([], connection => send({ type: 'refused', host: connection.host, port: connection.port }))
+const guard = installNetGuard(config.allowHosts ?? [], connection => send({ type: 'refused', host: connection.host, port: connection.port }))
 
 const store = new Map<string, string>(existsSync(storageFile) ? JSON.parse(readFileSync(storageFile, 'utf8')) as [string, string][] : [])
 const persist = () => writeFileSync(storageFile, JSON.stringify([...store]))

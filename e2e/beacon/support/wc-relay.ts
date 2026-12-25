@@ -7,11 +7,15 @@ import http from 'node:http'
 import type { AddressInfo } from 'node:net'
 import type { Duplex } from 'node:stream'
 
-type Stored = { topic: string; message: string; publishedAt: number; tag: number }
+type Stored = { topic: string; message: string; publishedAt: number; tag: number; digest: string }
 type Client = { socket: Duplex; subscriptions: Map<string, string>; send(text: string): void; alive: boolean; unacknowledged: Map<number, Stored> }
 
-/** `deliver` and `acknowledged` are the relay's own records of an irn_subscription and the client's answer to it. */
-export type WcRelayRecord = { at: number; method: string; topic?: string; tag?: number; clients?: number }
+/**
+ * `deliver` and `acknowledged` are the relay's own records of an irn_subscription and the client's
+ * answer to it. `message` is a digest of the encrypted message: it ties an irn_publish to each
+ * of its deliveries. `clients` is the number of clients one delivery went to.
+ */
+export type WcRelayRecord = { at: number; method: string; topic?: string; tag?: number; clients?: number; message?: string }
 
 export type WcRelay = {
   url: string
@@ -69,7 +73,7 @@ export async function startWcRelay(): Promise<WcRelay> {
         params: { id, data: { topic: stored.topic, message: stored.message, publishedAt: stored.publishedAt, tag: stored.tag } }
       }))
     }
-    log.push({ at: Date.now() - started, method: 'deliver', topic: stored.topic, tag: stored.tag, clients: delivered })
+    log.push({ at: Date.now() - started, method: 'deliver', topic: stored.topic, tag: stored.tag, clients: delivered, message: stored.digest })
     if (delivered === 0) mailbox.set(stored.topic, [...(mailbox.get(stored.topic) ?? []), stored])
   }
 
@@ -106,7 +110,8 @@ export async function startWcRelay(): Promise<WcRelay> {
     const respond = (result: unknown) => client.send(JSON.stringify({ id: request.id, jsonrpc: '2.0', result }))
     const params = request.params ?? {}
     const topic = typeof params.topic === 'string' ? params.topic : undefined
-    log.push({ at: Date.now() - started, method: request.method, ...(topic ? { topic } : {}), ...(typeof params.tag === 'number' ? { tag: params.tag } : {}) })
+    const digest = request.method === 'irn_publish' ? createHash('sha256').update(String(params.message)).digest('hex').slice(0, 16) : undefined
+    log.push({ at: Date.now() - started, method: request.method, ...(topic ? { topic } : {}), ...(typeof params.tag === 'number' ? { tag: params.tag } : {}), ...(digest ? { message: digest } : {}) })
     const subscribe = (name: string) => {
       const id = createHash('sha256').update(name + randomBytes(8).toString('hex')).digest('hex')
       client.subscriptions.set(name, id)
@@ -119,7 +124,7 @@ export async function startWcRelay(): Promise<WcRelay> {
     else if (request.method === 'irn_batchSubscribe' && Array.isArray(params.topics)) respond(params.topics.map(name => subscribe(String(name))))
     else if (request.method === 'irn_unsubscribe' && topic) { client.subscriptions.delete(topic); respond(true) }
     else if (request.method === 'irn_publish' && topic) {
-      const stored: Stored = { topic, message: String(params.message), publishedAt: Date.now(), tag: Number(params.tag ?? 0) }
+      const stored: Stored = { topic, message: String(params.message), publishedAt: Date.now(), tag: Number(params.tag ?? 0), digest: digest! }
       if (relay.publishAckDelayMs > 0) later(() => respond(true), relay.publishAckDelayMs)
       else respond(true)
       if (held) { held.push({ stored, from: client }); return }
@@ -128,7 +133,8 @@ export async function startWcRelay(): Promise<WcRelay> {
       else send()
     } else if (request.method === 'irn_batchFetchMessages' || request.method === 'irn_fetchMessages') {
       const topics = Array.isArray(params.topics) ? params.topics.map(String) : topic ? [topic] : []
-      const messages = topics.flatMap(name => mailbox.get(name) ?? [])
+      // The digest is the relay's own bookkeeping, not part of a stored message.
+      const messages = topics.flatMap(name => mailbox.get(name) ?? []).map(({ digest: _digest, ...message }) => message)
       for (const name of topics) mailbox.delete(name)
       respond({ messages, hasMore: false })
     } else {
@@ -184,7 +190,7 @@ export async function startWcRelay(): Promise<WcRelay> {
         if (message.method === undefined && client.unacknowledged.has(Number(message.id))) {
           const stored = client.unacknowledged.get(Number(message.id))!
           client.unacknowledged.delete(Number(message.id))
-          log.push({ at: Date.now() - started, method: 'acknowledged', topic: stored.topic, tag: stored.tag })
+          log.push({ at: Date.now() - started, method: 'acknowledged', topic: stored.topic, tag: stored.tag, message: stored.digest })
           continue
         }
         if (typeof message.method === 'string' && (typeof message.id === 'number' || typeof message.id === 'string')) {

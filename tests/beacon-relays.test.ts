@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import https from 'node:https'
 import { mkdtemp, rm } from 'node:fs/promises'
 import net from 'node:net'
@@ -7,6 +8,7 @@ import path from 'node:path'
 import test from 'node:test'
 import { blake2b } from 'blakejs'
 import nacl from 'tweetnacl'
+import { wcDeliveries } from '../e2e/beacon/checks/interop.ts'
 import { eventAllowed, pickFields, startRelays, validBeaconLogin } from '../e2e/beacon/support/matrix-relay.ts'
 import { installNetGuard } from '../e2e/beacon/support/net-guard.ts'
 import { createLocalCertificate } from '../e2e/beacon/support/tls.ts'
@@ -102,6 +104,19 @@ test('the Matrix relay serves both prefixes, filters sync and applies its faults
     group.world.replayLastBatch(second.body.user_id)
     const replayed = await call(1, 'GET', '/_matrix/client/r0/sync?since=' + received.body.next_batch, undefined, second.body.access_token)
     assert.deepEqual(replayed.body.rooms.join[room.body.room_id].timeline.events.map((event: { content: { body: string } }) => event.content.body), ['one'])
+    // The relay counts each delivery, and on request repeats only what someone else sent.
+    const one = group.world.deliveries.find(delivery => delivery.to === second.body.user_id)!
+    assert.deepEqual({ sender: one.sender, count: group.world.deliveryCount(one.event, second.body.user_id) }, { sender: first.body.user_id, count: 2 })
+    const unfiltered = await call(0, 'GET', '/_matrix/client/v3/sync', undefined, first.body.access_token)
+    assert.deepEqual(unfiltered.body.rooms.join[room.body.room_id].timeline.events.filter((event: { type: string }) => event.type === 'm.room.message').map((event: { content: { body: string } }) => event.content.body), ['one'])
+    assert.equal(group.world.deliveryCount(one.event, first.body.user_id), 1)
+    assert.deepEqual(group.world.replayReceived(first.body.user_id, 0), [], 'a message must not be repeated to its own sender')
+    assert.deepEqual(group.world.replayReceived(second.body.user_id, 0), [one.event])
+    assert.deepEqual(group.world.replayReceived(second.body.user_id, group.world.deliveries.length), [])
+    assert.deepEqual(group.world.replayReceived(second.body.user_id, 0), [one.event])
+    const again = await call(1, 'GET', '/_matrix/client/r0/sync?since=' + replayed.body.next_batch, undefined, second.body.access_token)
+    assert.deepEqual(again.body.rooms.join[room.body.room_id].timeline.events.map((event: { content: { body: string } }) => event.content.body), ['one'])
+    assert.equal(group.world.deliveryCount(one.event, second.body.user_id), 3)
     group.world.hold(second.body.user_id)
     await send('two')
     await send('three')
@@ -181,7 +196,8 @@ test('the WalletConnect relay routes by topic, keeps a mailbox and can hold, rep
     assert.deepEqual(receiver.delivered().slice(-2), ['b', 'a'])
     assert.deepEqual(sender.delivered(), [], 'release() echoed held messages to their publisher')
     assert.equal((await receiver.call('irn_unknown', {})).error.code, -32601)
-    assert.deepEqual((await sender.call('irn_batchFetchMessages', { topics: ['other'] })).result.messages.map((message: { message: string }) => message.message), ['elsewhere'])
+    const fetched = (await sender.call('irn_batchFetchMessages', { topics: ['other'] })).result.messages as Record<string, unknown>[]
+    assert.deepEqual(fetched.map(message => [message.message, Object.keys(message).sort().join()]), [['elsewhere', 'message,publishedAt,tag,topic']])
     assert.equal(relay.connections(), 2)
     relay.drop(true)
     await settle()
@@ -192,9 +208,42 @@ test('the WalletConnect relay routes by topic, keeps a mailbox and can hold, rep
     assert.equal(relay.connections(), 1)
     again.socket.close()
     assert.ok(relay.log.some(record => record.method === 'irn_publish' && record.tag === 1100))
+    // Each record names its message, so a publish can be followed to its deliveries.
+    const digest = (message: string) => createHash('sha256').update(message).digest('hex').slice(0, 16)
+    const records = (method: string, message: string) => relay.log.filter(record => record.method === method && record.message === digest(message))
+    assert.equal(records('irn_publish', 'twice').length, 1)
+    assert.deepEqual(records('deliver', 'twice').map(record => record.clients), [1, 1])
+    assert.equal(records('acknowledged', 'twice').length, 2)
+    assert.deepEqual(records('deliver', 'early').map(record => record.clients), [0, 1])
+    assert.deepEqual(records('deliver', 'elsewhere').map(record => record.clients), [0])
+    assert.deepEqual(wcDeliveries(relay.log, 1100), [1, 1, 0, 2, 1, 1])
   } finally {
     await relay.close()
   }
+})
+
+test('the net guard lets through only the hosts on its allow list, and reports each refusal', () => {
+  const reported: unknown[] = []
+  const guard = installNetGuard(['127.0.0.2'], connection => reported.push(connection))
+  try {
+    // A closed port on an allowed loopback address: the attempt reaches the system and stays on this machine.
+    const allowed = net.connect({ host: '127.0.0.2', port: 9 })
+    allowed.on('error', () => undefined)
+    allowed.destroy()
+    assert.deepEqual(guard.blocked, [])
+    const refused = net.connect({ host: '127.0.0.3', port: 9 })
+    refused.on('error', () => undefined)
+    net.connect(9, 'relay.example').on('error', () => undefined)
+    assert.deepEqual(guard.blocked, [{ host: '127.0.0.3', port: 9 }, { host: 'relay.example', port: 9 }])
+    assert.deepEqual(reported, guard.blocked)
+  } finally {
+    guard.restore()
+  }
+  // After restore() nothing is recorded any more.
+  const after = net.connect({ host: '127.0.0.3', port: 9 })
+  after.on('error', () => undefined)
+  after.destroy()
+  assert.equal(guard.blocked.length, 2)
 })
 
 test('the net guard refuses and records connections that leave the machine', async () => {

@@ -129,21 +129,93 @@ Every check that must pass on `remote` has at least one control. A check that is
 ## Local relays
 
 - [`e2e/beacon/support/matrix-relay.ts`](../e2e/beacon/support/matrix-relay.ts) serves the Matrix endpoints Beacon uses under `r0` and `v3`, the relay's `/_synapse/client/beacon/info` probe and its signature login, with TLS from a certificate made for the run. Several relays share one state. It applies sync filters as the Matrix specification describes, and can fail probes, logins and filters, expire tokens, repeat or hold messages, and go down.
-- [`e2e/beacon/support/wc-relay.ts`](../e2e/beacon/support/wc-relay.ts) is a WalletConnect relay: the `irn` publish and subscribe calls of sign-client over a WebSocket, with a mailbox. It can hold, reorder, repeat and drop deliveries. Payloads stay encrypted between the two sign-clients.
+- [`e2e/beacon/support/wc-relay.ts`](../e2e/beacon/support/wc-relay.ts) is a WalletConnect relay: the `irn` publish and subscribe calls of sign-client over a WebSocket, with a mailbox. It can hold, reorder, repeat and drop deliveries. Payloads stay encrypted between the two sign-clients. Both relays record every delivery, so a check can count how often a message reached its receiver.
 - Each dApp or wallet runs in its own Node process ([`peer.ts`](../e2e/beacon/support/peer.ts)) with a file as `localStorage`. Connections to anything but loopback are refused and recorded.
 
 Each peer tells the runner at once when a connection is refused or an error goes uncaught, so the record survives the end of the process. Hosts outside the machine that a peer tried to reach are listed per check and summed in `refusedHosts` of the result. The guard covers TCP opened in the peer's main thread; the header of [`net-guard.ts`](../e2e/beacon/support/net-guard.ts) lists what it does not cover. An uncaught error or unhandled rejection in a peer is a finding: it makes the run `beacon-regression` on `remote` and `beacon-expectation-drift` on a released lane, whatever the check concluded. It is reported with its text and, where it was created inside an installed package, that file and position. A peer that ends without being stopped leaves its check without a verdict: status `error`.
 
 The peers are Node processes, not browser pages. They load the CommonJS build of each package (`dist/cjs`); pages and wallets bundle `dist/esm`, which these checks do not exercise. The lockfiles in `e2e/beacon/lanes/` were resolved on their own, so a few transitive packages differ in patch version from `consumers/*`, for example lru-cache and, on 4.8.x, ws. They need three shims that a browser does not: `fake-indexeddb` for the dApp's WalletConnect storage, a `window` object without a document, and removal of Node's global `WebSocket`, because sign-client 2.18.0 expects the `ws` package there.
 
+## Interoperability
+
+A dApp built with one lane must keep working with a wallet built with another. `interop` installs both lanes and runs the dApp and the wallet as separate processes on the local relays:
+
+```sh
+node scripts/run-beacon.ts interop --dapp remote --wallet candidate --upgrade-from candidate
+node scripts/run-beacon.ts interop --dapp candidate --wallet remote --upgrade-from candidate
+node scripts/run-beacon.ts interop --dapp candidate --wallet candidate
+```
+
+`--upgrade-from` names an older lane for the two upgrade scenarios: the older version pairs and signs, stops, and the lane under test continues on the same stored state. The run writes `result.json` and `scenarios.json` to `reports/beacon-interop-<dApp>-dapp-<wallet>-wallet-*`. The result names the harness commit and whether the source was changed. The exit code is `0` only for `beacon-interop-passed`:
+
+| Status | Meaning |
+| --- | --- |
+| `beacon-interop-passed` | Every scenario did what the lane names call for: it passed, failed exactly as recorded for the lane on the side that decides it, or was not applicable for the recorded reason. |
+| `beacon-interop-failed` | A scenario failed, timed out, failed for another reason than recorded, ran or did not run against what the lane names call for, or a peer had an uncaught error. |
+| `beacon-expectation-drift` | A scenario recorded as failing with one of these lanes passed. The record is out of date. |
+| `beacon-incomplete` | A scenario threw, lost a peer or left no result, or a result is missing, as with `--only`. |
+| `interrupted`, `failed` | As for the regression runs. |
+
+| Scenario | What must hold |
+| --- | --- |
+| `p2p.session` | Pairing, permission, sign and operation requests work over Matrix. |
+| `p2p.restart-both` | After both processes restart on their stored state, the dApp signs without pairing again. |
+| `p2p.relay-loss-during-request` | A request that is open while every relay is down for six seconds is answered after the relays return. |
+| `p2p.duplicate-delivery` | A request and its response that the relay delivers twice are handled once. |
+| `p2p.out-of-order` | Two requests that reach the wallet in reverse order each get their own response. |
+| `p2p.two-dapps` | Two dApps paired with one wallet each get their own responses. |
+| `p2p.upgrade-dapp-in-place` | A dApp upgraded on the storage of the older version keeps its account and pairing. |
+| `p2p.upgrade-wallet-in-place` | A wallet upgraded on the storage of the older version keeps its peer and permission. |
+| `p2p.disconnect-during-request` | When the wallet disconnects during an open request, the dApp is told that the channel closed and can pair and sign again. |
+| `p2p.disconnect-ends-open-request` | When the wallet disconnects during an open request, the request ends with an error. |
+| `p2p.stale-pairing` | A pairing request whose dApp is gone does not keep the wallet from pairing with another dApp. |
+| `wc.session` | Pairing, permission, sign and operation requests work over WalletConnect. |
+| `wc.relay-loss-during-request` | A request that is open while the WalletConnect relay is down for five seconds is answered after it returns. |
+| `wc.duplicate-delivery` | A WalletConnect request and response that the relay delivers twice are handled once. |
+| `wc.expired-pairing` | A pairing URI past its expiry is refused and shows the wallet application nothing. |
+| `wc.plain-wallet` | A Beacon dApp pairs and signs with a WalletConnect wallet that knows nothing of Beacon's acknowledgement convention, and sends it no extra parameters. |
+
+A scenario that injects a fault also checks, from the relay's own record, that the fault happened: that the relay served nothing while down, held two messages, or delivered a message twice. The two duplicate-delivery scenarios count deliveries per message and receiver. Over Matrix the relay repeats to each side only what the other side sent, and the scenario requires that the wallet was sent the request twice and the dApp the acknowledgement and the response twice each. Over WalletConnect it requires two deliveries of the session request and two of its response.
+
+The verdict works out from the lane names which scenarios must run. The four WalletConnect scenarios with a Beacon wallet must run when the wallet lane is `candidate` or `remote`, and must report themselves not applicable when it is 4.8.x, which has no WalletConnect transport in `beacon-wallet`. An upgrade scenario must run when `--upgrade-from` names another lane than the side it upgrades. A scenario that says "not applicable" where the lanes call for a run fails the pairing, so a build that lost a transport cannot pass as an old one.
+
+Three scenarios fail with released versions. [`interopSpecs`](../e2e/beacon/checks/interop.ts) records each with the side whose version decides it, the lanes that show it on that side, and the exact problem reported:
+
+- `p2p.disconnect-ends-open-request` fails with a dApp of every version, `remote` included: the dApp reports `CHANNEL_CLOSED` but leaves the request pending. That the dApp is told and can pair and sign again is judged apart from it, in `p2p.disconnect-during-request`, and must hold with every version.
+- `wc.plain-wallet` fails with a 4.8.x dApp, which accepts a WalletConnect acknowledgement that names no request. 4.9.0-ecad and later ignore it.
+- `p2p.duplicate-delivery` fails with a 4.8.4 wallet, which shows its application a request again when the relay delivers it a second time after the answer. 4.8.5 and later show it once.
+
+With such a lane on that side the scenario must fail in exactly that way. The failure is then listed under `sameAsRelease` in the result and does not fail the pairing, because the pairing is no worse than the release. Another failure, a timeout or a thrown scenario fails the pairing. A pass is `beacon-expectation-drift`. This holds in every pairing, so a run with one release on both sides verifies the record for that release:
+
+```sh
+node scripts/run-beacon.ts interop --dapp candidate --wallet candidate
+node scripts/run-beacon.ts interop --dapp stable --wallet stable
+node scripts/run-beacon.ts interop --dapp historical --wallet historical
+```
+
+`p2p.relay-loss-during-request` takes the relays down once the dApp has the wallet's acknowledgement of the open request. Taking them down while that acknowledgement is on its way is another case: a 4.8.x wallet then leaves an unhandled rejection (`TypeError: fetch failed`), because it does not wait for the acknowledgement to be sent and nothing handles its failure. 4.9.0-ecad and later log the failure. No scenario covers that case.
+
+### Public relay smoke
+
+One scenario leaves the machine. `public.p2p-smoke` pairs a `remote` dApp with a `remote` wallet over the SDK's default Matrix relays and signs once. It shows the patched client against the real homeserver, including the sync filter. It shares those relays with wallet runs, so take the wallet lock:
+
+```sh
+flock tools/containers/run/wallet.lock node scripts/run-beacon.ts public-smoke
+```
+
+Use the path of your wallet lock. The peers may reach `beacon-node-1.octez.io` to `beacon-node-8.octez.io`, the SDK's default relays, and nothing else; other hosts they try are listed in the result. No other check or scenario may name a host outside the machine: a peer that is given one is refused before it starts.
+
 ## What is not covered
 
 - `03dff6c7` has no check. Only the text of a logged error changes. sign-client 2.18.0 refuses the session update that the commit describes on both ends when the session has a required chain, as every Beacon dApp proposal has. A session approved without an account answers `ABORTED_ERROR` on 4.9.0 and on the patched build alike.
 - `f8604ff6` and `4bcf506b` are covered only by a normal pairing flow. No check sends a malformed sender ID or an event ID such as `constructor`.
 - `postmessage.pong-origin` dispatches message events on a stand-in `window`. No check loads the SDK in a browser page with a second origin.
-- The sync filter is tested against the local relay's reading of the Matrix specification, in two variants for how invites carry room state. It is not tested against a Synapse homeserver here.
+- The sync filter is tested against the local relay's reading of the Matrix specification, in two variants for how invites carry room state. Against a Synapse homeserver only the public relay smoke exercises it: one pairing and one signature.
 - A 429 that carries only the HTTP `Retry-After` header, without `retry_after_ms` in the body, is not checked.
 - `matrix.renewal.backoff` watches 28 seconds. It sees the waits of about 5 and 10 seconds, not the later ones or the 300 second cap.
 - `serializer.decode-bound` feeds text that is no valid message. It shows that a string of exactly the limit is not refused for its size and that a longer one is, not that a valid message of that length decodes; `serializer.encode-bound` round-trips the largest valid message.
 - `wc.account-change.relay-refuses` takes six minutes on the pinned commit, more than half of a `remote` run.
 - The CDN bundles (`walletbeacon.*.min.js`) are not built by `build:packages` and are not tested.
+- Two tabs of one dApp are not covered: the peers are Node processes without `BroadcastChannel` leadership as a browser has it.
+- Upgrades in place use the file that stands in for `localStorage`. IndexedDB content of a browser profile, where the dApp keeps WalletConnect sessions, is not carried over.
+- Apart from the public relay smoke, no run uses a public relay. No run uses a real wallet or a public WalletConnect relay.

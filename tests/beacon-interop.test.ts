@@ -1,0 +1,282 @@
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
+import test from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { deliveredTwice, interopScenarios, interopSpecs, publicRelayHosts, publicSmoke, wcDeliveries } from '../e2e/beacon/checks/interop.ts'
+import { Environment } from '../e2e/beacon/checks/scenario.ts'
+import { interopScenarioIds, relayChecks } from '../e2e/beacon/run-checks.ts'
+import {
+  beaconExitCode, beaconInteropVerdict, interopExpected, interopNotApplicable,
+  type BeaconCheckResult, type BeaconCheckStatus, type InteropLanes, type InteropSpec
+} from '../scripts/beacon-verdict.ts'
+import { parseBeaconArgs } from '../scripts/run-beacon.ts'
+
+const pending = 'the open request was still pending twenty seconds after the wallet disconnected'
+const specs: readonly InteropSpec[] = [
+  { id: 'plain' },
+  { id: 'wc', needs: 'walletconnect-wallet' },
+  { id: 'upgrade-dapp', needs: 'older-dapp' },
+  { id: 'upgrade-wallet', needs: 'older-wallet' },
+  { id: 'old-defect', failsOnRelease: { side: 'dapp', lanes: ['historical', 'stable'], problems: [pending], note: 'Every 4.8.x dApp leaves the request open, as the release notes say.' } },
+  { id: 'old-wallet-defect', failsOnRelease: { side: 'wallet', lanes: ['historical'], problems: ['the request was shown twice'], note: 'A 4.8.4 wallet shows a repeated request again, and later versions do not.' } }
+]
+const result = (id: string, status: BeaconCheckStatus, detail = 'ok'): BeaconCheckResult => ({ id, status, detail })
+const notApplicable = (id: string, need: keyof typeof interopNotApplicable) => result(id, 'not-applicable', interopNotApplicable[need])
+/** What a healthy run reports for these lanes. */
+const healthy = (lanes: InteropLanes) => specs.map(spec => {
+  const expected = interopExpected(spec, lanes)
+  return expected.status === 'pass' ? result(spec.id, 'pass')
+    : expected.status === 'fail' ? result(spec.id, 'fail', String(expected.problems[0]))
+      : result(spec.id, 'not-applicable', (expected as { detail: string }).detail)
+})
+const judge = (lanes: InteropLanes, change: (results: BeaconCheckResult[]) => BeaconCheckResult[] = results => results) =>
+  beaconInteropVerdict({ lanes, specs, results: change(healthy(lanes)) })
+const swap = (replacement: BeaconCheckResult) => (results: BeaconCheckResult[]) => results.map(entry => entry.id === replacement.id ? replacement : entry)
+const remoteWithCandidate: InteropLanes = { dapp: 'remote', wallet: 'candidate', upgradeFrom: 'candidate' }
+const stableWithRemote: InteropLanes = { dapp: 'stable', wallet: 'remote', upgradeFrom: 'stable' }
+
+test('the lane names decide what each scenario must do', () => {
+  const expected = (lanes: InteropLanes) => specs.map(spec => interopExpected(spec, lanes).status)
+  assert.deepEqual(expected(remoteWithCandidate), ['pass', 'pass', 'pass', 'not-applicable', 'pass', 'pass'])
+  assert.deepEqual(expected({ dapp: 'candidate', wallet: 'remote', upgradeFrom: 'candidate' }), ['pass', 'pass', 'not-applicable', 'pass', 'pass', 'pass'])
+  assert.deepEqual(expected({ dapp: 'remote', wallet: 'stable', upgradeFrom: 'stable' }), ['pass', 'not-applicable', 'pass', 'not-applicable', 'pass', 'pass'])
+  assert.deepEqual(expected({ dapp: 'remote', wallet: 'historical' }), ['pass', 'not-applicable', 'not-applicable', 'not-applicable', 'pass', 'fail'])
+  assert.deepEqual(expected(stableWithRemote), ['pass', 'pass', 'not-applicable', 'pass', 'fail', 'pass'])
+  assert.deepEqual(expected({ dapp: 'historical', wallet: 'remote' }), ['pass', 'pass', 'not-applicable', 'not-applicable', 'fail', 'pass'])
+  assert.deepEqual(expected({ dapp: 'historical', wallet: 'historical' }), ['pass', 'not-applicable', 'not-applicable', 'not-applicable', 'fail', 'fail'])
+  assert.deepEqual(expected({ dapp: 'remote', wallet: 'remote' }), ['pass', 'pass', 'not-applicable', 'not-applicable', 'pass', 'pass'])
+  // An older installation on both sides of a pairing of two other lanes upgrades both.
+  assert.deepEqual(expected({ dapp: 'remote', wallet: 'candidate', upgradeFrom: 'stable' }), ['pass', 'pass', 'pass', 'pass', 'pass', 'pass'])
+})
+
+test('a pairing passes when every scenario does what its lanes call for', () => {
+  const passed = judge(remoteWithCandidate)
+  assert.equal(passed.status, 'beacon-interop-passed')
+  assert.deepEqual(passed.reasons, [])
+  assert.deepEqual(passed.sameAsRelease, [])
+  assert.deepEqual(passed.counts, { scenarios: 6, pass: 5, fail: 0, timeout: 0, notApplicable: 1, error: 0 })
+  const withOldDapp = judge(stableWithRemote)
+  assert.equal(withOldDapp.status, 'beacon-interop-passed')
+  assert.deepEqual(withOldDapp.sameAsRelease, [{ id: 'old-defect', note: 'Every 4.8.x dApp leaves the request open, as the release notes say.', detail: pending }])
+  assert.equal(withOldDapp.counts.fail, 1)
+})
+
+test('a failed, timed-out or thrown scenario never passes the pairing', () => {
+  const failed = judge(remoteWithCandidate, swap(result('plain', 'fail', 'signing failed: no signature')))
+  assert.equal(failed.status, 'beacon-interop-failed')
+  assert.deepEqual(failed.reasons, ['plain: expected pass, observed fail (signing failed: no signature)'])
+  const timedOut = judge(remoteWithCandidate, swap(result('plain', 'timeout', 'The check did not finish within 240000 ms')))
+  assert.equal(timedOut.status, 'beacon-interop-failed')
+  const thrown = judge(remoteWithCandidate, swap(result('plain', 'error', 'The check threw: Peer exited with code 1')))
+  assert.equal(thrown.status, 'beacon-incomplete')
+  assert.deepEqual(thrown.reasons, ['plain did not produce a result: The check threw: Peer exited with code 1'])
+})
+
+test('a recorded failure excuses only that failure, on the dApp lanes it names', () => {
+  // The same detail with a dApp lane the record does not name is a failure.
+  const otherLane = judge(remoteWithCandidate, swap(result('old-defect', 'fail', pending)))
+  assert.equal(otherLane.status, 'beacon-interop-failed')
+  assert.deepEqual(otherLane.reasons, ['old-defect: expected pass, observed fail (' + pending + ')'])
+  assert.deepEqual(otherLane.sameAsRelease, [])
+  // Another detail, a timeout or a thrown check with a named lane is not the recorded failure.
+  const otherReason = judge(stableWithRemote, swap(result('old-defect', 'fail', 'pairing failed: No PAIR_INIT event from the dapp within 30000 ms')))
+  assert.equal(otherReason.status, 'beacon-interop-failed')
+  assert.deepEqual(otherReason.reasons, ['old-defect: fails for another reason than recorded for a stable dApp (pairing failed: No PAIR_INIT event from the dapp within 30000 ms)'])
+  assert.deepEqual(otherReason.sameAsRelease, [])
+  assert.equal(judge(stableWithRemote, swap(result('old-defect', 'fail', pending + '; the dApp was not told that the channel closed'))).status, 'beacon-interop-failed')
+  assert.equal(judge(stableWithRemote, swap(result('old-defect', 'timeout', 'The check did not finish within 240000 ms'))).status, 'beacon-interop-failed')
+  assert.equal(judge(stableWithRemote, swap(result('old-defect', 'error', 'The check threw: Peer exited with code 1'))).status, 'beacon-incomplete')
+  assert.equal(judge(stableWithRemote, swap(result('old-defect', 'not-applicable', 'This lane cannot run it at all'))).status, 'beacon-interop-failed')
+})
+
+test('a record about the wallet side follows the wallet lane, not the dApp lane', () => {
+  const shownTwice = 'the request was shown twice'
+  const oldWallet: InteropLanes = { dapp: 'remote', wallet: 'historical' }
+  const recorded = judge(oldWallet)
+  assert.equal(recorded.status, 'beacon-interop-passed')
+  assert.deepEqual(recorded.sameAsRelease.map(entry => [entry.id, entry.detail]), [['old-wallet-defect', shownTwice]])
+  // An old dApp with a patched wallet is not covered by the record.
+  const oldDapp = judge({ dapp: 'historical', wallet: 'remote' }, swap(result('old-wallet-defect', 'fail', shownTwice)))
+  assert.equal(oldDapp.status, 'beacon-interop-failed')
+  assert.deepEqual(oldDapp.reasons, ['old-wallet-defect: expected pass, observed fail (' + shownTwice + ')'])
+  assert.equal(judge({ dapp: 'remote', wallet: 'stable' }, swap(result('old-wallet-defect', 'fail', shownTwice))).status, 'beacon-interop-failed')
+  const drifted = judge(oldWallet, swap(result('old-wallet-defect', 'pass')))
+  assert.equal(drifted.status, 'beacon-expectation-drift')
+  assert.deepEqual(drifted.reasons, ['old-wallet-defect passes with a historical wallet: its record of a failure on that lane is out of date'])
+  assert.deepEqual(judge(oldWallet, swap(result('old-wallet-defect', 'fail', 'the request was shown three times'))).reasons,
+    ['old-wallet-defect: fails for another reason than recorded for a historical wallet (the request was shown three times)'])
+})
+
+test('a recorded failure that passes is drift, also with the release on both sides', () => {
+  for (const lanes of [stableWithRemote, { dapp: 'stable', wallet: 'stable' }, { dapp: 'historical', wallet: 'remote' }] as InteropLanes[]) {
+    const drifted = judge(lanes, swap(result('old-defect', 'pass')))
+    assert.equal(drifted.status, 'beacon-expectation-drift')
+    assert.deepEqual(drifted.reasons, ['old-defect passes with a ' + lanes.dapp + ' dApp: its record of a failure on that lane is out of date'])
+  }
+  // A failure elsewhere outranks drift.
+  assert.equal(judge(stableWithRemote, results => swap(result('plain', 'fail', 'x'))(swap(result('old-defect', 'pass'))(results))).status, 'beacon-interop-failed')
+})
+
+test('a scenario may be not applicable only where the lane names say so, with the recorded reason', () => {
+  // A wallet build that lost its WalletConnect transport reports the scenario as not applicable.
+  const lostTransport = judge(remoteWithCandidate, swap(notApplicable('wc', 'walletconnect-wallet')))
+  assert.equal(lostTransport.status, 'beacon-interop-failed')
+  assert.deepEqual(lostTransport.reasons, ['wc: must run with these lanes, but reported itself not applicable (' + interopNotApplicable['walletconnect-wallet'] + ')'])
+  const skippedUpgrade = judge(remoteWithCandidate, swap(notApplicable('upgrade-dapp', 'older-dapp')))
+  assert.equal(skippedUpgrade.status, 'beacon-interop-failed')
+  // The other way round: a 4.8.x wallet cannot run a WalletConnect scenario, and no upgrade happens from the lane in use.
+  const ranAnyway = judge({ dapp: 'remote', wallet: 'stable', upgradeFrom: 'stable' }, swap(result('wc', 'pass')))
+  assert.equal(ranAnyway.status, 'beacon-interop-failed')
+  assert.deepEqual(ranAnyway.reasons, ['wc: these lanes cannot run it, but it reported pass (ok)'])
+  assert.equal(judge(remoteWithCandidate, swap(result('upgrade-wallet', 'pass'))).status, 'beacon-interop-failed')
+  // Another reason than the recorded one does not count.
+  assert.equal(judge({ dapp: 'remote', wallet: 'stable' }, swap(result('wc', 'not-applicable', 'The wallet could not be started'))).status, 'beacon-interop-failed')
+  assert.equal(judge({ dapp: 'remote', wallet: 'stable' }, swap(result('upgrade-dapp', 'not-applicable', interopNotApplicable['older-wallet']))).status, 'beacon-interop-failed')
+})
+
+test('an uncaught error in a peer fails the pairing', () => {
+  const noisy = judge(remoteWithCandidate, swap({ ...result('plain', 'pass'), peerErrors: ['Wallet: unhandled rejection: TypeError: x'] }))
+  assert.equal(noisy.status, 'beacon-interop-failed')
+  assert.deepEqual(noisy.reasons, ['plain: uncaught error in a peer (Wallet: unhandled rejection: TypeError: x)'])
+  assert.equal(noisy.scenarios[0]!.asExpected, false)
+  // No lane excuses it: not a release on that side, and not a scenario that fails as recorded.
+  for (const lanes of [stableWithRemote, { dapp: 'remote', wallet: 'historical' }, { dapp: 'stable', wallet: 'stable' }] as InteropLanes[]) {
+    for (const id of ['plain', 'old-defect', 'old-wallet-defect']) {
+      const judged = judge(lanes, results => results.map(entry => entry.id === id ? { ...entry, peerErrors: ['Wallet: unhandled rejection: TypeError: fetch failed'] } : entry))
+      assert.equal(judged.status, 'beacon-interop-failed', id + ' with ' + lanes.dapp + ' and ' + lanes.wallet)
+    }
+  }
+})
+
+test('missing, repeated and unknown results and an unexplained record make the verdict incomplete', () => {
+  assert.deepEqual(judge(remoteWithCandidate, results => results.slice(1)).reasons, ['No result for plain'])
+  assert.equal(judge(remoteWithCandidate, results => results.slice(1)).status, 'beacon-incomplete')
+  assert.deepEqual(judge(remoteWithCandidate, results => [...results, results[0]!]).reasons, ['2 results for plain'])
+  assert.deepEqual(judge(remoteWithCandidate, results => [...results, result('other', 'pass')]).reasons, ['Result for unknown scenario other'])
+  const vague: InteropSpec = { id: 'vague', failsOnRelease: { side: 'dapp', lanes: ['stable'], problems: [], note: 'It fails.' } }
+  const judged = beaconInteropVerdict({ lanes: remoteWithCandidate, specs: [vague], results: [result('vague', 'pass')] })
+  assert.equal(judged.status, 'beacon-incomplete')
+  assert.deepEqual(judged.reasons, ['vague: the record of its failure on a release names no lane, no problem or no reason'])
+  assert.equal(beaconInteropVerdict({ lanes: remoteWithCandidate, specs: [{ id: 'a' }, { id: 'a' }], results: [result('a', 'pass')] }).status, 'beacon-incomplete')
+})
+
+test('only a pairing that passed exits 0', () => {
+  assert.equal(beaconExitCode('beacon-interop-passed'), 0)
+  assert.equal(beaconExitCode('beacon-public-smoke-passed'), 0)
+  for (const status of ['beacon-interop-failed', 'beacon-expectation-drift', 'beacon-incomplete', 'beacon-public-smoke-failed', 'interrupted', 'failed', 'running']) assert.equal(beaconExitCode(status), 1, status)
+})
+
+test('the record of failures on a release is exactly the three known ones', () => {
+  assert.deepEqual(interopSpecs.filter(spec => spec.failsOnRelease).map(spec => [spec.id, spec.failsOnRelease!.side, spec.failsOnRelease!.lanes, spec.failsOnRelease!.problems]), [
+    ['p2p.duplicate-delivery', 'wallet', ['historical'], ['the wallet application was shown 2 requests for one sign request: sign_payload_request, sign_payload_request']],
+    ['p2p.disconnect-ends-open-request', 'dapp', ['historical', 'stable', 'candidate', 'remote'], [pending]],
+    ['wc.plain-wallet', 'dapp', ['historical', 'stable'], ['an unmatched acknowledgement was delivered']]
+  ])
+  for (const spec of interopSpecs) assert.ok(!spec.failsOnRelease || spec.failsOnRelease.note.length > 40, spec.id)
+  assert.deepEqual(interopSpecs.filter(spec => spec.needs).map(spec => [spec.id, spec.needs]), [
+    ['p2p.upgrade-dapp-in-place', 'older-dapp'],
+    ['p2p.upgrade-wallet-in-place', 'older-wallet'],
+    ['wc.session', 'walletconnect-wallet'],
+    ['wc.relay-loss-during-request', 'walletconnect-wallet'],
+    ['wc.duplicate-delivery', 'walletconnect-wallet'],
+    ['wc.expired-pairing', 'walletconnect-wallet']
+  ])
+})
+
+test('the scenario list, its specification and the documentation agree', async () => {
+  assert.equal(new Set(interopScenarioIds).size, interopScenarioIds.length)
+  assert.deepEqual(interopSpecs.map(spec => spec.id), interopScenarioIds)
+  const page = await readFile(new URL('../docs/beacon-patches.md', import.meta.url), 'utf8')
+  for (const id of [...interopScenarioIds, 'public.p2p-smoke']) assert.ok(page.includes('`' + id + '`'), 'docs/beacon-patches.md does not mention ' + id)
+})
+
+test('the relay record shows whether a WalletConnect message was delivered twice', () => {
+  const log = [
+    { at: 1, method: 'irn_publish', tag: 1108, message: 'request' },
+    { at: 2, method: 'deliver', tag: 1108, message: 'request', clients: 1 },
+    { at: 3, method: 'deliver', tag: 1108, message: 'request', clients: 1 },
+    { at: 4, method: 'acknowledged', tag: 1108, message: 'request' },
+    { at: 5, method: 'irn_publish', tag: 1109, message: 'response' },
+    { at: 6, method: 'deliver', tag: 1109, message: 'response', clients: 1 },
+    { at: 7, method: 'deliver', tag: 1109, message: 'response', clients: 0 },
+    { at: 8, method: 'irn_publish', tag: 1109, message: 'another' }
+  ]
+  assert.deepEqual(wcDeliveries(log, 1108), [2])
+  assert.deepEqual(wcDeliveries(log, 1109), [1, 0])
+  assert.deepEqual(wcDeliveries(log, 1100), [])
+  assert.equal(deliveredTwice('the request to the wallet', [2]), undefined)
+  assert.equal(deliveredTwice('the request to the wallet', [1]), 'the relay did not deliver the request to the wallet twice: 1 messages, delivered 1 times')
+  assert.equal(deliveredTwice('the response to the dApp', []), 'the relay did not deliver the response to the dApp twice: no such message passed it')
+  assert.equal(deliveredTwice('the response to the dApp', [2, 2]), 'the relay did not deliver the response to the dApp twice: 2 messages, delivered 2 and 2 times')
+  assert.equal(deliveredTwice('the response to the dApp', [3]), 'the relay did not deliver the response to the dApp twice: 1 messages, delivered 3 times')
+})
+
+test('only the public smoke may let a peer reach another machine', async () => {
+  assert.deepEqual(publicSmoke.publicHosts, publicRelayHosts)
+  assert.deepEqual(publicRelayHosts, [1, 2, 3, 4, 5, 6, 7, 8].map(number => 'beacon-node-' + number + '.octez.io'))
+  for (const check of [...interopScenarios, ...relayChecks]) assert.equal(check.publicHosts, undefined, check.id)
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'beacon-interop-test-'))
+  const tls = { key: '', cert: '', certPath: '' }
+  try {
+    const local = await Environment.create({ dapp: directory, wallet: directory }, tls, directory, 'local')
+    await assert.rejects(local.peer('dapp', 'dApp', { allowHosts: [publicRelayHosts[0]] }), /The peer dApp may not reach other machines: this check names no such host/)
+    await assert.rejects(local.peer('wallet', 'Wallet', { allowHosts: [] , matrixNodes: {} }).then(() => undefined), /Peer exited/)
+    const smoke = await Environment.create({ dapp: directory, wallet: directory }, tls, directory, 'smoke', publicRelayHosts)
+    await assert.rejects(smoke.peer('dapp', 'dApp', { allowHosts: [...publicRelayHosts, 'relay.example'] }), /may not reach other machines/)
+    await assert.rejects(smoke.peer('dapp', 'dApp', { allowHosts: 'beacon-node-1.octez.io' }), /may not reach other machines/)
+    // Hosts the check names pass this rule; the peer then fails for lack of an installation.
+    await assert.rejects(smoke.peer('dapp', 'dApp', { allowHosts: publicRelayHosts }), /Peer exited/)
+    await local.close()
+    await smoke.close()
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
+test('interop arguments name a dApp lane, a wallet lane and known scenarios', () => {
+  assert.deepEqual(parseBeaconArgs(['interop', '--dapp', 'remote', '--wallet', 'candidate']),
+    { mode: 'interop', dapp: 'remote', wallet: 'candidate', upgradeFrom: undefined, only: undefined })
+  assert.deepEqual(parseBeaconArgs(['interop', '--wallet', 'remote', '--dapp', 'stable', '--upgrade-from', 'stable', '--only', 'p2p.session']),
+    { mode: 'interop', dapp: 'stable', wallet: 'remote', upgradeFrom: 'stable', only: ['p2p.session'] })
+  assert.deepEqual(parseBeaconArgs(['public-smoke']), { mode: 'public-smoke' })
+  assert.throws(() => parseBeaconArgs(['interop', '--dapp', 'remote']), /Use --dapp <lane> --wallet <lane>/)
+  assert.throws(() => parseBeaconArgs(['interop', '--dapp', 'next', '--wallet', 'remote']), /Unknown or incomplete option: --dapp/)
+  assert.throws(() => parseBeaconArgs(['interop', '--dapp', 'remote', '--wallet', 'remote', '--only', 'nope']), /Unknown scenario: nope/)
+})
+
+test('an interop run that cannot install its lanes ends as failed with exit code 1, and its result names the harness state', async () => {
+  const sourceRoot = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'beacon-interop-test-'))
+  const temporary = path.join(directory, 'tmp')
+  try {
+    // An npm that fails at once: the install ends before any network access. git stays on the path.
+    await mkdir(temporary)
+    await writeFile(path.join(directory, 'npm'), '#!/bin/sh\nexit 7\n')
+    await chmod(path.join(directory, 'npm'), 0o755)
+    const run = spawnSync(process.execPath, ['scripts/run-beacon.ts', 'interop', '--dapp', 'stable', '--wallet', 'candidate'], {
+      cwd: sourceRoot, env: { ...process.env, PATH: directory + path.delimiter + process.env.PATH, TMPDIR: temporary }, encoding: 'utf8', timeout: 60_000
+    })
+    const report = /^Report directory: (.+)$/m.exec(run.stdout)?.[1]
+    assert.ok(report, run.stdout + run.stderr)
+    try {
+      assert.equal(run.status, 1, run.stdout + run.stderr)
+      assert.match(run.stdout, /^failed, exit 1$/m)
+      const result = JSON.parse(await readFile(path.join(report, 'result.json'), 'utf8')) as Record<string, unknown>
+      assert.equal(result.status, 'failed')
+      assert.deepEqual([result.suite, result.dapp, result.wallet, result.upgradeFrom], ['beacon-interop', 'stable', 'candidate', null])
+      assert.match(String(result.error), /npm ci/)
+      assert.equal(typeof result.dirtySource, 'boolean')
+      // A consumer workspace is a copy without a repository; there the commit is unknown.
+      const head = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: sourceRoot, encoding: 'utf8' })
+      if (head.status === 0) assert.equal(result.harnessCommit, head.stdout.trim())
+      assert.deepEqual(await readdir(temporary), [])
+    } finally {
+      await rm(report, { recursive: true, force: true })
+    }
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+})

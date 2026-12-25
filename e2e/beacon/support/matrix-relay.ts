@@ -39,6 +39,8 @@ type User = {
   held: MatrixEvent[] | undefined
 }
 
+export type DeliveryRecord = { at: number; to: string; sender: string; event: string }
+
 export type RequestRecord = {
   at: number
   relay: string
@@ -115,6 +117,8 @@ export class MatrixWorld {
   readonly tokens = new Map<string, string>()
   readonly rooms = new Map<string, Room>()
   readonly log: RequestRecord[] = []
+  /** Every timeline message as it was sent to a user. The relay cannot read a message; sender and event ID tell them apart. */
+  readonly deliveries: DeliveryRecord[] = []
   readonly started = Date.now()
   stream = 100
   stripInviteStateWithEventFields = false
@@ -184,6 +188,24 @@ export class MatrixWorld {
     const user = this.user(userId)
     user.replay = [...user.lastBatch]
     this.wake([userId])
+  }
+
+  /**
+   * Deliver once more, with the same event IDs, every message from someone else that this user
+   * was sent since `from`, an index into `deliveries`. Returns the event IDs. A client without a
+   * sync filter also receives its own messages; those are not repeated.
+   */
+  replayReceived(userId: string, from: number) {
+    const ids = [...new Set(this.deliveries.slice(from).filter(delivery => delivery.to === userId && delivery.sender !== userId).map(delivery => delivery.event))]
+    const user = this.user(userId)
+    user.replay = [...this.rooms.values()].flatMap(room => room.events).filter(event => ids.includes(event.event_id))
+    this.wake([userId])
+    return ids
+  }
+
+  /** How often the relay sent this event to this user. */
+  deliveryCount(eventId: string, userId: string) {
+    return this.deliveries.filter(delivery => delivery.event === eventId && delivery.to === userId).length
   }
 
   /** Hold this user's incoming messages until release() is called. */
@@ -264,6 +286,9 @@ function buildSync(world: MatrixWorld, user: User, since: number | undefined, fi
       : []
     if (!newlyJoined && timeline.length === 0 && state.length === 0) continue
     delivered.push(...timeline.filter(event => event.type === 'm.room.message'))
+    for (const event of timeline) {
+      if (event.type === 'm.room.message') world.deliveries.push({ at: Date.now() - world.started, to: user.id, sender: event.sender, event: event.event_id })
+    }
     join[room.id] = {
       state: { events: state.map(event => wireEvent(event, fields)) },
       timeline: { events: timeline.map(event => wireEvent(event, fields)), limited: false, prev_batch: 's' + (since ?? 0) },

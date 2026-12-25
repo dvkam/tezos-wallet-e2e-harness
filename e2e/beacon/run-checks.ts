@@ -6,6 +6,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { interopScenarios, publicSmoke } from './checks/interop.ts'
 import { localChecks } from './checks/local.ts'
 import { matrixChecks } from './checks/matrix.ts'
 import { Environment, type RelayCheck, type Tls } from './checks/scenario.ts'
@@ -31,6 +32,7 @@ const localScript = path.join(path.dirname(fileURLToPath(import.meta.url)), 'che
 export const relayChecks: readonly RelayCheck[] = [...matrixChecks, ...walletPermissionChecks, ...walletConnectChecks]
 export const localCheckIds = localChecks.map(check => check.id)
 export const relayCheckIds = relayChecks.map(check => check.id)
+export const interopScenarioIds = interopScenarios.map(scenario => scenario.id)
 
 // Everything a run has started and must not leave behind when it is interrupted.
 const running = { children: new Set<ChildProcess>(), environments: new Set<Environment>(), roots: new Set<string>(), stopped: false }
@@ -74,9 +76,9 @@ export function localOutcome(stdout: string, error: { killed: boolean; signal?: 
   return { status: 'error', detail: 'The check process produced no result: ' + (error?.message ?? stderr).slice(0, 800) }
 }
 
-export async function runRelayCheck(check: RelayCheck, lanes: { dapp: string; wallet: string }, tls: Tls, root: string, timeoutMs = check.timeoutMs ?? 180_000): Promise<CheckResult> {
+export async function runRelayCheck(check: RelayCheck, lanes: { dapp: string; wallet: string; previous?: string }, tls: Tls, root: string, timeoutMs = check.timeoutMs ?? 180_000): Promise<CheckResult> {
   const started = Date.now()
-  const environment = await Environment.create(lanes, tls, root, check.id)
+  const environment = await Environment.create(lanes, tls, root, check.id, check.publicHosts)
   running.environments.add(environment)
   let timer: NodeJS.Timeout | undefined
   try {
@@ -146,6 +148,46 @@ export async function runChecks(options: {
   }
   const order = [...localCheckIds, ...relayCheckIds]
   return results.sort((left, right) => order.indexOf(left.id) - order.indexOf(right.id))
+}
+
+/** Run the interoperability scenarios for one pairing of lanes, two at a time. */
+export async function runInterop(options: {
+  lanes: { dapp: string; wallet: string; previous?: string }
+  ids?: readonly string[]
+  onResult?: (result: CheckResult) => void
+}): Promise<CheckResult[]> {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'beacon-interop-'))
+  running.roots.add(root)
+  const results: CheckResult[] = []
+  try {
+    const tls = await createLocalCertificate(root)
+    const queue = interopScenarios.filter(scenario => !options.ids || options.ids.includes(scenario.id))
+    await Promise.all(Array.from({ length: 2 }, async () => {
+      for (;;) {
+        const scenario = running.stopped ? undefined : queue.shift()
+        if (!scenario) return
+        const result = await runRelayCheck(scenario, options.lanes, tls, root, 240_000)
+        results.push(result)
+        options.onResult?.(result)
+      }
+    }))
+  } finally {
+    await rm(root, { recursive: true, force: true })
+    running.roots.delete(root)
+  }
+  return results.sort((left, right) => interopScenarioIds.indexOf(left.id) - interopScenarioIds.indexOf(right.id))
+}
+
+/** The one scenario that uses public relays. */
+export async function runPublicSmoke(laneDirectory: string): Promise<CheckResult> {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'beacon-public-smoke-'))
+  running.roots.add(root)
+  try {
+    return await runRelayCheck(publicSmoke, { dapp: laneDirectory, wallet: laneDirectory }, await createLocalCertificate(root), root, 240_000)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+    running.roots.delete(root)
+  }
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
