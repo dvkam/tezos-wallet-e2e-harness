@@ -9,9 +9,11 @@ import path from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { brotliDecompressSync, gunzipSync, zstdDecompressSync } from 'node:zlib'
-import { build, preview } from 'vite'
+import { build, preview, type Plugin } from 'vite'
 import { inlineImageName } from '../scripts/externalize-inline-images.ts'
+import { usesSourceBuiltSdk } from '../scripts/lazy-beacon-transports.ts'
 import { acceptedEncodings } from '../scripts/precompressed-assets.ts'
+import viteConfig from '../vite.config.ts'
 
 test('ranks supported encodings by quality and excludes q=0', () => {
   assert.deepEqual(acceptedEncodings(undefined), [])
@@ -26,6 +28,11 @@ test('ranks supported encodings by quality and excludes q=0', () => {
   assert.deepEqual(acceptedEncodings('gzip, zstd;q=0, *;q=0.5'), [
     { encoding: 'gzip', quality: 1 }, { encoding: 'br', quality: 0.5 }
   ])
+})
+
+test('only lanes with a published SDK rewrite its modules', () => {
+  const names = (viteConfig.plugins as Plugin[]).map(plugin => plugin.name)
+  assert.deepEqual(names, [...(usesSourceBuiltSdk() ? [] : ['lazy-beacon-transports', 'externalize-inline-images']), 'precompressed-assets'])
 })
 
 async function request(origin: string, file: string, headers: OutgoingHttpHeaders) {
@@ -53,7 +60,15 @@ test('Vite emits sidecars and both previews negotiate compressed assets and reva
         const chunks = Object.values(bundle).filter(chunk => chunk.type === 'chunk')
         const signClientPath = '/node_modules/@walletconnect/sign-client/'
         const signClientChunks = chunks.filter(chunk => Object.keys(chunk.modules).some(id => id.includes(signClientPath)))
-        assert(signClientChunks.some(chunk => chunk.isDynamicEntry), 'The real SignClient must have an async entry')
+        assert(signClientChunks.length > 0, 'Expected SignClient chunk in bundle')
+        // The remote lane bundles the SDK as built, so nothing is deferred there.
+        if (usesSourceBuiltSdk()) return
+        const dynamicChunks = new Set(chunks.filter(chunk => chunk.isDynamicEntry).map(chunk => chunk.fileName))
+        for (const name of dynamicChunks) {
+          const chunk = bundle[name]
+          if (chunk?.type === 'chunk') for (const imported of chunk.imports) dynamicChunks.add(imported)
+        }
+        assert(signClientChunks.some(chunk => dynamicChunks.has(chunk.fileName)), 'The real SignClient must have an async entry')
         const coldChunks = new Set(chunks.filter(chunk => chunk.isEntry).map(chunk => chunk.fileName))
         for (const name of coldChunks) {
           const chunk = bundle[name]
@@ -66,12 +81,12 @@ test('Vite emits sidecars and both previews negotiate compressed assets and reva
   })
   const assets = await readdir(path.join(outDir, 'assets'))
   const images = assets.filter(name => inlineImageName.test(name))
-  assert(images.length > 0, 'Expected externalized images from Beacon UI')
-  for (const name of assets.filter(name => name.endsWith('.js'))) {
-    const code = await readFile(path.join(outDir, 'assets', name), 'utf8')
-    assert.doesNotMatch(code, /data:image\/(?:png|jpe?g|webp|gif|svg\+xml);base64,[A-Za-z0-9+/]{1366,}/i)
-    assert.doesNotMatch(code, /ROLLDOWN_FILE_URL_/)
-  }
+  const scripts = await Promise.all(assets.filter(name => name.endsWith('.js')).map(name => readFile(path.join(outDir, 'assets', name), 'utf8')))
+  const inline = scripts.some(code => /data:image\/(?:png|jpe?g|webp|gif|svg\+xml);base64,[A-Za-z0-9+/]{1366,}/i.test(code))
+  // Beacon UI ships its images inline. The remote lane must leave them there.
+  assert.equal(inline, usesSourceBuiltSdk())
+  assert.equal(images.length > 0, !usesSourceBuiltSdk())
+  for (const code of scripts) assert.doesNotMatch(code, /ROLLDOWN_FILE_URL_/)
   const imageTypes: Record<string, string> = {
     '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif', '.svg': 'image/svg+xml'
   }

@@ -31,6 +31,9 @@ export interface UmamiAdapterSession extends WalletAdapterSession {
   reject(action: WalletAction, options?: UmamiActionOptions): Promise<void>
 }
 
+// Maroni names the requesting dApp in the dialog body, Umami in the title.
+export const umamiSignRequester = /Umami lifecycle test asks you to sign this payload|Umami lifecycle test\/dApp Pairing Request/
+
 export function umamiDialog(page: Page, title: string | RegExp) {
   return page.getByRole('dialog').filter({ has: page.getByText(title, { exact: true }) })
 }
@@ -59,13 +62,13 @@ export const umamiAdapter: WalletAdapter<UmamiLaunchOptions, UmamiAdapterSession
     walletHandle.protect(mnemonic, password)
 
     async function handle(action: WalletAction, approve: boolean, options?: UmamiActionOptions) {
-      const dialog = umamiDialog(walletHandle.page, action === 'permission' ? 'Permission Request' : /\/dApp Pairing Request$/)
+      const dialog = umamiDialog(walletHandle.page, action === 'permission' ? 'Permission Request' : /Sign Payload Request|\/dApp Pairing Request$/)
       await options?.awaitDialog?.(dialog)
       await options?.onDialogVisible?.(dialog)
       if (action === 'permission') {
         await expect(dialog).toContainText(options?.expectedText ?? 'Umami lifecycle test')
         if (approve) {
-          await dialog.getByRole('textbox', { name: 'address', exact: true }).fill(address)
+          await dialog.getByRole('textbox', { name: /^(?:address|Select Account)$/ }).fill(address)
           await expect(dialog.getByTestId('selected-address-tile-' + address)).toBeVisible()
           await dialog.getByRole('button', { name: 'Allow', exact: true }).click()
         } else {
@@ -73,6 +76,7 @@ export const umamiAdapter: WalletAdapter<UmamiLaunchOptions, UmamiAdapterSession
         }
         return
       }
+      await expect(dialog).toContainText(options?.expectedText ?? umamiSignRequester)
       if (approve) {
         await options?.onBeforeUnlock?.()
         try {

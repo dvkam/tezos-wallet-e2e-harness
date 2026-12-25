@@ -1,6 +1,7 @@
 import { NetworkType, PermissionScope, TezosOperationType } from '@ecadlabs/beacon-types'
 import { TezosToolkit } from '@taquito/taquito'
 import { kukaiTezboxOrigin, kukaiTezboxRpc } from '../lib/kukai-tezbox.mjs'
+import { tezosNetwork } from './account'
 import { createKukaiTezboxApi } from './kukai-tezbox-ui'
 import { sandboxChain } from './sandbox-chain'
 import { createP2PWallet } from './temple-wallet'
@@ -19,12 +20,13 @@ async function proveChain() {
 
 async function activeAccount() {
   const account = await wallet.client.getActiveAccount()
-  if (!account || account.network.type !== network.type || account.network.name !== network.name ||
-      account.network.rpcUrl !== network.rpcUrl || !account.scopes.includes(PermissionScope.OPERATION_REQUEST)) {
+  const accountNetwork = account ? tezosNetwork(account) : undefined
+  if (!account || !accountNetwork || accountNetwork.type !== network.type || accountNetwork.name !== network.name ||
+      accountNetwork.rpcUrl !== network.rpcUrl || !account.scopes.includes(PermissionScope.OPERATION_REQUEST)) {
     throw new Error('Kukai did not authorize the compiled Tezbox network')
   }
   const { address, publicKey, scopes } = account
-  return { address, publicKey, scopes, network: account.network }
+  return { address, publicKey, scopes: scopes as PermissionScope[], network: accountNetwork }
 }
 
 const api = createKukaiTezboxApi({

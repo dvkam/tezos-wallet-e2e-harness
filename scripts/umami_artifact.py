@@ -21,16 +21,18 @@ def fork_config(manifest, official):
     relays=candidate['relayHosts']
     version=candidate['version']
     executable=candidate['executable']
+    url=candidate['url']
     if (candidate.get('qualifiesPublished') is not False or
         not isinstance(version,str) or not version or
         not isinstance(executable,str) or not re.fullmatch(r'opt/Maroni/[@a-zA-Z0-9_-]+', executable) or
+        not isinstance(url,str) or not re.fullmatch(r'https://github\.com/dvkam/maroni/releases/download/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+\.deb', url) or
         not isinstance(sha,str) or not re.fullmatch(r'[a-f0-9]{64}', sha) or sha==official['sha256'] or
         not isinstance(commit,str) or not re.fullmatch(r'[a-f0-9]{40}', commit) or commit==official['sourceCommit'] or
         not isinstance(relays,list) or not relays or
         any(not isinstance(host,str) or not re.fullmatch(r'[a-z0-9-]+(?:\.[a-z0-9-]+)+', host) or
             host=='papers.tech' or host.endswith('.papers.tech') for host in relays) or len(set(relays))!=len(relays)):
         raise ValueError('Invalid non-qualifying Maroni fork manifest')
-    return {**official, 'name':'Maroni', 'version':version, 'sha256':sha, 'sourceCommit':commit,
+    return {**official, 'name':'Maroni', 'version':version, 'sha256':sha, 'sourceCommit':commit, 'url':url,
             'executable':executable,
             'distribution':'forked-linux-deb', 'qualifiesPublished':False, 'relayHosts':relays,
             'source':'https://github.com/dvkam/maroni/tree/'+commit}
@@ -119,35 +121,53 @@ def extract(archive, directory, config):
             if temporary.exists():shutil.rmtree(temporary)
     return verify(archive,directory,config)
 
+def download(config, archive):
+    archive.parent.mkdir(parents=True,exist_ok=True)
+    fd,name=tempfile.mkstemp(prefix='download-',dir=archive.parent);temporary=Path(name)
+    try:
+        with os.fdopen(fd,'wb') as stream,urllib.request.urlopen(config['url'],timeout=120) as response:
+            count=0
+            while chunk:=response.read(1024*1024):
+                count+=len(chunk)
+                if count>512*1024*1024:raise ValueError(config['name']+' archive exceeds size limit')
+                stream.write(chunk)
+        if file_digest(temporary)!=config['sha256']:raise ValueError('Downloaded '+config['name']+' archive SHA256 does not match the pin')
+        temporary.replace(archive)
+    finally:temporary.unlink(missing_ok=True)
+
 def acquire(config):
     artifact_root=Path(os.environ.get('WALLET_ARTIFACT_ROOT', str(ROOT/'.artifacts')))
     archive=artifact_root/'umami'/Path(config['archive']).name; directory=artifact_root/'umami/unpacked'
-    archive.parent.mkdir(parents=True,exist_ok=True)
     if archive.is_symlink() or directory.is_symlink():raise ValueError('Refusing symlinked Umami artifact path')
-    if not archive.exists():
-        fd,name=tempfile.mkstemp(prefix='umami-download-',dir=archive.parent);temporary=Path(name)
-        try:
-            with os.fdopen(fd,'wb') as stream,urllib.request.urlopen(config['url'],timeout=120) as response:
-                count=0
-                while chunk:=response.read(1024*1024):
-                    count+=len(chunk)
-                    if count>512*1024*1024:raise ValueError('Umami archive exceeds size limit')
-                    stream.write(chunk)
-            if file_digest(temporary)!=config['sha256']:raise ValueError('Downloaded Umami SHA256 mismatch')
-            temporary.replace(archive)
-        finally:temporary.unlink(missing_ok=True)
+    if not archive.exists():download(config,archive)
     return extract(archive,directory,config)
 
+def resolve_maroni_archive(artifact_root: Path, config: dict, do_acquire: bool) -> Path:
+    env_deb = (os.environ.get('MARONI_DEB') or os.environ.get('UMAMI_FORK_DEB') or '').strip()
+    if env_deb:
+        archive = Path(env_deb)
+        if not archive.is_file():
+            raise ValueError('MARONI_DEB / UMAMI_FORK_DEB does not point to a file: ' + env_deb)
+        return archive
+    filename = f"maroni_{config['version']}_amd64.deb"
+    cached = artifact_root / 'maroni' / config['sha256'] / filename
+    if cached.is_file():
+        return cached
+    legacy = artifact_root / 'maroni-actions' / filename
+    if legacy.is_file() and file_digest(legacy) == config['sha256']:
+        return legacy
+    if do_acquire:
+        download(config, cached)
+        return cached
+    raise ValueError('Set MARONI_DEB (or UMAMI_FORK_DEB) to the pinned Maroni Debian package, or run npm run maroni:acquire to download it.')
+
 if __name__=='__main__':
-    parser=argparse.ArgumentParser();parser.add_argument('--acquire',action='store_true');parser.add_argument('--fork',action='store_true');args=parser.parse_args()
+    parser=argparse.ArgumentParser();parser.add_argument('--acquire',action='store_true');parser.add_argument('--fork',action='store_true');parser.add_argument('--maroni',action='store_true');args=parser.parse_args()
     config=json.loads((ROOT/'fixtures/umami.json').read_text())
     artifact_root=Path(os.environ.get('WALLET_ARTIFACT_ROOT', str(ROOT/'.artifacts')))
-    if args.fork:
+    if args.fork or args.maroni:
         config=fork_config(ROOT/'fixtures/maroni-fork.json',config)
-        fork_deb=os.environ.get('UMAMI_FORK_DEB', '').strip()
-        if not fork_deb or not Path(fork_deb).is_file():
-            raise ValueError('Set UMAMI_FORK_DEB to the pinned Maroni Debian package. See README for the Actions artifact and re-pin instructions if it has expired.')
-        archive=Path(fork_deb)
+        archive=resolve_maroni_archive(artifact_root, config, args.acquire)
         directory=artifact_root/'umami-fork'/config['sha256']/'unpacked'
         result=extract(archive,directory,config) if args.acquire else verify(archive,directory,config)
     else:

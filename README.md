@@ -1,6 +1,6 @@
 # Tezos wallet end-to-end tests
 
-This repository tests Beacon and Taquito consumer web apps against real Tezos wallets across three pinned dependency lanes: `stable`, `candidate`, and `historical`. It supports Temple, Kukai, and Umami. Each test page exposes every user control programmatically on `window.dappApi` so automation and manual clicks share one code path.
+This repository tests Beacon and Taquito consumer web apps against real Tezos wallets across four pinned dependency lanes: `stable`, `candidate`, `remote`, and `historical`. It supports Temple, Kukai, and Maroni (plus legacy Umami diagnostics). Each test page exposes every user control programmatically on `window.dappApi` so automation and manual clicks share one code path.
 
 Every runner copies the source tree and one lane lockfile into an isolated temporary directory, runs `npm ci --ignore-scripts`, checks the installed dependency graph, builds the test app, runs Playwright with zero retries and one worker, and deletes the temporary workspace and browser profiles on exit.
 
@@ -31,13 +31,15 @@ npm test
 npm run build
 npm run consumer:check -- --lane stable
 npm run consumer:check -- --lane candidate
+npm run sdk:acquire && npm run sdk:verify
+npm run consumer:check -- --lane remote
 ```
 
 `npm test` runs the unit tests and invariant checks. `consumer:check` verifies that each lane installs cleanly from its lockfile, passes typechecking and build, and satisfies the formal verdict checks. Passing `consumer:check` confirms the test suite works. It does not test any real wallet.
 
 ## How to run wallet workflows
 
-All wallet commands default to the `stable` lane. Append `-- --lane candidate` or `-- --lane historical` to select another lane. Run real-wallet commands one at a time because they share public Beacon relays and RPC endpoints.
+All wallet commands default to the `stable` lane. Append `-- --lane candidate`, `-- --lane remote`, or `-- --lane historical` to select another lane. `stable` and `candidate` are the release-gating consumer lanes; `remote` is an experimental patch-testing lane checked in CI (`Deterministic checks / remote`) using SHA-512-pinned tarballs (`file:.remote-sdk/*.tgz`) of all 18 Taquito and 12 Beacon packages, of which the lane loads the 18 its pages need. `npm run sdk:acquire` builds them from two exact source commits, so the lane depends on GitHub and npm but on no preview storage (see [the maintainer runbook](docs/verification.md) for the pin-refresh steps). Run real-wallet commands one at a time because they share public Beacon relays and RPC endpoints.
 
 ### Temple
 
@@ -126,41 +128,36 @@ All wallet commands default to the `stable` lane. Append `-- --lane candidate` o
 
    The Tezbox variant does not qualify the pinned Kukai build. See [the Kukai guide](docs/kukai.md) for reproducibility notes, findings, and variant limits.
 
-### Umami
+### Maroni (diagnostic Umami-adapter runs and legacy Umami)
 
-1. Download and verify the pinned Umami `2.3.8` Debian package:
-
-   ```sh
-   npm run umami:acquire && npm run umami:verify
-   ```
-
-2. Run the three-attempt diagnostic lifecycle:
+1. Acquire and verify the pinned Maroni `0.1.0` Linux amd64 package from [Maroni's test-build prerelease](https://github.com/dvkam/maroni/releases/tag/test-build-095405b) (or point `MARONI_DEB` at a local copy of the pinned `.deb`):
 
    ```sh
-   xvfb-run -a npm run umami:diagnostics -- --lane stable
-   xvfb-run -a npm run umami:diagnostics -- --lane candidate
+   npm run maroni:acquire && npm run maroni:verify
    ```
 
-3. The fork runner uses the unsigned Maroni `0.1.0` Linux amd64 package from [Maroni's desktop-deb workflow](https://github.com/dvkam/maroni/actions/runs/47922142183). [The Maroni pin](fixtures/maroni-fork.json) records the source commit, package SHA-256, executable, and Octez relay hosts. The build uses Beacon `4.9.0-ecad` and Taquito `25.2.0`. The artifact expires after seven days. Keep the original `.deb` to rerun this pin. If its bytes are unavailable, use a new CI artifact and update the pin and release evidence together.
+   [The Maroni pin](fixtures/maroni-fork.json) records the source commit (`095405bcf773cbb3415eb6db9ce7f049f1a1a948`), archive SHA-256, download URL, executable, and Octez relay hosts.
+
+2. Run the diagnostic Maroni lifecycle (pass `--repeats N` to run repeated simulations, and `--lane remote` to test unreleased dApp-side Taquito and Beacon SDK patches):
 
    ```sh
-   gh run download 47922142183 --repo dvkam/maroni \
-     --name maroni-linux-amd64-6ca3ee0ffb6461732fcb4167ff89580789c45430 \
-     --dir .artifacts/maroni-actions
-   export UMAMI_FORK_DEB="$PWD/.artifacts/maroni-actions/maroni_0.1.0_amd64.deb"
-   npm run umami:acquire -- --fork
-   npm run umami:verify -- --fork
-   xvfb-run -a npm run umami:fork -- --lane stable
+   xvfb-run -a npm run maroni:lifecycle -- --lane remote
+   xvfb-run -a npm run maroni:lifecycle -- --lane remote --repeats 10
+   xvfb-run -a npm run maroni:lifecycle -- --lane candidate
    ```
 
-   Fork evidence records the wallet's observed relay hosts. A passing fork workflow must contact a declared relay and must not contact `papers.tech`. The fork cannot qualify the published release. The nine published Umami 2.3.8 lifecycle attempts failed at permission. Official qualification still needs a Trilitech Linux release with working relays and passing lifecycle evidence.
+   **Scope notes:**
+   - **Diagnostic identity:** `maroni:lifecycle` and `maroni:tezbox` reuse the Umami adapter path (`result.json` records `wallet: "umami"` and `qualifiesPublished: false`) and cannot qualify an official Trilitech Umami release or act as a first-class Maroni release gate yet.
+   - **dApp-side vs wallet-side SDK scope:** `--lane remote` tests unreleased dApp-side Taquito (`d2cba65d6618bda6990e5e35ab986470840b53e5`) and Beacon (`ffe3153e7b6464373e8676000582ea74a3f5a86d`) patches against the pinned Maroni `095405b` desktop wallet, whose embedded wallet dependencies are published `@ecadlabs/beacon-wallet@4.9.0-ecad` and `@taquito/*@25.2.0`. `fixtures/remote-sdk.json` also pins the unreleased `beacon-wallet`, but this Maroni build does not contain it.
+   - **UI automation:** The pinned Maroni `095405b` build exposes `window.maroniApi` (installed via `installMaroniUi(window)` in `apps/desktop/src/index.tsx`), while dApp pages remain strictly driven via `window.dappApi`. In this diagnostic PR, `maroni:lifecycle` reuses the existing Umami Playwright adapter (`e2e/adapters/umami-adapter.ts`, which drives Electron dialogs via role/text locators for mnemonic import, password entry, permission approval, and payload signing/rejection) so Maroni and legacy Umami share one adapter path; migrating Maroni wallet steps onto `window.maroniApi` is tracked as a follow-up alongside first-class Maroni identity.
+   - **Relay evidence:** Maroni evidence records observed relay hosts. A passing workflow must contact a declared Octez relay and must not contact `papers.tech`. Legacy `umami:acquire`, `umami:verify`, `umami:diagnostics`, and `umami:fork` commands remain available.
 
-4. For Tezbox, pull the pinned image in the [Temple instructions](#temple). Install OpenSSL 3, `libnss3-tools`, and `authbind`. If port 443 needs elevation and no `authbind` rule exists for it, grant your test account permission once. Run the test as your account, not as root.
+3. For Tezbox, pull the pinned image in the [Temple instructions](#temple). Install OpenSSL 3, `libnss3-tools`, and `authbind`. If port 443 needs elevation and no `authbind` rule exists for it, grant your test account permission once. Run the test as your account, not as root.
 
    ```sh
    test ! -e /etc/authbind/byport/443 && sudo install -o "$(id -un)" -m 500 /dev/null /etc/authbind/byport/443
+   authbind --deep xvfb-run -a npm run maroni:tezbox -- --lane remote
    authbind --deep xvfb-run -a npm run umami:tezbox -- --lane stable
-   authbind --deep xvfb-run -a npm run umami:fork:tezbox -- --lane stable
    ```
 
    The runner adds `https://tezbox.test/umami` through Umami's Add Network form. Electron resolves the hostname to the proxy on `127.0.0.1:443`. Run one Umami Tezbox test at a time. The runner creates a CA and trusts it only in the test profile. The form has no explicit port. The runner leaves certificate checks on and does not patch Umami. The proxy serves the wallet's background TzKT reads for this test only. It reads the funded account balance and head level from Tezbox and returns empty lists for unused views. The transfer uses Tezbox RPC, not the indexer fixture. Check `result.json` for the transfer verdict and the raw measurement for wallet health.

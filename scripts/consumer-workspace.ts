@@ -3,20 +3,23 @@ import { createHash } from 'node:crypto'
 import path from 'node:path'
 import { tmpdir } from 'node:os'
 import { ensureDiskSpace } from './disk-space.mjs'
+import { beaconTarballName, loadRemoteSdkConfig, remoteSdkDir, taquitoTarballName, verifyRemoteSdk } from './remote-sdk.ts'
 
 export const laneVersions = {
   stable: { beacon: '4.8.5-ecad', taquito: '25.1.1' },
-  candidate: { beacon: '4.9.0-ecad-beta.0', taquito: '25.2.0-beta1' },
+  candidate: { beacon: '4.9.0-ecad', taquito: '25.2.0' },
+  remote: { beacon: '4.9.0-ecad', taquito: '25.2.0', remote: true },
   historical: { beacon: '4.8.4-ecad', taquito: '25.1.0' }
-}
+} as const
 export type ConsumerLane = keyof typeof laneVersions
+export const isRemoteLane = (lane: ConsumerLane) => lane === 'remote'
 const modes = ['lifecycle', 'network', 'transfer', 'check', 'shadownet-network', 'requests', 'picker', 'shadownet-control', 'shadownet-transfer'] as const
 
 export function parseRunArgs(args: readonly string[]) {
   const mode = modes.find(candidate => candidate === (args[0] ?? 'lifecycle'))
   if (!mode) throw new Error('Expected a mode: ' + modes.join(', '))
   const rest = args.slice(1)
-  if (rest.length && (rest.length !== 2 || rest[0] !== '--lane')) throw new Error('Use --lane stable|candidate|historical')
+  if (rest.length && (rest.length !== 2 || rest[0] !== '--lane')) throw new Error('Use --lane stable|candidate|remote|historical')
   const lane = rest[1] ?? 'stable'
   if (!Object.hasOwn(laneVersions, lane)) throw new Error('Unknown consumer lane: ' + lane)
   return { mode, lane: lane as ConsumerLane }
@@ -80,6 +83,25 @@ export async function prepareWorkspace({ sourceRoot, lane, reportDirectory, extr
     for (const name of ['package.json', 'package-lock.json']) {
       await cp(path.join(sourceRoot, 'consumers', lane, name), path.join(workspace, name))
       await cp(path.join(workspace, name), path.join(reportDirectory, name))
+    }
+    if (isRemoteLane(lane)) {
+      const config = loadRemoteSdkConfig()
+      const verified = verifyRemoteSdk(config)
+      await writeFile(path.join(reportDirectory, 'remote-sdk.json'), JSON.stringify({
+        taquito: { repo: config.taquito.repo, ...verified.taquito },
+        beacon: { repo: config.beacon.repo, ...verified.beacon }
+      }, null, 2) + '\n')
+      const sdkDestination = path.join(workspace, '.remote-sdk')
+      await mkdir(sdkDestination, { recursive: true })
+      const sdkSource = remoteSdkDir(config)
+      for (const pkg of config.taquito.packages) {
+        const filename = taquitoTarballName(pkg, config.taquito.version)
+        await cp(path.join(sdkSource, filename), path.join(sdkDestination, filename))
+      }
+      for (const pkg of config.beacon.packages) {
+        const filename = beaconTarballName(pkg, config.beacon.version)
+        await cp(path.join(sdkSource, filename), path.join(sdkDestination, filename))
+      }
     }
     const snapshot = JSON.stringify(Object.fromEntries(Object.entries(sourceHashes).sort()), null, 2) + '\n'
     await writeFile(path.join(reportDirectory, 'source-files.json'), snapshot)

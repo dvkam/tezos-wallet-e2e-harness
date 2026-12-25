@@ -40,3 +40,30 @@ jobs:
           name: harness-checks-${{ matrix.lane }}
           path: reports/temple-check-*/
           retention-days: 7
+
+  remote:
+    name: Deterministic checks / remote
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24.22.1
+          cache: npm
+          cache-dependency-path: consumers/remote/package-lock.json
+      - name: Acquire pinned remote Taquito and Beacon tarballs
+        run: npm run sdk:acquire
+      - name: Verify pinned remote SDK tarballs
+        run: npm run sdk:verify
+      - name: Install and attest graph, typecheck, build and verify verdicts
+        run: npm run consumer:check -- --lane remote
+      - name: Verify actual runner interruption and cleanup
+        run: npm run verify:runner
+      - name: Preserve deterministic-check diagnostics
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: harness-checks-remote
+          path: reports/temple-check-*/
+          retention-days: 7

@@ -1,8 +1,9 @@
 {
   "version": "0.1.0",
-  "sourceCommit": "6ca3ee0ffb6461732fcb4167ff89580789c45430",
-  "sha256": "96dfc7b6c0673833511577e06b7376dfeffab0f516b6003e0c5545327482e7ab",
+  "sourceCommit": "095405bcf773cbb3415eb6db9ce7f049f1a1a948",
+  "sha256": "4c7643e38b60307b73fce3ae5cbe0f7dcac8cf1e4c0fb0bb28f09333f0c4b0b7",
   "executable": "opt/Maroni/@maronidesktop",
+  "url": "https://github.com/dvkam/maroni/releases/download/test-build-095405b/maroni_0.1.0_amd64.deb",
   "qualifiesPublished": false,
   "relayHosts": [
     "beacon-node-1.octez.io",

@@ -1,3 +1,4 @@
+import { tezosNetwork } from './account'
 import { parseConsumerConfig } from './config'
 import { TezosToolkit } from '@taquito/taquito'
 import { createTempleWallet, createP2PWallet } from './temple-wallet'
@@ -27,7 +28,7 @@ async function activeAccount() {
   return account ? {
     address: account.address,
     publicKey: account.publicKey,
-    network: account.network.type
+    network: tezosNetwork(account).type
   } : null
 }
 const api = createMainnetApi({

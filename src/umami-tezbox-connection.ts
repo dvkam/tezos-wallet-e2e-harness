@@ -1,6 +1,7 @@
 import { NetworkType, PermissionScope, TezosOperationType } from '@ecadlabs/beacon-types'
 import { TezosToolkit } from '@taquito/taquito'
 import { umamiTezboxNetwork, umamiTezboxRpc } from '../lib/umami-tezbox.ts'
+import { tezosNetwork } from './account'
 import { sandboxChain, sandboxRpc } from './sandbox-chain'
 import { createP2PWallet } from './temple-wallet'
 import { bindUi } from './ui-binding'
@@ -20,12 +21,13 @@ async function proveChain() {
 
 async function activeAccount() {
   const account = await wallet.client.getActiveAccount()
-  if (!account || account.network.type !== network.type || account.network.name !== network.name ||
-      account.network.rpcUrl !== network.rpcUrl || !account.scopes.includes(PermissionScope.OPERATION_REQUEST)) {
+  const accountNetwork = account ? tezosNetwork(account) : undefined
+  if (!account || !accountNetwork || accountNetwork.type !== network.type || accountNetwork.name !== network.name ||
+      accountNetwork.rpcUrl !== network.rpcUrl || !account.scopes.includes(PermissionScope.OPERATION_REQUEST)) {
     throw new Error('Umami did not authorize the Tezbox network')
   }
   const { address, publicKey, scopes } = account
-  return { address, publicKey, scopes, network: account.network }
+  return { address, publicKey, scopes: scopes as PermissionScope[], network: accountNetwork }
 }
 
 const { api, acknowledge } = createUmamiTezboxApi({
