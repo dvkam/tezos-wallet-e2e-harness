@@ -78,5 +78,7 @@ export const mutations: readonly Mutation[] = [
   { id: 'wc-wallet-sends-legacy-ack', package: wallet, file: walletTransport,
     find: 'return (_a = pending.acknowledgement) !== null && _a !== void 0 ? _a : { id: ack.id };', replace: 'return { id: ack.id };', kills: ['wc.request-ack.end-to-end'] },
   { id: 'wc-account-change-not-checked', package: wallet, file: walletTransport,
-    find: 'if (nonConforming) {', replace: 'if (false) {', kills: ['wc.account-change'] }
+    find: 'if (nonConforming) {', replace: 'if (false) {', kills: ['wc.account-change'] },
+  { id: 'wc-account-change-not-sent', package: wallet, file: walletTransport,
+    find: 'if (deserialized.type === beacon_types_1.BeaconMessageType.ChangeAccountRequest) {', replace: 'if (false) {', kills: ['wc.account-change.fast-answer'] }
 ]

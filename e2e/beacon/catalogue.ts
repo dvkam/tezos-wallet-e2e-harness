@@ -136,5 +136,10 @@ export const catalogue: readonly CatalogueEntry[] = [
     id: 'wc.account-change', patches: ['9c1a2604', 'ffe3153e'], kind: 'security', ...lanes('not-applicable', 'not-applicable', 'fail'),
     claim: 'Account changes the session cannot take are refused with WalletConnectPairingRequiredError and change nothing; a same-network change reaches the dApp as a session update.',
     note: noWalletTransport
+  },
+  {
+    id: 'wc.account-change.fast-answer', patches: ['9c1a2604'], kind: 'robustness', ...lanes('not-applicable', 'not-applicable', 'fail'),
+    claim: 'changeAccount() completes, and the wallet stores the new account, when the dApp answers the session update before the relay has confirmed the wallet\'s publish.',
+    note: noWalletTransport + ' 4.9.0 does not send a session update for an account change at all.'
   }
 ]

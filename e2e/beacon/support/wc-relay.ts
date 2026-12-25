@@ -8,15 +8,20 @@ import type { AddressInfo } from 'node:net'
 import type { Duplex } from 'node:stream'
 
 type Stored = { topic: string; message: string; publishedAt: number; tag: number }
-type Client = { socket: Duplex; subscriptions: Map<string, string>; send(text: string): void; alive: boolean }
+type Client = { socket: Duplex; subscriptions: Map<string, string>; send(text: string): void; alive: boolean; unacknowledged: Map<number, Stored> }
 
-export type WcRelayRecord = { at: number; method: string; topic?: string; tag?: number }
+/** `deliver` and `acknowledged` are the relay's own records of an irn_subscription and the client's answer to it. */
+export type WcRelayRecord = { at: number; method: string; topic?: string; tag?: number; clients?: number }
 
 export type WcRelay = {
   url: string
   log: WcRelayRecord[]
   /** Deliver every published message this many extra times. */
   duplicates: number
+  /** Answer irn_publish this much later than the message is delivered, as a slow relay can. */
+  publishAckDelayMs: number
+  /** Deliver messages with this tag after a delay, for a peer that takes its time to answer. */
+  delayedTag: { tag: number; ms: number } | undefined
   /** Hold published messages until release() is called. */
   hold(): void
   release(order?: 'sent' | 'reversed'): void
@@ -45,23 +50,28 @@ export async function startWcRelay(): Promise<WcRelay> {
   let nextRequest = 1
 
   const deliver = (stored: Stored, except?: Client) => {
-    let delivered = false
+    let delivered = 0
     for (const client of clients) {
       const id = client.subscriptions.get(stored.topic)
-      if (!id || client === except) continue
-      delivered = true
+      if (!id || client === except || client.socket.destroyed) continue
+      delivered++
+      const request = Date.now() * 1000 + (nextRequest++ % 1000)
+      client.unacknowledged.set(request, stored)
       client.send(JSON.stringify({
-        id: Date.now() * 1000 + (nextRequest++ % 1000), jsonrpc: '2.0', method: 'irn_subscription',
+        id: request, jsonrpc: '2.0', method: 'irn_subscription',
         params: { id, data: { topic: stored.topic, message: stored.message, publishedAt: stored.publishedAt, tag: stored.tag } }
       }))
     }
-    if (!delivered) mailbox.set(stored.topic, [...(mailbox.get(stored.topic) ?? []), stored])
+    log.push({ at: Date.now() - started, method: 'deliver', topic: stored.topic, tag: stored.tag, clients: delivered })
+    if (delivered === 0) mailbox.set(stored.topic, [...(mailbox.get(stored.topic) ?? []), stored])
   }
 
   const relay: WcRelay = {
     url: '',
     log,
     duplicates: 0,
+    publishAckDelayMs: 0,
+    delayedTag: undefined,
     hold() { held = [] },
     release(order = 'sent') {
       const messages = held ?? []
@@ -101,9 +111,12 @@ export async function startWcRelay(): Promise<WcRelay> {
     else if (request.method === 'irn_unsubscribe' && topic) { client.subscriptions.delete(topic); respond(true) }
     else if (request.method === 'irn_publish' && topic) {
       const stored: Stored = { topic, message: String(params.message), publishedAt: Date.now(), tag: Number(params.tag ?? 0) }
-      respond(true)
+      if (relay.publishAckDelayMs > 0) setTimeout(() => respond(true), relay.publishAckDelayMs)
+      else respond(true)
       if (held) { held.push(stored); return }
-      for (let copy = 0; copy <= relay.duplicates; copy++) deliver(stored, client)
+      const send = () => { for (let copy = 0; copy <= relay.duplicates; copy++) deliver(stored, client) }
+      if (relay.delayedTag?.tag === stored.tag) setTimeout(send, relay.delayedTag.ms)
+      else send()
     } else if (request.method === 'irn_batchFetchMessages' || request.method === 'irn_fetchMessages') {
       const topics = Array.isArray(params.topics) ? params.topics.map(String) : topic ? [topic] : []
       const messages = topics.flatMap(name => mailbox.get(name) ?? [])
@@ -125,6 +138,7 @@ export async function startWcRelay(): Promise<WcRelay> {
     const client: Client = {
       socket,
       subscriptions: new Map(),
+      unacknowledged: new Map(),
       alive: true,
       send(text) { if (!socket.destroyed) socket.write(frame(1, Buffer.from(text))) }
     }
@@ -156,14 +170,25 @@ export async function startWcRelay(): Promise<WcRelay> {
         if ((first & 0x80) === 0) continue
         const text = Buffer.concat(fragments).toString('utf8')
         fragments = []
-        let message: { id?: number | string; method?: string; params?: Record<string, unknown> }
+        let message: { id?: number | string; method?: string; params?: Record<string, unknown>; result?: unknown }
         try { message = JSON.parse(text) } catch { continue }
+        if (message.method === undefined && client.unacknowledged.has(Number(message.id))) {
+          const stored = client.unacknowledged.get(Number(message.id))!
+          client.unacknowledged.delete(Number(message.id))
+          log.push({ at: Date.now() - started, method: 'acknowledged', topic: stored.topic, tag: stored.tag })
+          continue
+        }
         if (typeof message.method === 'string' && (typeof message.id === 'number' || typeof message.id === 'string')) {
           onRequest(client, message as { id: number | string; method: string; params: Record<string, unknown> })
         }
       }
     })
-    const gone = () => { clients.delete(client) }
+    // What a closed connection never acknowledged goes back to the mailbox for its next subscriber.
+    const gone = () => {
+      if (!clients.delete(client)) return
+      for (const stored of client.unacknowledged.values()) mailbox.set(stored.topic, [...(mailbox.get(stored.topic) ?? []), stored])
+      client.unacknowledged.clear()
+    }
     socket.on('close', gone)
     socket.on('error', gone)
   })
