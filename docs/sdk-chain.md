@@ -122,6 +122,7 @@ npm run sdk:chain -- --lane candidate --control gas-buffer-zero --baseline repor
 - Sapling. `@taquito/sapling` is not in the lane lockfiles. `rpc.constants` checks only that Sapling diff offsets are validated before a request.
 - The risk map lists every changed area without a case under "Changes the suite does not exercise".
 - A chain reorganisation. One Tezbox node does not fork, so `OperationReorgError` and re-inclusion in the wallet API are not exercised.
+- `atExactBlock()` and `@taquito/tzip16`, which read `script.storage` directly. `contract.cache` and `ticket.mint-transfer` only record which form of the script an abstraction holds.
 - `BeaconWallet`. It needs a wallet. The wallet runners and the Beacon tests own it.
 - `@taquito/remote-signer`, `@taquito/tezosx`, `@taquito/contracts-library`, `@taquito/ledger-signer`, `@taquito/tzip12`, `@taquito/tzip16` and `@taquito/timelock`. The lanes do not install them.
 - FA2 transfers. `ticket.mint-transfer` covers tickets instead.
