@@ -40,6 +40,18 @@ export const controls: Record<string, Control> = {
     alternatives: [{ find: 'this.MILLIGAS_BUFFER = 100 * 1000;', replace: 'this.MILLIGAS_BUFFER = 0;' }],
     mustFail: [],
     mustDiffer: ['origination.contract', 'call.entrypoint', 'estimate.vs-actual']
+  },
+  'forge-entrypoint-tag': {
+    about: 'The local forger loses the one-byte tag of the set_delegate entrypoint',
+    file: 'node_modules/@taquito/local-forging/dist/taquito-local-forging.umd.js',
+    alternatives: [{ find: "'03': 'set_delegate',", replace: "'03': 'set_delegate_',"}],
+    mustFail: ['offline.forge-vs-node']
+  },
+  'pack-int-tag': {
+    about: 'PACK writes the wrong tag byte for integers',
+    file: 'node_modules/@taquito/michel-codec/dist/taquito-michel-codec.umd.js',
+    alternatives: [{ find: 'wr.writeUint8(Tag.Int);', replace: 'wr.writeUint8(Tag.Int + 1);' }],
+    mustFail: ['offline.pack-vs-node']
   }
 }
 
