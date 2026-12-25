@@ -62,6 +62,21 @@ Amami cancels every plain `http://` request in a packaged build, and its Add Net
 
 Amami's main process asks GitHub for a newer release at startup. The harness observes renderer traffic only, so that request is not in the evidence.
 
+## Tezbox over HTTPS without a privileged port
+
+Both wallets need an HTTPS RPC URL, and neither network form has a separate port field. Earlier the harness bound its HTTPS proxy to `127.0.0.1:443`, which needs `authbind` or root. It no longer does.
+
+- The proxy listens on a loopback port the system picks.
+- The wallet is given `https://tezbox.test/<wallet>`, with no port, in its own Add Network form.
+- The wallet process starts with `--no-proxy-server --host-resolver-rules=MAP tezbox.test 127.0.0.1:<port>`. Chromium accepts a port in the replacement. The URL keeps the default HTTPS port and the connection goes to the proxy.
+- The proxy's certificate is issued for `tezbox.test` by a CA created for the run. `certutil` adds that CA to an NSS store inside the test profile. Chromium verifies the chain and the host name as usual.
+
+Nothing turns a certificate check off. `tests/desktop-https-proxy.test.ts` fails if any desktop wallet source contains a switch that would (`--ignore-certificate-errors`, `--allow-insecure-localhost`, `rejectUnauthorized`, `NODE_TLS_REJECT_UNAUTHORIZED`, `setCertificateVerifyProc`, a `certificate-error` handler and others), or mentions `authbind` or port 443. The same test connects to the real proxy and checks that a client without the run CA, or one asking for another host name, is refused.
+
+Tezbox evidence records `httpsProxy: { host, address, port }`. The verdict rejects a port below 1024 and any address but `127.0.0.1`.
+
+The harness relies on the resolver rule only for the requests the wallet page makes: its RPC calls and its TzKT reads.
+
 ## Screens
 
 | Step | Maroni | Amami |
