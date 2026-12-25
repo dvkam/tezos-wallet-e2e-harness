@@ -74,6 +74,8 @@ test('matches exact wallet findings without dropping raw evidence', () => {
   } }, attempt(1), attempt(2)]
   const result = check(values([http, duplicate]), stats)
   assert.equal(result.status, 'workflow-passed')
+  // Reviewed findings stay in the report and block nothing.
+  assert.deepEqual([result.blocking, result.reasons], [[], []])
   assert.deepEqual(result.findings.ambientService.map(entry => [entry.finding, entry.baselined]), [[http, true], [duplicate, true]])
   assert.deepEqual(result.attempts[0]?.health?.wallet.findings, [http, duplicate])
   const newFinding = check(values([{ ...http, detail: '401' }]), stats)
