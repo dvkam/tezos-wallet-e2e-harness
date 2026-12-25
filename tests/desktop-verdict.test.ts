@@ -24,8 +24,7 @@ test('three incomplete desktop wallet attempts remain diagnostic failures with t
 })
 test('completed evidence passes only with independent signatures and exact identity', () => {
   assert.equal(desktopVerdict('maroni', completeAttempts(), passedStats).status, 'workflow-passed')
-  // Amami's pinned artifact has no reviewed ambient baseline yet, so the same evidence stops one step short.
-  assert.equal(desktopVerdict('amami', completeAttempts('amami'), passedStats).status, 'workflow-passed-without-ambient-baseline')
+  assert.equal(desktopVerdict('amami', completeAttempts('amami'), passedStats).status, 'workflow-passed')
   const changed = completeAttempts()
   changed[0]!.signedRequests[1]!.requestedPayload += '00'
   assert.equal(desktopVerdict('maroni', changed, passedStats).status, 'diagnostic-failed')

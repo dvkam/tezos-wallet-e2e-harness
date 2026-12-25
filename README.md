@@ -166,6 +166,8 @@ Maroni (`dvkam/maroni`) and Amami (`melon-dog/amami`) are desktop wallets. One a
 
    Each pin declares what its wallet does when a request dialog is closed. The run checks the real wallet against that declaration. See [the desktop wallet notes](docs/desktop-wallets.md) for both wallets' screens, pairing, rejection behaviour and findings.
 
+   Amami 0.20.0 does not pass this lifecycle reliably. Its SDK can send the disconnect before the rejection response, which leaves the dApp's signing request pending.
+
 3. For Tezbox, pull the pinned image in the [Temple instructions](#temple). Install OpenSSL 3, `libnss3-tools`, and `authbind`. If port 443 needs elevation and no `authbind` rule exists for it, grant your test account permission once. Run the test as your account, not as root.
 
    ```sh

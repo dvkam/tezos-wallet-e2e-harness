@@ -119,3 +119,13 @@ The health observer records these requests with their real address,
   so the rules list is empty. That run still used the build-time rewrites of the
   SDK. Run `maroni-lifecycle-XLrJvR` repeated it on the same commits with the SDK
   bundled as built, with the same result. [Debian workflow run](https://github.com/dvkam/maroni/actions/runs/51747385570)
+- Amami 0.20.0 observation. One exploratory attempt in
+  `amami-lifecycle-A3xiVR` and the three attempts of `amami-lifecycle-2II2LF`
+  (`candidate` lane) ran the release package (archive SHA-256
+  `c4d86537efeefebfb684954d4a1f63361ec4188e66b239d43706bcf1ccefa5ef`). The
+  wallet findings in those four attempts were a `POST …/invite` answered with
+  HTTP 403 and its Chromium console error, and `POST …/invite` and
+  `POST …/createRoom` requests that failed with `net::ERR_FAILED` and their
+  console errors. None is a `GET`, so none qualifies and the rules list is
+  empty. They stay blocking. No attempt recorded a wallet `GET` failure.
+  [Amami findings](desktop-wallets.md#amami-findings)
