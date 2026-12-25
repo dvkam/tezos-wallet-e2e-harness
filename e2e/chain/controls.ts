@@ -19,11 +19,27 @@ type Control = {
 }
 
 export const controls: Record<string, Control> = {
+  'preapply-errors-ignored': {
+    about: 'Taquito no longer throws when the preapply result holds errors, so it injects operations the node already refused',
+    file: 'node_modules/@taquito/taquito/dist/taquito.umd.js',
+    alternatives: [{
+      find: "throw new TezosOperationError(errors, 'Error occurred during validation simulation of operation', opResponse);",
+      replace: 'void errors;'
+    }],
+    mustFail: ['batch.failing-item', 'failwith.payloads']
+  },
   'gas-buffer-negative': {
     about: 'Gas estimates come out 500 units below what the operation consumes',
     file: 'node_modules/@taquito/taquito/dist/taquito.umd.js',
     alternatives: [{ find: 'this.MILLIGAS_BUFFER = 100 * 1000;', replace: 'this.MILLIGAS_BUFFER = -500 * 1000;' }],
-    mustFail: ['origination.contract', 'call.entrypoint']
+    mustFail: ['origination.contract', 'call.entrypoint', 'estimate.vs-actual']
+  },
+  'gas-buffer-zero': {
+    about: 'Gas estimates lose their margin of 100 units. Operations still apply, so only the comparison with an unaltered run shows it',
+    file: 'node_modules/@taquito/taquito/dist/taquito.umd.js',
+    alternatives: [{ find: 'this.MILLIGAS_BUFFER = 100 * 1000;', replace: 'this.MILLIGAS_BUFFER = 0;' }],
+    mustFail: [],
+    mustDiffer: ['origination.contract', 'call.entrypoint', 'estimate.vs-actual']
   }
 }
 
