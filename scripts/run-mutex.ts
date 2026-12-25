@@ -8,7 +8,8 @@ import { fileURLToPath } from 'node:url'
 // wallet services, so a second run can make the first one fail for reasons no report explains.
 // Tezbox runs are no exception. Only their chain is local: Temple still calls its own services and
 // public RPC endpoints, and the other wallets pair over the public Beacon relays.
-export const needsRunLock = (target: string) => target !== 'check'
+// The check and the wire measurement start no wallet.
+export const needsRunLock = (target: string) => target !== 'check' && target !== 'wire'
 
 export type RunLockHolder = {
   runId: string

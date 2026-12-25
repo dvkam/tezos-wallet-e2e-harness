@@ -123,7 +123,7 @@ test('a surviving wallet that hides its environment is found by its profile dire
 })
 
 test('every run with a real wallet takes the lock, and the lock does not follow TMPDIR', () => {
-  assert.equal(needsRunLock('check'), false)
+  assert.deepEqual(['check', 'wire'].map(needsRunLock), [false, false])
   // The chain of a Tezbox run is local. The services and relays its wallet uses are not.
   for (const target of ['lifecycle', 'network', 'transfer', 'shadownet-control', 'kukai-tezbox', 'maroni', 'maroni-tezbox']) {
     assert.equal(needsRunLock(target), true, target)

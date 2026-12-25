@@ -13,7 +13,7 @@ export const laneVersions = {
 } as const
 export type ConsumerLane = keyof typeof laneVersions
 export const isRemoteLane = (lane: ConsumerLane) => lane === 'remote'
-const modes = ['lifecycle', 'network', 'transfer', 'check', 'shadownet-network', 'requests', 'picker', 'shadownet-control', 'shadownet-transfer'] as const
+const modes = ['lifecycle', 'network', 'transfer', 'check', 'wire', 'shadownet-network', 'requests', 'picker', 'shadownet-control', 'shadownet-transfer'] as const
 
 export function parseRunArgs(args: readonly string[]) {
   const mode = modes.find(candidate => candidate === (args[0] ?? 'lifecycle'))

@@ -112,6 +112,7 @@ All real-wallet commands default to `--lane stable`. Pass `-- --lane candidate`,
 | `node scripts/evidence-bundle.ts create <report> [--out <directory>]`, then `verify <sha256>.tar` | Secret scan, then a content-addressed local archive of one run with a manifest of hashes. No upload | A saved report directory |
 | `node scripts/soak-report.ts <lifecycle report>... [--out soak.json]` | Diagnostic soak report over lifecycle runs of any attempt count. Never qualifies a row | Saved lifecycle reports |
 | `npm run build && npm run wire:measure` | Browser-to-preview TCP wire-byte benchmark for `/`, `/sandbox.html`, and `/shadownet.html` | Chromium |
+| `node scripts/run-temple.ts wire --lane <lane>` | Build the lane and check its first-load wire bytes against the recorded budget, with before and after per route | Chromium |
 
 Each runner prints its report directory under `reports/`. That directory holds `result.json`, `run.log`, `installed-graph.json`, `source-files.json`, copied lane manifests, `remote-sdk.json` with the tested commits and hashes on the `remote` lane, `playwright.json`, `artifacts/*/trace.zip`, and raw measurement files such as `measurement.json`, `sandbox.json`, `shadownet.json`, `requests.json`, `picker.json`, or `bounded-transfer.json`. Inspect a trace with `npx playwright show-trace <trace.zip>`.
 
@@ -136,7 +137,7 @@ GitHub Actions in `.github/workflows/harness-checks.yml` runs `consumer:check` a
 
 ## One real-wallet run at a time
 
-Every run with a real wallet takes a machine-wide run lock. Only `check` does not. Tezbox runs take it too, because only their chain is local: Temple still calls its own services and public RPC endpoints, and Kukai, Umami and Maroni pair over the public Beacon relays.
+Every run with a real wallet takes a machine-wide run lock. Only `check` and `wire` do not: they start no wallet. Tezbox runs take it too, because only their chain is local: Temple still calls its own services and public RPC endpoints, and Kukai, Umami and Maroni pair over the public Beacon relays.
 
 A second run does not wait. It fails at once with status `failed` and names the holder:
 
@@ -149,6 +150,21 @@ The lock file holds the run ID, target, lane, start time, report directory, PID 
 A run that ends while one of its processes is still running lists it in `survivingProcesses` in `result.json` and prints it.
 
 Ports: the runner serves the built app on a free port. A Playwright run started without the runner now does the same. The Tezbox proxy and the published Tezbox RPC port are free ports too. Two fixed ports remain. The Kukai Tezbox variant has `http://127.0.0.1:18732` compiled into the wallet build, so that port is part of the variant's identity. The Umami and Maroni Tezbox proxy needs port 443 because the wallet's network form takes no port.
+
+## Wire budget
+
+`fixtures/wire-budget.json` records, per lane and route, the first-load wire bytes measured when the budget was set (`recordedBytes`) and the most a later build may use (`budgetBytes`). `node scripts/run-temple.ts wire --lane <lane>` measures the lane's own build and compares. The report holds `wire` with one entry per route: recorded, measured, difference, budget, headroom and status. A route over its budget, a measured route without a budget, a budgeted route that was not measured and a lane without a budget all fail the run. The status is `harness-checks-passed` or `failed`. No wallet and no public service is involved, so the run takes no run lock.
+
+Two builds of the same lane on one machine differed by at most one byte, so the recorded budgets add 1 percent, rounded up to a kibibyte. Lanes other than `stable` also print their distance from the recorded `stable` lane. That line is information. Each lane is judged against its own budget.
+
+To record or change a budget, run the wire check, then print a lane entry from its `wire.json` and put it into the fixture in a reviewed PR:
+
+```bash
+WIRE_HARNESS_COMMIT=$(git rev-parse HEAD) node scripts/wire-budget.ts record candidate reports/temple-wire-EXAMPLE/wire.json 1
+node scripts/wire-budget.ts check candidate reports/temple-wire-EXAMPLE/wire.json
+```
+
+A budget below its own recording is rejected. The `remote` lane has no budget yet.
 
 ## Exit codes and statuses
 
