@@ -20,7 +20,8 @@ type Observation = {
 }
 
 test('Temple handles raw and operation signing and a rejected operation request', async ({}, info) => {
-  const appOrigin = process.env.TEMPLE_APP_ORIGIN || 'http://127.0.0.1:4173'
+  const appOrigin = process.env.TEMPLE_APP_ORIGIN
+  if (!appOrigin) throw new Error('Run this spec through its npm command or its Playwright config')
   const profile = await templeProfile()
   let context: BrowserContext | undefined
   let tracing = false

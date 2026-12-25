@@ -14,6 +14,7 @@ import { publishAdapterResult } from './adapter-publication.ts'
 import { parseRepeatCount, parseRunArgs, prepareWorkspace, sha256, type ConsumerLane } from './consumer-workspace.ts'
 import { describeSummary, summarizeAttempts } from './failure-summary.ts'
 import { openRunLog, runLogged, signalGroup, teeOutput } from './run-child.ts'
+import { acquireRunLock, defaultRunLock } from './run-mutex.ts'
 import { runReportSchemaVersion, type RunReport, type RunStage, type RunStatus } from './run-report.ts'
 
 const sourceRoot = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
@@ -146,6 +147,9 @@ export async function runWallet(argv: readonly string[]) {
   let sandboxAttempted = false
   let child: ChildProcess | undefined
   let interrupted = false
+  // Runs that use public relays, RPC endpoints or wallet services hold one machine-wide lock.
+  // Checks and Tezbox runs use only local services and do not take it.
+  let runLock: ReturnType<typeof acquireRunLock> | undefined
   const servers: { process: ChildProcess; closed: Promise<void> }[] = []
 
   function interrupt() {
@@ -280,6 +284,14 @@ export async function runWallet(argv: readonly string[]) {
   }
 
   try {
+    if (mode !== 'check' && !sandboxRun) {
+      runLock = acquireRunLock(defaultRunLock(), {
+        runId: report.runId, target: isAdapter ? target : 'temple ' + mode, lane, startedAt: report.startedAt, directory
+      })
+      if (runLock.replaced) {
+        log.note('Took over the run lock of run ' + runLock.replaced.runId + ', whose process ' + runLock.replaced.pid + ' no longer exists')
+      }
+    }
     await mkdir(profiles)
     const git = (...args: string[]) => promisify(execFile)('git', args, { cwd: sourceRoot })
     report.harnessCommit = (await git('rev-parse', 'HEAD')).stdout.trim()
@@ -525,6 +537,7 @@ export async function runWallet(argv: readonly string[]) {
         report.status = 'failed'
       }
     }
+    runLock?.release()
     report.endedAt = new Date().toISOString()
     report.durationMs = Date.now() - started
     report.host.loadAverage.end = hostLoad()

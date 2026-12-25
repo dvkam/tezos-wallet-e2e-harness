@@ -17,7 +17,8 @@ const completion = z.object({
 const account = { address: fixture.address, publicKey: fixture.publicKey, network: 'mainnet' as const }
 
 test('Temple stable permission, signing and disconnect', async ({}, info) => {
-  const appOrigin = process.env.TEMPLE_APP_ORIGIN || 'http://127.0.0.1:4173'
+  const appOrigin = process.env.TEMPLE_APP_ORIGIN
+  if (!appOrigin) throw new Error('Run this spec through its npm command or its Playwright config')
   const recorder = createStepRecorder()
   let session: TempleAdapterSession | undefined
   let tracing = false
