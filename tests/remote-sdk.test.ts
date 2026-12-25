@@ -47,7 +47,7 @@ test('validateRemoteGraph rejects Taquito packages from a remote registry or mis
   assert.throws(() => validateRemoteGraph(wrongRegistry, validInventory, config), /Unexpected remote Taquito provenance or integrity/)
 
   const livePreview = structuredClone(validLock)
-  livePreview.packages['node_modules/@taquito/taquito'].resolved = `${config.taquito.registry}/@taquito/taquito@${config.taquito.commit}`
+  livePreview.packages['node_modules/@taquito/taquito'].resolved = `https://pkg.pr.new/ecadlabs/taquito/@taquito/taquito@${config.taquito.commit}`
   assert.throws(() => validateRemoteGraph(livePreview, validInventory, config), /Unexpected remote Taquito provenance or integrity/)
 
   const badIntegrity = structuredClone(validLock)
@@ -61,14 +61,14 @@ test('validateRemoteGraph rejects Beacon packages with mismatched integrity or u
   assert.throws(() => validateRemoteGraph(mutated, validInventory, config), /Unexpected remote Beacon provenance or integrity/)
 
   const unpinnedLock = structuredClone(validLock)
-  ;(unpinnedLock.packages as Record<string, unknown>)['node_modules/@ecadlabs/beacon-wallet'] = {
+  ;(unpinnedLock.packages as Record<string, unknown>)['node_modules/@ecadlabs/beacon-unpinned'] = {
     version: config.beacon.version,
-    resolved: `file:.remote-sdk/${beaconTarballName('beacon-wallet', config.beacon.version)}`,
+    resolved: `file:.remote-sdk/${beaconTarballName('beacon-unpinned', config.beacon.version)}`,
     integrity: 'sha512-wallet=='
   }
   const unpinnedInventory = [
     ...validInventory,
-    { path: 'node_modules/@ecadlabs/beacon-wallet', name: '@ecadlabs/beacon-wallet', version: config.beacon.version }
+    { path: 'node_modules/@ecadlabs/beacon-unpinned', name: '@ecadlabs/beacon-unpinned', version: config.beacon.version }
   ]
   assert.throws(() => validateRemoteGraph(unpinnedLock, unpinnedInventory, config), /Unpinned remote Beacon package/)
 })
@@ -87,6 +87,27 @@ test('validateRemoteGraph rejects non-registry transitives, weak integrity, dupl
 
   const missingInventory = validInventory.slice(0, 2)
   assert.throws(() => validateRemoteGraph(validLock, missingInventory, config), /Missing required installed package/)
+})
+
+test('validateRemoteGraph takes listed registry-only Taquito packages from npm and nowhere else', () => {
+  const location = 'node_modules/@taquito/sapling-wasm'
+  const inventory = [...validInventory, { path: location, name: '@taquito/sapling-wasm', version: '0.3.0' }]
+  const withWasm = (resolved: string) => ({ packages: { ...validLock.packages, [location]: { version: '0.3.0', resolved, integrity: 'sha512-wasm==' } } })
+  const published = withWasm('https://registry.npmjs.org/@taquito/sapling-wasm/-/sapling-wasm-0.3.0.tgz')
+  assert.equal(validateRemoteGraph(published, inventory, config).length, 4)
+  assert.throws(() => validateRemoteGraph(withWasm('file:.remote-sdk/taquito-sapling-wasm-0.3.0.tgz'), inventory, config), /Invalid registry tarball URL/)
+  const unlisted = structuredClone(config)
+  unlisted.taquito.registryPackages = []
+  assert.throws(() => validateRemoteGraph(published, inventory, unlisted), /Unpinned remote Taquito package/)
+})
+
+test('parseRemoteSdkConfig rejects a source-built package listed as registry-only, and unsafe refs', () => {
+  const overlap = structuredClone(config)
+  overlap.taquito.registryPackages = ['taquito']
+  assert.throws(() => parseRemoteSdkConfig(overlap), /repeats a source-built package/)
+  const badRef = structuredClone(config)
+  badRef.beacon.ref = '--upload-pack=evil'
+  assert.throws(() => parseRemoteSdkConfig(badRef), /beacon\.ref/)
 })
 
 test('parseRemoteSdkConfig rejects unsafe versions, unsafe package names, and mismatched tarball key sets', () => {

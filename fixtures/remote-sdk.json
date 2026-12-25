@@ -1,58 +1,85 @@
 {
   "taquito": {
     "repo": "https://github.com/ecadlabs/taquito",
-    "commit": "49274a1c35b3ae14ad6e976f38ecb617454bf18d",
+    "ref": "refs/heads/main",
+    "commit": "d2cba65d6618bda6990e5e35ab986470840b53e5",
     "version": "25.2.0",
-    "registry": "https://pkg.pr.new/ecadlabs/taquito",
     "packages": [
       "beacon-wallet",
+      "contracts-library",
       "core",
       "http-utils",
+      "ledger-signer",
       "local-forging",
       "michel-codec",
       "michelson-encoder",
+      "remote-signer",
       "rpc",
+      "sapling",
       "signer",
       "taquito",
+      "tezosx",
+      "timelock",
+      "tzip12",
+      "tzip16",
       "utils"
     ],
+    "registryPackages": [
+      "sapling-wasm"
+    ],
     "tarballs": {
-      "taquito-beacon-wallet-25.2.0.tgz": "sha512-yM2T8AmCtCM6vqppvFo1HmjNRtJSCeThMOPncV0SfdcoOziTd6V9QbSoRJaFu3xUKjek0IFv3x9Bof5vdYEc5g==",
-      "taquito-core-25.2.0.tgz": "sha512-TbIoysJw9wYH+knbuVLUDchlaaFPRnWwgSoQen238SFJUJXdwp677gMWM3+4RaLQlDLZoi7dJNxEa9wdGZIFlw==",
-      "taquito-http-utils-25.2.0.tgz": "sha512-x/U53MZTNgD61VV+JchcVp4pUsckXTNDCjLITEVlqy9xHcrGygAN1fzvS+Mya3hYh9aPWKq/gNt9Fc8AD7LLxA==",
-      "taquito-local-forging-25.2.0.tgz": "sha512-aiRUR4xbxXfeMQFvd/czkiUHIIW87srOkkUms4urqnr1CGxXxD9sgYjWlUZkDo4EdEseRx37glDxPpjd5at4Tw==",
-      "taquito-michel-codec-25.2.0.tgz": "sha512-DEPsbxEfr1lRSF9PFFx2vGoHRuSbVfs5UyKVUnIRq6gEoKQ+iSqG/n20uxCBova5Sng+FDON2PpToB0BWLfGwg==",
-      "taquito-michelson-encoder-25.2.0.tgz": "sha512-V2ufdaRNo4AwvBPdiluCw5VExMcSrHcqP+xoF1lrh5HdU/E1+S6dAQqutO7BCk3/NgW6O1ULHMi8ShD9ynB8Gg==",
-      "taquito-rpc-25.2.0.tgz": "sha512-+8V1lKq7vnRDYyn1cBe2FIwq4oW2R48CBSYY5CAxH72S1towCThdjqItjzGcS4SqCH/8t/xfohpu9z4HvhOhWg==",
-      "taquito-signer-25.2.0.tgz": "sha512-0+RYc1uncGiUOmpio7SY8JHnpVVmCVgtwHmvoN9eIR9XX0Up0iuuWixT6fWrKKxm5O03TgwvpcjtNu4kH3tmOg==",
-      "taquito-taquito-25.2.0.tgz": "sha512-u8b5lk0ry57WyCaks0X68Z+wWtw6k6knl2sRHUY4U6TSNTPk3Wt2MCBouJG00dA1A+8mdUm/THPQDEX7iUdo4A==",
-      "taquito-utils-25.2.0.tgz": "sha512-O6cB6uE5P9fE7M9Ens0so/VO54eHmeb2lqPpIw5tMiSO8oTsFLa55z+c0IJHHQVag6gxLIVUbmCNvVrU3ioZJA=="
+      "taquito-beacon-wallet-25.2.0.tgz": "sha512-u5wRzlQWLX9hxQHsd4M/15dS+Cx/lnP0fOdwiAgiDIPISkgWA8xL+DpxHvCYo7MXFU21TwraC/xaRCHK1+YoyA==",
+      "taquito-contracts-library-25.2.0.tgz": "sha512-VzEQMfrsLmGcovtjq5+l5xajhP5GbpsBwmmxfdumzzvdGY0MjjD9R5L5I7qAKxTgCysht/dB1F8/kmSXLvvNSg==",
+      "taquito-core-25.2.0.tgz": "sha512-TdoU2qu7ndwcfpAisvXimyDXPrCbOdrz0JElrbyaDAhloNn+UeHkqqvgQylV3BTcYq0rbZpb3EKu1KIpiDdVpA==",
+      "taquito-http-utils-25.2.0.tgz": "sha512-ZYnSNcLx7k/eBCkRXYRII/9C2DtJXWjzwo7gGG23ph7GTNHQqYT+YoYcNwQ/yiVW4fI1DiXMrzutcR76EsGQ0g==",
+      "taquito-ledger-signer-25.2.0.tgz": "sha512-o8N0EHBVsmsI0//Gg4r5IEDqn8x8hGl4FyQZo0PXsyjOBxJX7vG4+s6/rCN0iZ7tDJekzrzvgsPYlYJoJo7QpQ==",
+      "taquito-local-forging-25.2.0.tgz": "sha512-aI74fs100HGgFnTv3H2atVp0WG7/xGiAJZR5ScWR5CV6vKDrkKYtmPD3oxsSJsduM2xP+QuJeCGpkR8DWj3RdA==",
+      "taquito-michel-codec-25.2.0.tgz": "sha512-weAEoyTMhiu5+HxKrMghtdJF7aQWw7qMAi5te2Cgr5GxMVe7Df+M8RWCq6YfnBEfjXXi2S2xTkOW8VbuVcLbVw==",
+      "taquito-michelson-encoder-25.2.0.tgz": "sha512-LJ9YW/KWi4Nyx/77f/VT/1Zj1l7V1dktoY3DPiN+cSIHnakR/vmG6E3+ywsHKuX32SkHvlVGyjcYKfai+QSG2w==",
+      "taquito-remote-signer-25.2.0.tgz": "sha512-JQ/JZA2HQBbK8ZQ0bop9qnQ0GXqDlf6hKMp6Q7ndxvb0q5qQfWezjAaAbRkAgGJmMBrWxXSb7OWEcOoMVLPtUQ==",
+      "taquito-rpc-25.2.0.tgz": "sha512-srplDwiDTQ939Z8U+xyJ80PZWardp2G8opyf8tXd1LKMra9DiNBG1IsD0ldLK7dgJmDJqZ7+CaK9ZJfWlaUJOw==",
+      "taquito-sapling-25.2.0.tgz": "sha512-bG5HxD8rfPQC0LuWYd45x7k9XB5KofPUX9hPwYsJViKuEyXTCulxCPVAV8jK8LUuYkK+vmuhaFaGOfbQf/49CA==",
+      "taquito-signer-25.2.0.tgz": "sha512-1YlTCy1VEax1ZjvU1TDEZiQS3z4HiIXAiq4OI9xo3medZHb6xFMkqcObmTOUS6wBl/+KD1jMs+j15F8mTSZZEg==",
+      "taquito-taquito-25.2.0.tgz": "sha512-Sfs5DTLKV+6Q3RztjXXV4ZXNA0OZuFy+oXpGqTpDeXgIgy2YoduybYxmfLtiukaa1KLaqoSCag9deptVdr/RDQ==",
+      "taquito-tezosx-25.2.0.tgz": "sha512-e0z/UncuDwMD0bPRaTphCc6pnFVBK5/BsC3paTddINpBpBv8JA6bo/w3+oGr99nWJzwu5h0NI7Bg2A33b/P16g==",
+      "taquito-timelock-25.2.0.tgz": "sha512-luXWQbi4ChbjzvWZ5STv+Qvnkz0747aSzvdg/sKQHBYKxG9yIZK/tlFNQV8ltv7Xp50AAc9YknBT4PgGbR5JLQ==",
+      "taquito-tzip12-25.2.0.tgz": "sha512-IAdMJjuyHCL169dfwmc4Q6cMSK/akMn5YasvlW0ckQTcD7KAwyNOtHn3RhHnnqlQ4W5QXO71yQBRoGIrIAcH1g==",
+      "taquito-tzip16-25.2.0.tgz": "sha512-sDiR2Hd7Fa4Cm3a0oFYa3DEjRR/HciyHwh0Cg/4rQ3OGrYhuqUn1G6ZxXz4nHq62mgSCO2yaD9jXZnZZYZNPog==",
+      "taquito-utils-25.2.0.tgz": "sha512-aIJHFwl1vfjBCrayvxP6zPAGuGBASkgBRGu2AH4wqFKbk36gYuiCBZV5UuF0+TuoDT5DvOI5G+LLsfYHBafFTQ=="
     }
   },
   "beacon": {
     "repo": "https://github.com/ecadlabs/beacon-sdk-taquito-patches",
-    "branch": "taquito-patches",
-    "commit": "1e755cb838eb29f01f257093d1f0188825a622bd",
+    "ref": "refs/heads/taquito-patches",
+    "commit": "ffe3153e7b6464373e8676000582ea74a3f5a86d",
     "version": "4.9.0-ecad",
     "packages": [
+      "beacon-blockchain-tezos",
+      "beacon-blockchain-tezos-sapling",
       "beacon-core",
       "beacon-dapp",
+      "beacon-sdk",
       "beacon-transport-matrix",
       "beacon-transport-postmessage",
       "beacon-transport-walletconnect",
       "beacon-types",
       "beacon-ui",
-      "beacon-utils"
+      "beacon-utils",
+      "beacon-wallet"
     ],
     "tarballs": {
-      "ecadlabs-beacon-core-4.9.0-ecad.tgz": "sha512-9FcRC7h8e8PWgMlzBtlaxj+rBYdbWdIiqcTUfgY7rEkXDRSfZ8Z7LvR2jbyemU6bKHZVRTyEe/sTM+Kxbw3/Vg==",
-      "ecadlabs-beacon-dapp-4.9.0-ecad.tgz": "sha512-x4Mt6gSgcUKHBoEoAwnGk4MFF8T7QEtKfRH4mu7+YlJ/Gq57qLdUWYGvhS/qpEEffnG5+Vin8Ju7CN1+HygqXA==",
-      "ecadlabs-beacon-transport-matrix-4.9.0-ecad.tgz": "sha512-+o4qqctIUSz7kqhSbw72Q0YiXfCgPzpqoc/CIZYjtAhAkNxF0XJHC3rfo7AgQsDr3nBgdgdaYp5IJlx1AJuJfA==",
-      "ecadlabs-beacon-transport-postmessage-4.9.0-ecad.tgz": "sha512-HPLe6jOAZDVMz7i7JEMZLYROfSzfK6tI8MC7aM6jscJoCjCR/UihQsQjlVxEKEkrftJ2kP7vOSmoBdXTEC/6ew==",
-      "ecadlabs-beacon-transport-walletconnect-4.9.0-ecad.tgz": "sha512-HvteO01WIK3yybDyljOFsrrkQi6RciVpC24Db3NpIuhcjaaS+kz/15BrZKLmfobyaQ6EJfbD8D626D0Da1Wvxw==",
-      "ecadlabs-beacon-types-4.9.0-ecad.tgz": "sha512-EqVSc8T/d3Y2J/d/AxqbXvwq5BcYydgf+OMzMBr5SeUmSpdEI3bcO9wGZf0WNI+Jz3OtWNu7xl3eL5w1v35HtA==",
-      "ecadlabs-beacon-ui-4.9.0-ecad.tgz": "sha512-ZaYV6XQs1o4b+IE5GbIZSRjuvNyltrRnRmHMfuwTVoAXlhkDDgNi5fj06e2POQoWSmC2+l1NaKBtOM0CMD/qYQ==",
-      "ecadlabs-beacon-utils-4.9.0-ecad.tgz": "sha512-sbjZTKNptvOU4A6BI2VFR8y3dm3Z/j86LrkgPR5wRdmRx9OApsEt785A+WciPG028fWYw7jU9VmQhfZMvq3qMw=="
+      "ecadlabs-beacon-blockchain-tezos-4.9.0-ecad.tgz": "sha512-mag8kr85pXH+x9OhvRsXxhdwlO7gA5L/7ttPo1NwYUi/574SacP6v7FNiR4hEUk/svoUEsqN5Z2cXWulfp+52w==",
+      "ecadlabs-beacon-blockchain-tezos-sapling-4.9.0-ecad.tgz": "sha512-yZPU41loGlBjpQwGztpp/j3WLyV9jXH6DVuRZ5sd443Ayyt/Uiqq5+JDOAVszaLIOs2jn54K3LRIH2KyGTPlJA==",
+      "ecadlabs-beacon-core-4.9.0-ecad.tgz": "sha512-AuME1T89JtkF31m1sJ4On9SkGNOGInX76g7WeXfB4g2P70/Fwz9atENybM9EavatXtztVtJNUIL3imBL7sd1Ww==",
+      "ecadlabs-beacon-dapp-4.9.0-ecad.tgz": "sha512-EECqLoNw82C305yeuZ9p5DCzHv/2CWVVGErTZgLGcv/nG4K5K5ao2DzENzIV9ZPslS8KyId5w/DHFLbIJvZ9wA==",
+      "ecadlabs-beacon-sdk-4.9.0-ecad.tgz": "sha512-Y1Op4lZmOQ4AP91mt7CvF7bbdMGJgA+PZgVxcLl/enMVBLRxJhrKkBvx+jqbSRbCCY6MiXCx5/gsDQPEaMsCYA==",
+      "ecadlabs-beacon-transport-matrix-4.9.0-ecad.tgz": "sha512-ehtfk78fWd71xSzuBcAqCzK9Ux9aIwBxcvQZUFQGW4ZL1S8PcWDPdjKhAY9pI4841dIKGOfkkUy5JKKfUeBCaQ==",
+      "ecadlabs-beacon-transport-postmessage-4.9.0-ecad.tgz": "sha512-aHvrVYsU2sehs4D1VsGZqqvboFJEmRj2NQFqd98qTbTzAARzGX6OWz0F7rV0IzxWX+lVF/0VgYRY31CRHJKRYA==",
+      "ecadlabs-beacon-transport-walletconnect-4.9.0-ecad.tgz": "sha512-Lva+kPsXCR8MZQYdPAQ3b+bALIzsbNDmvu04QFhwWOw7kLPlcdlHG6b3LHVYCrJDAL0WT7o6DAWxmVJxU5l0Xg==",
+      "ecadlabs-beacon-types-4.9.0-ecad.tgz": "sha512-cM+Iia0C91gi9Aslv4S67j3HDekpei9S12coUYYFx64Ty4O60S4BESJ+ZH+1UQOVgH7xE0vqB9hc1pjPjgY5Eg==",
+      "ecadlabs-beacon-ui-4.9.0-ecad.tgz": "sha512-RURxltR1DmHS2hWVsqKPjlgE4wEjeB9XpLbkWr7ljpkbEL7gPCooCCZqBxutF/cczBz+fApF+bNrI7BCaQ7lHg==",
+      "ecadlabs-beacon-utils-4.9.0-ecad.tgz": "sha512-IPWeo+7hB0o+neYWV70/xFIYYyA7sYmYsva4ynCQyQU41Bsgq2vUABdjhzeZidfe4faNPJ1TtemqVqLNBIazWg==",
+      "ecadlabs-beacon-wallet-4.9.0-ecad.tgz": "sha512-UH07j+c9+0sRXJKr5FpOWM2pjJmnOK7CWqPiQoPAG9anfu/zOaqNPUVexSVtBBr1DQfcJwnCm0N5KnOzZflrlQ=="
     }
   }
 }

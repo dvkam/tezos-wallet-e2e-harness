@@ -52,7 +52,7 @@ Keep at least 4 GiB free on the temporary workspace filesystem and the `reports/
 | --- | --- | --- | --- |
 | `stable` | `4.8.5-ecad` | `25.1.1` | Default lane |
 | `candidate` | `4.9.0-ecad` | `25.2.0` | Latest published npm release lane |
-| `remote` | `4.9.0-ecad` (built from `ecadlabs/beacon-sdk-taquito-patches@1e755cb838eb29f01f257093d1f0188825a622bd`) | `25.2.0` (cached from `pkg.pr.new` full commit `49274a1c35b3ae14ad6e976f38ecb617454bf18d`) | Experimental dApp-side unreleased patch lane; all 18 Taquito and Beacon tarballs are SHA-512-pinned in `fixtures/remote-sdk.json` and resolved via `file:.remote-sdk/*.tgz`. Fresh `sdk:acquire` fetches the 10 Taquito tarballs from `pkg.pr.new` (temporary StackBlitz preview storage), so this lane remains experimental until Taquito is built deterministically from source or mirrored durably. |
+| `remote` | `4.9.0-ecad` (built from `ecadlabs/beacon-sdk-taquito-patches@ffe3153e7b6464373e8676000582ea74a3f5a86d`) | `25.2.0` (built from `ecadlabs/taquito@d2cba65d6618bda6990e5e35ab986470840b53e5`) | Unreleased dApp-side patch lane. `sdk:acquire` builds all 18 Taquito and 12 Beacon packages from those commits and repacks them deterministically; every tarball is SHA-512-pinned in `fixtures/remote-sdk.json` and resolved via `file:.remote-sdk/*.tgz`. |
 | `historical` | `4.8.4-ecad` | `25.1.0` | Older baseline and disconnect reproducer |
 
 The root `package-lock.json` is the development installation. Runners copy runnable sources plus `consumers/<lane>/package.json` and `consumers/<lane>/package-lock.json` into an isolated temporary workspace, run `npm ci --ignore-scripts`, verify the installed dependency graph, build, run tests, and delete the workspace and browser profiles on exit.
@@ -66,17 +66,17 @@ To update a lane:
 
 To refresh the experimental `remote` lane pins:
 
-1. Update the full 40-character `taquito.commit` / `taquito.version` or `beacon.commit` / `beacon.branch` / `beacon.version` in `fixtures/remote-sdk.json`.
-2. Run `npm run sdk:acquire -- --allow-unpinned` to download the 10 Taquito tarballs from `pkg.pr.new` (full commit URLs), build and deterministically repack the 8 Beacon tarballs from source, and print all 18 replacement SHA-512 SRI hashes.
+1. Update the full 40-character `commit` and the `version` of `taquito` or `beacon` in `fixtures/remote-sdk.json`. `ref` names the branch the commit was taken from. Add new packages to `packages`; list published packages in the `@taquito` scope that the monorepo does not build in `registryPackages`.
+2. Run `npm run sdk:acquire -- --allow-unpinned`. It checks out both commits in temporary folders, builds and deterministically repacks every package, removes the folders, and prints the replacement SHA-512 SRI hashes.
 3. Replace `taquito.tarballs` and `beacon.tarballs` in `fixtures/remote-sdk.json` with the printed SHA-512 hashes, and update any versioned tarball filenames in `consumers/remote/package.json` and `laneVersions.remote` in `scripts/consumer-workspace.ts`.
-4. Regenerate `consumers/remote/package-lock.json` against the cached `.remote-sdk` directory using Node `24.22.1` (`npm install --package-lock-only --ignore-scripts --no-audit --no-fund`).
+4. In a temporary copy of `consumers/remote` with the new tarballs in `.remote-sdk`, delete every `node_modules/@taquito/*` and `node_modules/@ecadlabs/beacon-*` entry from `package-lock.json`, then run `npm install --package-lock-only --ignore-scripts --no-audit --no-fund` with Node `24.22.1` and copy the lockfile back. Without the deletion npm keeps the old hashes, because the filenames do not change.
 5. Run `npm run sdk:verify && npm test && npm run consumer:check -- --lane remote`, then run `xvfb-run -a npm run maroni:lifecycle -- --lane remote`.
 
-If you edit files covered by `formal/coverage.json`, namely `scripts/consumer-graph.ts`, `scripts/lifecycle-verdict.ts`, or `formal/verify-publication.ts`, or files covered by `formal/adapter-coverage.json`, namely `scripts/kukai-verdict.ts`, `scripts/run-adapter.ts`, `e2e/kukai.spec.ts`, `formal/AdapterPublication.tla`, `scripts/adapter-publication.ts`, or `scripts/adapter-cleanup.ts`, refresh the recorded SHA-256 hashes using output from `npm run verify:publication` or `npm run verify:adapters`.
+If you edit files covered by `formal/coverage.json`, namely `scripts/consumer-graph.ts`, `scripts/remote-sdk.ts`, `scripts/lifecycle-verdict.ts`, or `formal/verify-publication.ts`, or files covered by `formal/adapter-coverage.json`, namely `scripts/kukai-verdict.ts`, `scripts/run-adapter.ts`, `e2e/kukai.spec.ts`, `formal/AdapterPublication.tla`, `scripts/adapter-publication.ts`, or `scripts/adapter-cleanup.ts`, refresh the recorded SHA-256 hashes using output from `npm run verify:publication` or `npm run verify:adapters`.
 
 ## Workflows
 
-All real-wallet commands default to `--lane stable`. Pass `-- --lane candidate`, `-- --lane remote`, or `-- --lane historical` to select another lane. Run real-wallet commands sequentially with zero retries. Note that `maroni:lifecycle` and `maroni:tezbox` are currently diagnostic Umami-adapter runs (`wallet: "umami"`, `qualifiesPublished: false`) against a pinned Maroni `095405b` build whose embedded wallet dependencies are published npm releases (`@ecadlabs/beacon-wallet@4.9.0-ecad`, `@taquito/*@25.2.0`); the GitHub Actions `.deb` artifact requires authenticated `gh` CLI and expires after 7 days (`2026-12-25T02:17:44Z`), so keep a local copy and pass `MARONI_DEB` once expired.
+All real-wallet commands default to `--lane stable`. Pass `-- --lane candidate`, `-- --lane remote`, or `-- --lane historical` to select another lane. Run real-wallet commands sequentially with zero retries. Note that `maroni:lifecycle` and `maroni:tezbox` are currently diagnostic Umami-adapter runs (`wallet: "umami"`, `qualifiesPublished: false`) against a pinned Maroni `095405b` build whose embedded wallet dependencies are published npm releases (`@ecadlabs/beacon-wallet@4.9.0-ecad`, `@taquito/*@25.2.0`); the GitHub Actions `.deb` artifact requires authenticated `gh` CLI and expires after 7 days (`2027-01-01`), so keep a local copy and pass `MARONI_DEB` once expired.
 
 | Command | Scope | Prerequisites |
 | --- | --- | --- |

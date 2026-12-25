@@ -71,6 +71,14 @@ test('root and consumer lane manifests pin exact versions and share scripts, dev
         const expectedTarball = `file:.remote-sdk/${taquitoTarballName(pkg, remoteConfig.taquito.version)}`
         assert.equal(lanePkg.overrides?.['@taquito/' + pkg], expectedTarball, `${lane} override for @taquito/${pkg} drifted`)
       }
+      // npm keeps the old integrity when a tarball changes under the same filename.
+      const pinned: Record<string, string> = { ...remoteConfig.taquito.tarballs, ...remoteConfig.beacon.tarballs }
+      const local = Object.entries(laneLock.packages as Record<string, { resolved?: string; integrity?: string }>)
+        .filter(([, entry]) => entry.resolved?.startsWith('file:'))
+      assert.ok(local.length > 0, `${lockPath} must resolve the SDK from local tarballs`)
+      for (const [location, entry] of local) {
+        assert.equal(entry.integrity, pinned[path.posix.basename(entry.resolved!)], `${lockPath} has a stale integrity at ${location}`)
+      }
       for (const [key, value] of Object.entries(baseOverrides)) {
         assert.deepEqual(lanePkg.overrides?.[key], value, `${manifestPath} base override ${key} drifted from root package.json`)
       }

@@ -117,14 +117,17 @@ function remoteGraphCounterexamples(check: typeof validateRemoteGraph) {
   const taquitoCases = [
     { valid: true, name: '@taquito/taquito', resolved: `file:.remote-sdk/${taquitoFile}`, integrity: taquitoIntegrity },
     { valid: false, name: '@taquito/taquito', resolved: 'https://registry.npmjs.org/@taquito/taquito/-/taquito-25.2.0.tgz', integrity: taquitoIntegrity },
-    { valid: false, name: '@taquito/taquito', resolved: `${remoteConfig.taquito.registry}/@taquito/taquito@${remoteConfig.taquito.commit}`, integrity: taquitoIntegrity },
+    { valid: false, name: '@taquito/taquito', resolved: `https://pkg.pr.new/ecadlabs/taquito/@taquito/taquito@${remoteConfig.taquito.commit}`, integrity: taquitoIntegrity },
     { valid: false, name: '@taquito/taquito', resolved: `file:.remote-sdk/${taquitoFile}`, integrity: 'sha512-tampered==' },
-    { valid: false, name: '@taquito/unpinned', resolved: 'file:.remote-sdk/taquito-unpinned-25.2.0.tgz', integrity: taquitoIntegrity }
+    { valid: false, name: '@taquito/unpinned', resolved: 'file:.remote-sdk/taquito-unpinned-25.2.0.tgz', integrity: taquitoIntegrity },
+    // Published packages in the scope that the monorepo does not build come from npm, and only from npm.
+    { valid: true, name: '@taquito/sapling-wasm', resolved: 'https://registry.npmjs.org/@taquito/sapling-wasm/-/sapling-wasm-0.3.0.tgz', integrity: 'sha512-wasm==' },
+    { valid: false, name: '@taquito/sapling-wasm', resolved: 'file:.remote-sdk/taquito-sapling-wasm-0.3.0.tgz', integrity: 'sha512-wasm==' }
   ]
   const beaconCases = [
     { valid: true, name: '@ecadlabs/beacon-dapp', resolved: `file:.remote-sdk/${beaconFile}`, integrity: beaconIntegrity },
     { valid: false, name: '@ecadlabs/beacon-dapp', resolved: `file:.remote-sdk/${beaconFile}`, integrity: 'sha512-tampered==' },
-    { valid: false, name: '@ecadlabs/beacon-wallet', resolved: `file:.remote-sdk/${beaconTarballName('beacon-wallet', remoteConfig.beacon.version)}`, integrity: beaconIntegrity }
+    { valid: false, name: '@ecadlabs/beacon-unpinned', resolved: `file:.remote-sdk/${beaconTarballName('beacon-unpinned', remoteConfig.beacon.version)}`, integrity: beaconIntegrity }
   ]
   const transitiveCases = [
     { valid: true, resolved: 'https://registry.npmjs.org/buffer/-/buffer-6.0.3.tgz', integrity: 'sha512-buffer==' },
@@ -183,6 +186,7 @@ const controls = [
   { file: 2, before: 'if (expected.resolved && !isRegistryTarballUrl(expected.resolved))', after: 'if (false)', kind: 'graph', name: 'malformed tarball URL accepted' },
   { file: 3, before: 'if (expected.resolved !== expectedResolved || expected.integrity !== expectedIntegrity) {\n        throw new Error(`Unexpected remote Taquito provenance or integrity at ${pkg.path}`)', after: 'if (false) {\n        throw new Error(`Unexpected remote Taquito provenance or integrity at ${pkg.path}`)', kind: 'remote-graph', name: 'remote Taquito provenance or integrity mismatch accepted' },
   { file: 3, before: 'if (expected.resolved !== expectedResolved || expected.integrity !== expectedIntegrity) {\n        throw new Error(`Unexpected remote Beacon provenance or integrity at ${pkg.path}`)', after: 'if (false) {\n        throw new Error(`Unexpected remote Beacon provenance or integrity at ${pkg.path}`)', kind: 'remote-graph', name: 'remote Beacon provenance or integrity mismatch accepted' },
+  { file: 3, before: "!config.taquito.registryPackages.includes(pkg.name.slice('@taquito/'.length))", after: 'false', kind: 'remote-graph', name: 'remote registry exemption applied to every Taquito package' },
   { file: 3, before: 'else if (!isRegistryTarballUrl(expected.resolved))', after: 'else if (false)', kind: 'remote-graph', name: 'remote non-registry transitive accepted' },
   { file: 3, before: "if (!expected.integrity || !expected.integrity.startsWith('sha512-'))", after: 'if (false)', kind: 'remote-graph', name: 'remote weak or missing integrity accepted' },
   { file: 3, before: 'if (paths.has(pkg.path)) throw new Error(\'Duplicate installed path: \' + pkg.path)', after: 'if (false) throw new Error(\'Duplicate installed path: \' + pkg.path)', kind: 'remote-graph', name: 'remote duplicate installed path accepted' },

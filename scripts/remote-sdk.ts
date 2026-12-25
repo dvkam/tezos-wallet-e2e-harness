@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process'
+import { execFileSync, type StdioOptions } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -10,19 +10,21 @@ const safeVersionPattern = /^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?$/
 const safePackagePattern = /^[a-z0-9-]+$/
 const sha1CommitPattern = /^[a-f0-9]{40}$/
 const sriSha512Pattern = /^sha512-[A-Za-z0-9+/]+={0,2}$/
+const safeRefPattern = /^refs\/(?:heads|tags)\/[A-Za-z0-9][A-Za-z0-9._/-]*$/
 
 export type RemoteSdkConfig = {
   taquito: {
     repo: string
+    ref: string
     commit: string
     version: string
-    registry: string
     packages: string[]
+    registryPackages: string[]
     tarballs: Record<string, string>
   }
   beacon: {
     repo: string
-    branch: string
+    ref: string
     commit: string
     version: string
     packages: string[]
@@ -97,17 +99,25 @@ export function parseRemoteSdkConfig(raw: unknown): RemoteSdkConfig {
   const beaconVersion = assertString(beacon.version, 'beacon.version', safeVersionPattern)
   const taquitoSet = parsePackageTarballs(taquito.packages, taquito.tarballs, taquitoVersion, taquitoTarballName, 'taquito')
   const beaconSet = parsePackageTarballs(beacon.packages, beacon.tarballs, beaconVersion, beaconTarballName, 'beacon')
+  // Published packages in the @taquito scope that the monorepo does not build, such as the Sapling WASM.
+  if (!Array.isArray(taquito.registryPackages)) throw new Error('taquito.registryPackages must be an array')
+  const registryPackages = taquito.registryPackages.map((item, i) =>
+    assertString(item, `taquito.registryPackages[${i}]`, safePackagePattern))
+  for (const name of registryPackages) {
+    if (taquitoSet.packages.includes(name)) throw new Error('taquito.registryPackages repeats a source-built package: ' + name)
+  }
   return {
     taquito: {
       repo: assertUrl(taquito.repo, 'taquito.repo'),
+      ref: assertString(taquito.ref, 'taquito.ref', safeRefPattern),
       commit: assertString(taquito.commit, 'taquito.commit', sha1CommitPattern),
       version: taquitoVersion,
-      registry: assertUrl(taquito.registry, 'taquito.registry'),
+      registryPackages,
       ...taquitoSet
     },
     beacon: {
       repo: assertUrl(beacon.repo, 'beacon.repo'),
-      branch: assertString(beacon.branch, 'beacon.branch'),
+      ref: assertString(beacon.ref, 'beacon.ref', safeRefPattern),
       commit: assertString(beacon.commit, 'beacon.commit', sha1CommitPattern),
       version: beaconVersion,
       ...beaconSet
@@ -285,7 +295,7 @@ export function validateRemoteGraph(value: unknown, inventory: unknown, config =
       throw new Error('Weak or missing integrity digest at ' + pkg.path)
     }
     if (!expected.resolved) throw new Error('Missing resolved provenance at ' + pkg.path)
-    if (pkg.name.startsWith('@taquito/')) {
+    if (pkg.name.startsWith('@taquito/') && !config.taquito.registryPackages.includes(pkg.name.slice('@taquito/'.length))) {
       const shortName = pkg.name.slice('@taquito/'.length)
       const filename = taquitoTarballName(shortName, config.taquito.version)
       const expectedResolved = `file:.remote-sdk/${filename}`
@@ -316,95 +326,80 @@ export function validateRemoteGraph(value: unknown, inventory: unknown, config =
   return result
 }
 
-async function downloadFile(url: string, destination: string) {
-  const response = await fetch(url)
-  if (!response.ok) throw new Error(`Failed to download ${url}: HTTP ${response.status}`)
-  const bytes = Buffer.from(await response.arrayBuffer())
-  writeFileSync(destination, bytes)
+// Build logs go to stderr, so stdout stays the JSON summary.
+const buildOutput: StdioOptions = ['ignore', 2, 2]
+
+// Fetches one exact commit, so a moved branch cannot change what gets built.
+function checkoutCommit(repo: string, commit: string, directory: string): number {
+  mkdirSync(directory, { recursive: true })
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: directory, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] }).trim()
+  git('init', '--quiet')
+  git('fetch', '--quiet', '--depth', '1', repo, commit)
+  git('checkout', '--quiet', '--detach', 'FETCH_HEAD')
+  const head = git('rev-parse', 'HEAD')
+  if (head !== commit) throw new Error(`Checked out ${head} instead of the pinned commit ${commit}`)
+  return Number(git('show', '-s', '--format=%ct', 'HEAD'))
 }
 
-export async function acquireRemoteSdk(config = loadRemoteSdkConfig(), { allowUnpinned = false } = {}) {
+function packPackages(directories: string[], scratch: string, destination: (name: string, version: string) => string, commitEpoch: number) {
+  const packDir = path.join(scratch, 'packed')
+  mkdirSync(packDir, { recursive: true })
+  for (const directory of directories) {
+    const { name, version } = JSON.parse(readFileSync(path.join(directory, 'package.json'), 'utf8')) as { name: string; version: string }
+    const packed = execFileSync('npm', ['pack', '--ignore-scripts', '--json', '--pack-destination', packDir], { cwd: directory, encoding: 'utf8' })
+    const [entry] = JSON.parse(packed) as { filename: string }[]
+    if (!entry) throw new Error('npm pack produced no tarball for ' + name)
+    repackDeterministic(path.join(packDir, path.basename(entry.filename)), destination(name, version), commitEpoch)
+  }
+}
+
+function buildTaquito(config: RemoteSdkConfig['taquito'], dir: string, scratch: string) {
+  const source = path.join(scratch, 'taquito')
+  const commitEpoch = checkoutCommit(config.repo, config.commit, source)
+  const env = { ...process.env, NX_DAEMON: 'false', NX_SKIP_NX_CACHE: 'true', NX_NO_CLOUD: 'true' }
+  const npm = (...args: string[]) => execFileSync('npm', args, { cwd: source, env, stdio: buildOutput })
+  npm('ci', '--ignore-scripts', '--no-audit', '--no-fund')
+  npm('run', 'version-stamp')
+  npm('run', 'build')
+  packPackages(config.packages.map(pkg => path.join(source, 'packages', pkg === 'taquito' ? pkg : 'taquito-' + pkg)), scratch,
+    (name, version) => expectedTarball(name, '@taquito/', config, version, dir, taquitoTarballName), commitEpoch)
+}
+
+function buildBeacon(config: RemoteSdkConfig['beacon'], dir: string, scratch: string) {
+  const source = path.join(scratch, 'beacon')
+  const commitEpoch = checkoutCommit(config.repo, config.commit, source)
+  const env = { ...process.env, NPM11_DIR: path.join(scratch, 'npm11') }
+  execFileSync('./scripts/npm11.sh', ['ci', '--ignore-scripts'], { cwd: source, env, stdio: buildOutput })
+  execFileSync('npm', ['run', 'build:packages'], { cwd: source, env, stdio: buildOutput })
+  packPackages(config.packages.map(pkg => path.join(source, 'packages', pkg)), scratch,
+    (name, version) => expectedTarball(name, '@ecadlabs/', config, version, dir, beaconTarballName), commitEpoch)
+}
+
+function expectedTarball(name: string, scope: string, config: { version: string; packages: string[] }, version: string, dir: string,
+  nameFn: (pkg: string, version: string) => string): string {
+  const pkg = name.startsWith(scope) ? name.slice(scope.length) : ''
+  if (!config.packages.includes(pkg)) throw new Error('Built an unexpected package: ' + name)
+  if (version !== config.version) throw new Error(`Built ${name}@${version}, but the pin says ${config.version}`)
+  return path.join(dir, nameFn(pkg, version))
+}
+
+export function acquireRemoteSdk(config = loadRemoteSdkConfig(), { allowUnpinned = false } = {}) {
   const dir = remoteSdkDir(config)
-  if (!allowUnpinned) {
-    try {
-      return verifyRemoteSdk(config)
-    } catch {
-      // Download/rebuild missing or stale tarballs below.
-    }
-  }
   mkdirSync(dir, { recursive: true })
-
-  // 1. Download and verify pinned Taquito tarballs using the full 40-char commit SHA.
-  for (const pkg of config.taquito.packages) {
-    const filename = taquitoTarballName(pkg, config.taquito.version)
-    const destination = path.join(dir, filename)
-    const expected = config.taquito.tarballs[filename]
-    if (!allowUnpinned && existsSync(destination) && expected && sriSha512(destination) === expected) continue
-    const url = `${config.taquito.registry}/@taquito/${pkg}@${config.taquito.commit}`
-    await downloadFile(url, destination)
-    const actual = sriSha512(destination)
-    if (!allowUnpinned && expected && actual !== expected) {
-      rmSync(destination, { force: true })
-      throw new Error(`Downloaded Taquito tarball integrity mismatch for ${filename}: expected ${expected}, got ${actual}`)
-    }
-  }
-
-  // 2. Build and deterministically repack Beacon tarballs only if any are missing or stale.
-  const beaconReady = !allowUnpinned && config.beacon.packages.every(pkg => {
-    const filename = beaconTarballName(pkg, config.beacon.version)
-    const destination = path.join(dir, filename)
-    const expected = config.beacon.tarballs[filename]
-    return existsSync(destination) && Boolean(expected) && sriSha512(destination) === expected
-  })
-  if (!beaconReady) {
-    const legacyDir = path.join(path.dirname(dir), 'beacon-' + config.beacon.commit)
-    let copiedFromLegacy = true
-    if (!allowUnpinned && existsSync(legacyDir)) {
-      for (const pkg of config.beacon.packages) {
-        const filename = beaconTarballName(pkg, config.beacon.version)
-        const src = path.join(legacyDir, filename)
-        const expected = config.beacon.tarballs[filename]
-        if (existsSync(src) && expected && sriSha512(src) === expected) {
-          writeFileSync(path.join(dir, filename), readFileSync(src))
-        } else {
-          copiedFromLegacy = false
-          break
-        }
-      }
-    } else {
-      copiedFromLegacy = false
-    }
-    if (!copiedFromLegacy) {
-      const scratch = mkdtempSync(path.join(tmpdir(), 'remote-beacon-sdk-'))
-      try {
-        const repoDir = path.join(scratch, 'beacon')
-        execFileSync('git', ['clone', '--depth', '1', '--branch', config.beacon.branch, config.beacon.repo, repoDir], { stdio: 'inherit' })
-        const head = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repoDir, encoding: 'utf8' }).trim()
-        if (head !== config.beacon.commit) {
-          execFileSync('git', ['fetch', '--depth', '1', 'origin', config.beacon.commit], { cwd: repoDir, encoding: 'utf8', stdio: 'inherit' })
-          execFileSync('git', ['checkout', config.beacon.commit], { cwd: repoDir, stdio: 'inherit' })
-        }
-        const commitEpoch = Number(execFileSync('git', ['show', '-s', '--format=%ct', 'HEAD'], { cwd: repoDir, encoding: 'utf8' }).trim())
-        execFileSync('./scripts/npm11.sh', ['ci', '--ignore-scripts'], { cwd: repoDir, stdio: 'inherit' })
-        execFileSync('npm', ['run', 'prebuild'], { cwd: repoDir, stdio: 'inherit' })
-        execFileSync('npm', ['run', 'build:packages'], { cwd: repoDir, stdio: 'inherit' })
-
-        const packDir = path.join(scratch, 'packed')
-        mkdirSync(packDir, { recursive: true })
-        for (const pkg of config.beacon.packages) {
-          const pkgDir = path.join(repoDir, 'packages', pkg)
-          const packedName = execFileSync('npm', ['pack', '--pack-destination', packDir], { cwd: pkgDir, encoding: 'utf8' })
-            .trim()
-            .split(/\r?\n/)
-            .at(-1)!
-          const filename = beaconTarballName(pkg, config.beacon.version)
-          const destination = path.join(dir, filename)
-          repackDeterministic(path.join(packDir, packedName), destination, commitEpoch)
-        }
-      } finally {
-        rmSync(scratch, { recursive: true, force: true })
-      }
-    }
+  const ready = (sdk: { packages: string[]; version: string; tarballs: Record<string, string> }, nameFn: (pkg: string, version: string) => string) =>
+    !allowUnpinned && sdk.packages.every(pkg => {
+      const filename = nameFn(pkg, sdk.version)
+      const file = path.join(dir, filename)
+      return existsSync(file) && sriSha512(file) === sdk.tarballs[filename]
+    })
+  for (const [name, isReady, build] of [
+    ['taquito', ready(config.taquito, taquitoTarballName), (scratch: string) => buildTaquito(config.taquito, dir, scratch)],
+    ['beacon', ready(config.beacon, beaconTarballName), (scratch: string) => buildBeacon(config.beacon, dir, scratch)]
+  ] as const) {
+    if (isReady) continue
+    const scratch = mkdtempSync(path.join(tmpdir(), `remote-${name}-sdk-`))
+    try { build(scratch) }
+    finally { rmSync(scratch, { recursive: true, force: true, maxRetries: 8, retryDelay: 250 }) }
   }
   return verifyRemoteSdk(config, { allowUnpinned })
 }
@@ -412,6 +407,6 @@ export async function acquireRemoteSdk(config = loadRemoteSdkConfig(), { allowUn
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const acquire = process.argv.includes('--acquire')
   const allowUnpinned = process.argv.includes('--allow-unpinned')
-  const result = acquire ? await acquireRemoteSdk(undefined, { allowUnpinned }) : verifyRemoteSdk()
+  const result = acquire ? acquireRemoteSdk(undefined, { allowUnpinned }) : verifyRemoteSdk()
   console.log(JSON.stringify(result, null, 2))
 }
