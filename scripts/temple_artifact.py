@@ -56,6 +56,8 @@ def archive_files(archive: Path) -> dict[str, bytes]:
 
 
 def verify(archive: Path, directory: Path, expected_sha256: str, version: str) -> dict:
+    if not archive.is_symlink() and not archive.exists():
+        raise ValueError(f'Temple archive is missing: {archive}. Run npm run wallet:acquire')
     if archive.is_symlink() or not archive.is_file() or digest(archive) != expected_sha256:
         raise ValueError('Temple archive SHA256 does not match the selected public release')
     if directory.is_symlink() or not directory.is_dir():

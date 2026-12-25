@@ -15,6 +15,7 @@ import { parseRepeatCount, parseRunArgs, prepareWorkspace, sha256, type Consumer
 import { describeSummary, summarizeAttempts } from './failure-summary.ts'
 import { openRunLog, runLogged, signalGroup, teeOutput } from './run-child.ts'
 import { removeOwnedContainers } from './sandbox-cleanup.ts'
+import { execFileTimed } from './timed-exec.ts'
 import { acquireRunLock, defaultRunLock, describeRunProcess, needsRunLock, runProcesses } from './run-mutex.ts'
 import { runReportSchemaVersion, type RunReport, type RunStage, type RunStatus } from './run-report.ts'
 
@@ -261,7 +262,8 @@ export async function runWallet(argv: readonly string[]) {
 
   async function verifyAdapterArtifact(): Promise<unknown> {
     if (interrupted) throw new Error('Run interrupted')
-    const { stdout } = await promisify(execFile)(
+    // A stop at the time limit names itself. It must not read as a failed artifact verification.
+    const { stdout } = await execFileTimed(
       process.execPath,
       [path.join(sourceRoot, 'scripts', adapterWallet + '-artifact.mjs'), ...(kukaiTezbox ? ['--tezbox'] : adapter?.startsWith('maroni') ? ['--maroni'] : forkedUmami ? ['--fork'] : [])],
       { env: childEnv(), maxBuffer: 4 * 1024 * 1024, timeout: 30_000 }

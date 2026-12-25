@@ -7,6 +7,7 @@ import { chromium, expect, type Browser, type Page } from '@playwright/test'
 import { tezboxTlsHost, tezboxTlsPort } from '../../lib/umami-tezbox.ts'
 import { umamiArtifactSchema } from '../../scripts/umami-verdict.ts'
 import { ledgerSchema, processIdentity, stopOwnedUmami } from '../../scripts/umami-cleanup.ts'
+import { execFileTimed } from '../../scripts/timed-exec.ts'
 
 // Chromium picks the port and announces it, so no other process can take a reserved one first.
 export function devtoolsEndpoint(stderr: string) {
@@ -15,7 +16,7 @@ export function devtoolsEndpoint(stderr: string) {
 }
 export async function launchUmami(outputDirectory: string, tls?: { ca: string; port: number; host: string }) {
   const artifactRoot = path.resolve(process.env.WALLET_ARTIFACT_ROOT ?? '.artifacts')
-  const { stdout } = await promisify(execFile)('python3', ['scripts/umami_artifact.py', ...(process.env.UMAMI_DISTRIBUTION === 'forked-linux-deb' ? ['--fork'] : [])], {
+  const { stdout } = await execFileTimed('python3', ['scripts/umami_artifact.py', ...(process.env.UMAMI_DISTRIBUTION === 'forked-linux-deb' ? ['--fork'] : [])], {
     timeout: 30_000, env: { ...process.env, WALLET_ARTIFACT_ROOT: artifactRoot }
   })
   const artifact = umamiArtifactSchema.parse(JSON.parse(stdout))
