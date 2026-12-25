@@ -102,7 +102,7 @@ npm run sdk:chain -- --lane candidate --control preapply-errors-ignored
 
 | Control | Alteration | Cases that must fail |
 | --- | --- | --- |
-| `preapply-errors-ignored` | Taquito no longer throws when the preapply result holds errors | `batch.failing-item`, `failwith.payloads` |
+| `preapply-errors-ignored` | Taquito no longer throws when the preapply result holds errors | `failwith.payloads` |
 | `gas-buffer-negative` | Gas estimates come out 500 units too low | `origination.contract`, `call.entrypoint`, `estimate.vs-actual` |
 | `forge-entrypoint-tag` | The local forger loses the tag of the `set_delegate` entrypoint | `offline.forge-vs-node` |
 | `pack-int-tag` | PACK writes the wrong tag for integers | `offline.pack-vs-node` |
