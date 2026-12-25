@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
@@ -64,7 +65,7 @@ test('a soak report aggregates any attempt count across runs', () => {
   const soak = soakReport([first, second])
   assert.deepEqual({ kind: soak.kind, qualifies: soak.qualifies, note: soak.note, wallet: soak.wallet, lane: soak.lane },
     { kind: 'soak', qualifies: false, note: soakNote, wallet: 'temple', lane: 'candidate' })
-  assert.deepEqual(soak.attempts, { total: 8, passed: 6, failed: 2, passRate: 0.75 })
+  assert.deepEqual(soak.attempts, { total: 8, passed: 6, failed: 2, passRate: 0.75, measured: 8 })
   assert.deepEqual(soak.runs.map(item => [item.directory, item.attempts.total, item.attempts.passed, item.walletArtifact]), [
     ['temple-lifecycle-first', 5, 4, baseline.wallet.sha256], ['temple-lifecycle-second', 3, 2, baseline.wallet.sha256]
   ])
@@ -107,17 +108,54 @@ test('a soak report aggregates any attempt count across runs', () => {
 test('a soak report refuses mixed rows and reports that are not lifecycle runs', () => {
   const candidate = run('/reports/a', [attempt(0, 1000)])
   assert.throws(() => soakReport([]), /at least one/)
-  assert.throws(() => soakReport([candidate, run('/reports/b', [attempt(0, 1000)], { lane: 'stable' })]), /one wallet and lane/)
-  assert.throws(() => soakReport([candidate, run('/reports/c', [attempt(0, 1000)], { wallet: 'kukai' })]), /one wallet and lane/)
+  assert.throws(() => soakReport([candidate, run('/reports/b', [attempt(0, 1000)], { lane: 'stable' })]), /one wallet, distribution and lane/)
+  assert.throws(() => soakReport([candidate, run('/reports/c', [attempt(0, 1000)], { wallet: 'kukai' })]), /one wallet, distribution and lane/)
   assert.throws(() => soakReport([{ directory: '/reports/check', report: { status: 'harness-checks-passed', lane: 'candidate' } }]), /Not a lifecycle run report/)
   assert.equal(soakReport([candidate, run('/reports/d', [attempt(0, 1000)], { sourceSha256: 'c'.repeat(64) })]).sameSource, false)
+})
+
+test('attempts that Playwright failed count as failed, with or without a measurement', () => {
+  const stats = (expected: number, unexpected: number) => ({ stats: { expected, unexpected, skipped: 0, flaky: 0 } })
+  // Three attempts ran and failed. One hit its time limit and left no measurement.
+  const lost = soakReport([run('/reports/lost', [attempt(0, 1000, [verify], 6), attempt(2, 1000, [verify], 6)], stats(0, 3))])
+  assert.deepEqual(lost.attempts, { total: 3, passed: 0, failed: 3, passRate: 0, measured: 2 })
+  assert.equal(lost.findings[0]!.presence, 'every-attempt')
+  assert.ok(describeSoak(lost).includes('Run lost: 0 of 3 passed, status failed, 1 failed without a measurement'))
+  // Every measurement says passed, but one attempt failed after its last step.
+  const late = soakReport([run('/reports/late', [attempt(0, 1000), attempt(1, 1000), attempt(2, 1000)], stats(2, 1))])
+  assert.deepEqual(late.attempts, { total: 3, passed: 2, failed: 1, passRate: 0.6667, measured: 3 })
+  // One run with a surplus never makes up for another run's failure.
+  const both = soakReport([run('/reports/late', [attempt(0, 1000), attempt(1, 1000)], stats(1, 1)), run('/reports/fine', [attempt(0, 1000)])])
+  assert.deepEqual([both.attempts.total, both.attempts.passed], [3, 2])
+  const old = run('/reports/old', [attempt(0, 1000)], { stats: undefined })
+  assert.ok(describeSoak(soakReport([old])).includes('Run old: 1 of 1 passed, status failed, no Playwright counts'))
+})
+
+test('a soak report refuses the same run twice and never replaces a file', () => {
+  const one = run('/reports/one', [attempt(0, 1000)])
+  assert.throws(() => soakReport([one, one]), /same run is given twice/)
+  assert.throws(() => soakReport([one, { directory: '/copies/one-again', report: one.report }]), /same run is given twice/)
+  assert.throws(() => soakReport([one, run('/reports/hosted', [attempt(0, 1000)], { distribution: 'hosted' })]), /one wallet, distribution and lane/)
+  const directory = mkdtempSync(path.join(tmpdir(), 'soak-out-'))
+  try {
+    const result = path.join(directory, 'result.json')
+    writeFileSync(result, JSON.stringify(one.report))
+    const write = (out: string) => spawnSync(process.execPath, ['scripts/soak-report.ts', directory, '--out', out], { encoding: 'utf8' })
+    const refused = write(result)
+    assert.equal(refused.status, 2)
+    assert.match(refused.stderr, /EEXIST/)
+    assert.equal(readFileSync(result, 'utf8'), JSON.stringify(one.report))
+    assert.equal(write(path.join(directory, 'soak.json')).status, 0)
+  } finally {
+    rmSync(directory, { recursive: true, force: true })
+  }
 })
 
 test('measurements without step timing count toward the pass rate but not the percentiles', () => {
   const untimed = attempt(1, 9000)
   const old = { ...untimed, stepResults: untimed.stepResults.map(({ step, status }) => ({ step, status })) }
   const soak = soakReport([run('/reports/mixed', [attempt(0, 1000), old as never])])
-  assert.deepEqual(soak.attempts, { total: 2, passed: 2, failed: 0, passRate: 1 })
+  assert.deepEqual(soak.attempts, { total: 2, passed: 2, failed: 0, passRate: 1, measured: 2 })
   assert.deepEqual([soak.steps[0]!.passed, soak.steps[0]!.untimed, soak.steps[0]!.durationMs?.samples], [2, 1, 1])
   assert.equal(soak.attemptDurationMs?.samples, 1)
   assert.ok(describeSoak(soak).some(line => line.includes('2 passed, 0 failed, 1 without timing, p50 1.0 s')))
