@@ -123,4 +123,7 @@ test('the Tezbox indexer reports an operation from the chain, with its own statu
   assert.deepEqual(await get(failed), [{ ...entry, type: 'transaction', hash: failed, level: 4, status: 'failed' }])
   assert.deepEqual(await get('o' + 'c'.repeat(50)), [])
   assert.equal(await get('not-a-hash'), undefined)
+  // A block that cannot be read is an error. An empty list would tell the wallet that the chain does not hold the operation.
+  delete blocks[4]
+  await assert.rejects(get(applied), /Unexpected read of \/chains\/main\/blocks\/4\/operations\/3/)
 })

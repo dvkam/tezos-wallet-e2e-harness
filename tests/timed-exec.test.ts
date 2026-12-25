@@ -20,6 +20,12 @@ test('a child stopped at its limit names the command, the limit, the elapsed tim
   })
 })
 
+test('a child stopped at its limit keeps the last line it had printed', async () => {
+  const code = "console.error('first'); console.error('ValueError: archive SHA256 does not match the pin'); setTimeout(() => {}, 5000)"
+  await assert.rejects(execFileTimed(process.execPath, ['-e', code], { timeout: 1500 }), (error: unknown) =>
+    error instanceof ChildTimeLimit && error.message.endsWith('The command had printed: ValueError: archive SHA256 does not match the pin'))
+})
+
 test('a genuine hash mismatch from the real verifier is still reported as a mismatch', async () => {
   // The real Temple verifier, pointed at an archive whose bytes do not match the pinned digest.
   const root = mkdtempSync(path.join(tmpdir(), 'timed-exec-'))
