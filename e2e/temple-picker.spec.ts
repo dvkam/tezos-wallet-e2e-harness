@@ -46,7 +46,8 @@ async function confirmStoreProvenance(profile: string) {
 }
 
 test('Temple pairs through the visible default picker and signs exact bytes', async ({}, info) => {
-  const appOrigin = process.env.TEMPLE_APP_ORIGIN ?? 'http://127.0.0.1:4173'
+  const appOrigin = process.env.TEMPLE_APP_ORIGIN
+  if (!appOrigin) throw new Error('Run this spec through its npm command')
   const storeChrome = process.env.TEMPLE_STORE_CHROME
   const profile = await templeProfile()
   let context: BrowserContext | undefined

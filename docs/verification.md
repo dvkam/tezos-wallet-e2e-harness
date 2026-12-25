@@ -107,6 +107,7 @@ All real-wallet commands default to `--lane stable`. Pass `-- --lane candidate`,
 | `xvfb-run -a npm run maroni:lifecycle` | Three fresh-profile diagnostic Maroni attempts through the Umami adapter | Maroni artifact, Chromium, Xvfb |
 | `authbind --deep xvfb-run -a npm run maroni:tezbox` | Diagnostic local Tezbox transfer with Maroni | Maroni artifact, Chromium, Xvfb, Docker, `authbind`, `certutil` |
 | `npm run build && node --test tests/beacon-picker-images.browser.mjs` | On-demand Beacon picker image loading and Matrix P2P readiness check. It does not apply to a `remote` build, which keeps the images inline | Chromium |
+| `node scripts/verify-interruption.mjs browser temple lifecycle --lane candidate` | Interrupt a real run while its browser is open and prove that no owned process, profile, workspace or run lock is left. `tezbox temple network` covers the container, `electron adapter maroni` the desktop wallet | Wallet artifact, Chromium, Xvfb, Docker for `tezbox` |
 | `node --test tests/confirm-click.browser.ts` | Confirmation click when the wallet window closes during the click, with controls for a window that closes too early or stays open | Chromium |
 | `node scripts/soak-report.ts <lifecycle report>... [--out soak.json]` | Diagnostic soak report over lifecycle runs of any attempt count. Never qualifies a row | Saved lifecycle reports |
 | `npm run build && npm run wire:measure` | Browser-to-preview TCP wire-byte benchmark for `/`, `/sandbox.html`, and `/shadownet.html` | Chromium |
@@ -131,6 +132,22 @@ A lifecycle verdict names what blocks a clean pass. `blocking` lists each class 
 `summary` in `result.json` groups what the run recorded without changing the raw attempts or findings. Failed attempts group by first failing step, error and the element it was about. A failure outside a step is named by its stage. A failed cleanup or evidence scan always makes a group of its own. Findings group by class, endpoint and status, and `kinds` counts the request record and the console error that Chromium adds for it. Every group has a `fingerprint` such as `fp1-f7088f1f6828b8a4`. The fingerprint leaves out attempt numbers, counts, colours, ports, identifiers, addresses and other numbers that change between runs, so the same failure keeps it across attempts and runs. A finding keeps its fingerprint when a baseline review changes its class. The runner prints one line per group. Summarize a saved report again with `node scripts/failure-summary.ts reports/<run>`, or add `--json`.
 
 GitHub Actions in `.github/workflows/harness-checks.yml` runs `consumer:check` and `verify:runner` on `stable` and `candidate`. A third job builds both SDKs from source with `sdk:acquire`, compares them with the pins, and runs `consumer:check` on `remote`. Green CI validates the test suite and formal checks, not wallet release readiness.
+
+## One real-wallet run at a time
+
+Every run with a real wallet takes a machine-wide run lock. Only `check` does not. Tezbox runs take it too, because only their chain is local: Temple still calls its own services and public RPC endpoints, and Kukai, Umami and Maroni pair over the public Beacon relays.
+
+A second run does not wait. It fails at once with status `failed` and names the holder:
+
+```
+RunLockHeld: Another real-wallet run holds the run lock: temple lifecycle --lane candidate, run 3f6c…, pid 4242 (node scripts/run-temple.ts lifecycle --lane candidate, up 4 min), started 2026-12-25T08:00:00.000Z, report /…/reports/temple-lifecycle-AbCdEf. Wait for it to finish or stop it. Lock file: /tmp/tezos-wallet-e2e-harness-1000/real-wallet.lock
+```
+
+The lock file holds the run ID, target, lane, start time, report directory, PID and the kernel start time of the holder. A run that finds the lock of a dead process, or of a PID that now belongs to another process, takes it over and notes that in `run.log`. It does not take over while processes of the dead run are still alive. Every process the runner starts carries `WALLET_RUN_ID`, so a preview server that outlived its runner is found by that ID. A browser or a desktop wallet hides its environment and is found by its profile directory in the report. The new run then fails with `RunLockOrphaned` and names each survivor with its PID, command and age. `node scripts/run-mutex.ts` prints the holder and any such processes at any time. An unreadable lock is never taken over. Remove it by hand only if no wallet run is active. Each user of the machine has one lock. Set `WALLET_RUN_LOCK` to use another file, for example to share one between users.
+
+A run that ends while one of its processes is still running lists it in `survivingProcesses` in `result.json` and prints it.
+
+Ports: the runner serves the built app on a free port. A Playwright run started without the runner now does the same. The Tezbox proxy and the published Tezbox RPC port are free ports too. Two fixed ports remain. The Kukai Tezbox variant has `http://127.0.0.1:18732` compiled into the wallet build, so that port is part of the variant's identity. The Umami and Maroni Tezbox proxy needs port 443 because the wallet's network form takes no port.
 
 ## Exit codes and statuses
 

@@ -14,6 +14,7 @@ import { publishAdapterResult } from './adapter-publication.ts'
 import { parseRepeatCount, parseRunArgs, prepareWorkspace, sha256, type ConsumerLane } from './consumer-workspace.ts'
 import { describeSummary, summarizeAttempts } from './failure-summary.ts'
 import { openRunLog, runLogged, signalGroup, teeOutput } from './run-child.ts'
+import { acquireRunLock, defaultRunLock, describeRunProcess, needsRunLock, runProcesses } from './run-mutex.ts'
 import { runReportSchemaVersion, type RunReport, type RunStage, type RunStatus } from './run-report.ts'
 
 const sourceRoot = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
@@ -146,6 +147,8 @@ export async function runWallet(argv: readonly string[]) {
   let sandboxAttempted = false
   let child: ChildProcess | undefined
   let interrupted = false
+  // Every run with a real wallet holds one machine-wide lock.
+  let runLock: ReturnType<typeof acquireRunLock> | undefined
   const servers: { process: ChildProcess; closed: Promise<void> }[] = []
 
   function interrupt() {
@@ -177,6 +180,7 @@ export async function runWallet(argv: readonly string[]) {
     TEMPLE_PICKER: mode === 'picker' ? 'default' : 'custom',
     TEMPLE_SANDBOX_MODE: mode,
     TEMPLE_APP_ORIGIN: report.appOrigin ?? '',
+    TEMPLE_DIRECT_PREVIEW_PORT: '',
     TEMPLE_EXTENSION_DIR: templeWallet && !storePicker && templeWallet.directory
       ? path.resolve(sourceRoot, templeWallet.directory)
       : '',
@@ -280,6 +284,15 @@ export async function runWallet(argv: readonly string[]) {
   }
 
   try {
+    if (needsRunLock(target)) {
+      runLock = acquireRunLock(defaultRunLock(), {
+        runId: report.runId, target: isAdapter ? target : 'temple ' + mode, lane, startedAt: report.startedAt, directory
+      })
+      if (runLock.replaced) {
+        log.note('Took over the run lock of run ' + runLock.replaced.runId + '. Its runner, pid ' + runLock.replaced.pid +
+          ', is gone. Its profiles may still be in ' + runLock.replaced.directory)
+      }
+    }
     await mkdir(profiles)
     const git = (...args: string[]) => promisify(execFile)('git', args, { cwd: sourceRoot })
     report.harnessCommit = (await git('rev-parse', 'HEAD')).stdout.trim()
@@ -525,6 +538,17 @@ export async function runWallet(argv: readonly string[]) {
         report.status = 'failed'
       }
     }
+    // The steps above stop what they know. Name anything else of this run that is still there.
+    let left = runProcesses({ runId: report.runId, directory })
+    for (let attempt = 0; left.length && attempt < 20; attempt++) {
+      await new Promise(resolve => setTimeout(resolve, 100))
+      left = runProcesses({ runId: report.runId, directory })
+    }
+    if (left.length) {
+      report.survivingProcesses = left
+      complain('Processes of this run are still running: ' + left.map(describeRunProcess).join('; '))
+    }
+    runLock?.release()
     report.endedAt = new Date().toISOString()
     report.durationMs = Date.now() - started
     report.host.loadAverage.end = hostLoad()
