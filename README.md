@@ -162,6 +162,19 @@ All wallet commands default to the `stable` lane. Append `-- --lane candidate`, 
 
    The runner adds `https://tezbox.test/umami` through Umami's Add Network form. Electron resolves the hostname to the proxy on `127.0.0.1:443`. Run one Umami Tezbox test at a time. The runner creates a CA and trusts it only in the test profile. The form has no explicit port. The runner leaves certificate checks on and does not patch Umami. The proxy serves the wallet's background TzKT reads for this test only. It reads the funded account balance and head level from Tezbox and returns empty lists for unused views. The transfer uses Tezbox RPC, not the indexer fixture. Check `result.json` for the transfer verdict and the raw measurement for wallet health.
 
+## How to test Taquito without a wallet
+
+`sdk:chain` runs Taquito operations and pure functions against Tezbox for one lane, with the same isolated workspace, lockfile and installed-graph check as the wallet runners. It reads every receipt from the node, not from Taquito.
+
+```sh
+npm run sdk:chain -- --lane stable
+npm run sdk:chain -- --lane candidate
+npm run sdk:chain -- --lane remote
+npm run sdk:chain:diff -- --stable <report> --candidate <report> --remote <report>
+```
+
+`sdk:chain:diff` compares the three reports case by case and exits nonzero on a regression or a case that did not run. See [the SDK chain suite](docs/sdk-chain.md).
+
 ## Reports and verdicts
 
 Each runner prints its report directory under `reports/`. That directory contains `result.json`, `installed-graph.json`, `source-files.json`, copied lane manifests, `playwright.json`, raw measurement files, and Playwright traces. Open a trace with `npx playwright show-trace <path-to-trace.zip>`.
@@ -202,5 +215,6 @@ node --test tests/beacon-picker-images.browser.mjs
 - [Temple default picker](docs/temple-picker.md) covers Chrome Web Store and unpacked picker runs.
 - [Temple request types](docs/request-types.md) covers RAW sign, forged-genesis OPERATION sign, and rejected operation checks.
 - [Bounded Shadownet transfer](docs/bounded-shadownet-transfer.md) covers local controls, live transfer opt-in, and read-only reconciliation.
+- [SDK chain suite](docs/sdk-chain.md) covers the Taquito cases on Tezbox, the lane differential, and the controls.
 - [Taquito risk map](docs/taquito-risk-map.md) lists the changes between `v25.2.0` and `d2cba65d` and the case that covers each.
 - [Kukai notes](docs/kukai.md) covers source build reproducibility, pinned lifecycle findings, hosted checks, and the local Tezbox variant.

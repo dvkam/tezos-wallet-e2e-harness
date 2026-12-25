@@ -23,6 +23,7 @@ Kinds used below:
 | `ba34576d` `7e0acc2c` `3d514eb7` `138cd9de` `79c3cfd3` `4c875d1d` | `contract.at()` and `wallet.at()` cache code, entrypoints and parsed schemas per read provider, RPC client and address for `head` reads. Storage is read fresh on every hit. New `config.cacheContractDefinitions` (default `true`) and `Tezos.clearContractCache()`. Script and entrypoints are cloned for each caller. | A second `.at()` requests `/storage` instead of `/script` and `/entrypoints`. Code changed by a protocol migration stays stale until the cache is cleared. `ContractAbstraction` takes one more constructor argument. | internal, additive | `contract.cache`, `rpc.wire-paths` |
 | `45be0b57` `16732179` `9f3c1dc9` `0ff8c474` `baa31203` | Wallet API confirmations check that the head descends from the inclusion block, search for re-inclusion after a reorg, scan every missed block and retry 404 answers from a lagging node. | `OperationReorgError` where a stale confirmation used to resolve. `currentConfirmation` can go down after a reorg. Extra block reads while a head is missed. | fix | `confirmation.wallet-api`, `node.outage-during-confirmation`. A real reorg is not reproduced on one Tezbox node. |
 | `709f0e94` | Contract API confirmation reads a block summary (`/hash`, `/header/shell`, `/operation_hashes`) instead of whole blocks. `RpcReadAdapter` reads `/counter`, `/script` and `/header/shell` when the RPC client has those methods. Estimation reuses the constants read during preparation. | Different RPC paths and fewer bytes. A proxy with a path allowlist, a mock RPC or a custom `TzReadProvider` sees new requests. The protected `Operation._includedInBlock` can hold a `BlockConfirmationSummary`. | internal | `rpc.wire-paths`, `confirmation.contract-api` |
+| `709f0e94` with `ba34576d` `7e0acc2c` | `contract.at()` reads the script from `/context/contracts/<address>/script`. That endpoint returns the script as stored. `/context/contracts/<address>`, used before, returns the readable form. | `ContractAbstraction.script` changes form. Measured on a first `contract.at()`: `script.storage` has pairs nested as stored instead of combed and an address as optimized bytes (`{"bytes":"0000..."}`) instead of `{"string":"tz1..."}`. For one of two test contracts `script.code` differs too. On a cache hit `script.storage` is the readable form again, so two `at()` calls on one toolkit return different forms. With `getScript` hidden on the RPC client the readable form comes back. `contract.storage()` decodes to the same values on both lanes. Neither the commit, the pull request title nor the changelog mentions it. | not announced. Treated as a regression until upstream says it is intended. | `contract.cache`, `ticket.mint-transfer` |
 | `9add5299` | Preparation and estimation start independent head reads together. | Request order changes. With several failing reads the error of the earliest read in the old order is still reported. | internal | `rpc.wire-paths`, `rpc.fault.5xx` |
 | `8eae79c9` | The default packer is `MichelCodecPacker`. It was `RpcPacker`. | Big map key lookups no longer call `helpers/scripts/pack_data`. A value the local packer rejects or packs differently from the node changes the lookup. `Tezos.setPackerProvider(Tezos.getFactory(RpcPacker)())` restores the old path. | breaking (default changed) | `bigmap.read-write`, `offline.pack-vs-node` |
 | `2d6173a6` | Exports the `BlockConfirmationSummary` type. | Type only. | additive | typecheck stage |
@@ -130,6 +131,21 @@ A release decision should weigh these as untested, not as passed.
 | Type-level changes: `zk_rollup_enable` as boolean, required `position`, optional methods on `RpcClientInterface` and `TzReadProvider` for custom implementations | `de0075e2` `7168c8ab` `709f0e94` | The typecheck stage compiles the suite. Nothing implements a custom client or asserts these types. |
 | Browser and worker builds | all | The suite runs the CommonJS build under Node.js. The changelog says the depth limit does not protect browser workers. |
 | The local packer for big map keys of other types than `string` and `pair address nat` | `8eae79c9` | `offline.pack-vs-node` compares 300 random values with the node, but only two key types go through a real big map. |
+
+## Observable changes the upstream changelog does not mention
+
+The `Unreleased` section of `website/src/pages/changelog.mdx` at `d2cba65d` has no entry for these. Each one changed what the suite observed.
+
+| Change | Commits | Pull request |
+| --- | --- | --- |
+| Default packer is `MichelCodecPacker`; big map key lookups stop calling `pack_data` | `8eae79c9` | #3636 |
+| Contract definition cache, `config.cacheContractDefinitions`, `Tezos.clearContractCache()` | `ba34576d` `7e0acc2c` `3d514eb7` `138cd9de` `79c3cfd3` `4c875d1d` | #3635, #3651 |
+| `ContractAbstraction.script` in the stored form instead of the readable form | `709f0e94` | #3638 |
+| New request paths in preparation and confirmation | `709f0e94` `9add5299` | #3638, #3653 |
+| `retryCount`, `retryBaseMs`, `retryTransient500` on `HttpBackend` | `4a85226a` `32ec7d84` | #3642, #3655 |
+| `SignResult.sig` equals `prefixSig` for BLS keys | `fe00dd5b` | #3646 |
+| Wallet API confirmations after a reorganisation | `45be0b57` `16732179` `9f3c1dc9` `0ff8c474` `baa31203` | not exercised by the suite |
+| `RemoteSigner` with tz4 and tz5 keys | `1a4386bb` `c8008421` | not exercised by the suite |
 
 ## Intended changes that need release notes
 
