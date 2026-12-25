@@ -40,6 +40,7 @@ export class Environment {
   private readonly closers: (() => Promise<unknown>)[] = []
   private readonly peers: { name: string; peer: Peer }[] = []
   private storageFiles = 0
+  private closed = false
 
   constructor(lanes: { dapp: string; wallet: string; previous?: string }, tls: Tls, directory: string) {
     this.lanes = lanes
@@ -52,14 +53,16 @@ export class Environment {
   }
 
   async matrix(count: number, world?: MatrixWorld): Promise<RelayGroup> {
+    this.assertOpen()
     const group = await startRelays({ count, tls: this.tls, ...(world ? { world } : {}) })
-    this.closers.push(() => group.close())
+    await this.onClose(() => group.close())
     return group
   }
 
   async walletConnect(): Promise<WcRelay> {
+    this.assertOpen()
     const relay = await startWcRelay()
-    this.closers.push(() => relay.close())
+    await this.onClose(() => relay.close())
     return relay
   }
 
@@ -71,14 +74,15 @@ export class Environment {
   async peer(role: PeerRole, name: string, config: Record<string, unknown>, options: { lane?: 'dapp' | 'wallet' | 'previous'; storageFile?: string; start?: boolean } = {}): Promise<Peer> {
     const laneDirectory = this.lanes[options.lane ?? (role === 'wallet' ? 'wallet' : 'dapp')]
     if (!laneDirectory) throw new Error('No installation for the ' + options.lane + ' lane')
+    this.assertOpen()
     const peer = await spawnPeer({
       role,
       laneDirectory,
       storageFile: options.storageFile ?? this.storage(name.replaceAll(/[^a-z0-9]+/gi, '-')),
       config: { name, ...config },
-      caPath: this.tls.certPath
+      caPath: this.tls.certPath,
+      onFork: kill => this.closers.push(kill)
     })
-    this.closers.push(() => peer.kill())
     this.peers.push({ name, peer })
     if (options.start !== false) await peer.command('start')
     return peer
@@ -89,8 +93,21 @@ export class Environment {
     return summarisePeers(this.peers.map(({ name, peer }) => ({ name, refused: peer.refused, uncaught: peer.uncaught, died: peer.died() })))
   }
 
+  /** Stop everything this check started. A check that is still running after its time limit can start nothing more. */
   async close() {
+    this.closed = true
     for (const close of this.closers.reverse()) await close().catch(() => undefined)
+  }
+
+  private assertOpen() {
+    if (this.closed) throw new Error('The check has ended, so it can start nothing more')
+  }
+
+  /** Close this with the environment, or at once if the environment closed while it was starting. */
+  private async onClose(close: () => Promise<unknown>) {
+    if (!this.closed) { this.closers.push(close); return }
+    await close().catch(() => undefined)
+    this.assertOpen()
   }
 }
 

@@ -45,6 +45,8 @@ export async function spawnPeer(options: {
   storageFile: string
   config: Record<string, unknown>
   caPath?: string
+  /** Receives the way to stop the process as soon as it exists. It loads the SDK before it reports ready, and may never get there. */
+  onFork?: (kill: () => Promise<void>) => void
 }): Promise<Peer> {
   const child: ChildProcess = fork(peerScript, [options.role, options.laneDirectory, options.storageFile, JSON.stringify(options.config)], {
     env: { ...process.env, ...(options.caPath ? { NODE_EXTRA_CA_CERTS: options.caPath } : {}), NODE_NO_WARNINGS: '1' },
@@ -101,6 +103,15 @@ export async function spawnPeer(options: {
     for (const pending of results.values()) pending.reject(error)
     results.clear()
   })
+  const kill = async () => {
+    if (exited) return
+    stopping = true
+    await new Promise<void>(resolve => {
+      child.once('exit', () => resolve())
+      child.kill('SIGKILL')
+    })
+  }
+  options.onFork?.(kill)
   await isReady
 
   const command = (name: string, args: Record<string, unknown> = {}, timeoutMs = 60_000) =>
@@ -157,14 +168,7 @@ export async function spawnPeer(options: {
       })
     },
     count: (name, where, since = 0) => events.slice(since).filter(event => event.name === name && (!where || where(event.data))).length,
-    async kill() {
-      if (exited) return
-      stopping = true
-      await new Promise<void>(resolve => {
-        child.once('exit', () => resolve())
-        child.kill('SIGKILL')
-      })
-    }
+    kill
   }
 }
 

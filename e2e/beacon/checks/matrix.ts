@@ -1,7 +1,7 @@
 // Matrix transport checks. Two Beacon peers talk through the local relays; the relay log and
 // the peers' events are the evidence.
 import { sleep } from '../support/peers.ts'
-import type { RequestRecord } from '../support/matrix-relay.ts'
+import type { MatrixWorld, RequestRecord } from '../support/matrix-relay.ts'
 import { failed, nodes, operationRequest, pairP2P, request, sign, verdict, type Environment, type RelayCheck } from './scenario.ts'
 
 const logins = (log: readonly RequestRecord[], user: string, from: number) =>
@@ -28,6 +28,20 @@ async function pairedSession(environment: Environment, count: number) {
   const paired = await pairP2P(dapp, wallet)
   const dappUser = userOf(group.world.log, record => record.user !== walletUser)
   return { group, wallet, dapp, paired, walletUser, dappUser }
+}
+
+/** Whether each peer uploaded a sync filter of its own and named it in a later /sync request. */
+export function syncFilterProblems(world: Pick<MatrixWorld, 'log' | 'users'>, peers: readonly { name: string; user: string | undefined }[]) {
+  const problems: string[] = []
+  for (const { name, user } of peers) {
+    const answered = world.log.filter(record => user !== undefined && record.user === user && record.status === 200)
+    const upload = answered.find(record => record.endpoint === '/user/{user}/filter')
+    if (!upload) problems.push('the ' + name + ' uploaded no sync filter')
+    const own = user === undefined ? undefined : world.users.get(user)?.filters
+    const used = answered.some(record => record.endpoint === '/sync' && record.filter !== undefined && own?.has(record.filter) && upload !== undefined && record.at >= upload.at)
+    if (!used) problems.push('no /sync request of the ' + name + ' named its filter')
+  }
+  return problems
 }
 
 /** Relay discovery of one starting dApp against relays with a fault on the first ones it asks. */
@@ -202,17 +216,16 @@ export const matrixChecks: readonly RelayCheck[] = [
   {
     id: 'matrix.sync-filter.upload',
     async run(environment) {
-      const { group, dapp, paired, dappUser } = await pairedSession(environment, 2)
+      const { group, dapp, paired, walletUser, dappUser } = await pairedSession(environment, 2)
       const signed = await sign(dapp)
       const problems: string[] = []
       if (failed(paired)) problems.push('pairing failed: ' + failed(paired))
       if (failed(signed)) problems.push('signing failed: ' + failed(signed))
+      problems.push(...syncFilterProblems(group.world, [{ name: 'wallet', user: walletUser }, { name: 'dApp', user: dappUser }]))
       const uploads = group.world.requests({ endpoint: '/user/{user}/filter' })
       const syncs = group.world.requests({ endpoint: '/sync' })
       const filtered = syncs.filter(record => record.filter !== undefined)
       const filter = dappUser ? [...(group.world.users.get(dappUser)?.filters.values() ?? [])][0] : undefined
-      if (uploads.length === 0) problems.push('no sync filter was uploaded')
-      if (filtered.length === 0) problems.push('no /sync request named a filter')
       if (filter) {
         const timeline = filter.room?.timeline
         for (const type of ['m.room.create', 'm.room.member', 'm.room.message']) if (timeline?.types && !timeline.types.includes(type)) problems.push('the timeline filter drops ' + type)

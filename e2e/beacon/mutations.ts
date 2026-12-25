@@ -91,7 +91,7 @@ export const mutations: readonly Mutation[] = [
     ] },
   { id: 'sync-filter-not-uploaded', package: matrix, file: matrixClient,
     find: 'this.prepareSyncFilter(response.user_id, isCurrent);', replace: 'void 0;', kills: [
-      { id: 'matrix.sync-filter.upload', problems: ['no sync filter was uploaded', 'no /sync request named a filter'] }
+      { id: 'matrix.sync-filter.upload', problems: ['the wallet uploaded no sync filter', 'no /sync request of the wallet named its filter', 'the dApp uploaded no sync filter', 'no /sync request of the dApp named its filter'] }
     ] },
   { id: 'sync-filter-drops-messages', package: matrix, file: 'dist/cjs/matrix-client/MatrixSyncFilter.js',
     find: "types: ['m.room.create', 'm.room.member', 'm.room.message'],", replace: "types: ['m.room.create', 'm.room.member'],",

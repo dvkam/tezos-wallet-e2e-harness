@@ -1,14 +1,15 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { catalogue } from '../e2e/beacon/catalogue.ts'
-import { summarisePeers, type Environment, type Tls } from '../e2e/beacon/checks/scenario.ts'
-import { localOutcome, runRelayCheck } from '../e2e/beacon/run-checks.ts'
+import { syncFilterProblems } from '../e2e/beacon/checks/matrix.ts'
+import { Environment, summarisePeers, type Tls } from '../e2e/beacon/checks/scenario.ts'
+import { localOutcome, runLocalCheck, runRelayCheck } from '../e2e/beacon/run-checks.ts'
 import { installedBeaconProblems, lanePackages, loadRemotePin, remotePackageProblems } from '../e2e/beacon/support/lanes.ts'
 import { describeUncaught } from '../e2e/beacon/support/uncaught.ts'
 import { applyMutation, parseBeaconArgs, sourceState, withMutatedFile } from '../scripts/run-beacon.ts'
@@ -77,6 +78,86 @@ test('a local check process without a result is an error, and only a kill by the
   // A result the runner cannot read is not a pass.
   assert.equal(localOutcome('{"status":"passed","detail":"ok"}', undefined, '', 1000).status, 'error')
   assert.equal(localOutcome('{"status":"pass"}', undefined, '', 1000).status, 'error')
+  // The system can kill a process too, for example when memory runs out.
+  assert.deepEqual(localOutcome('', { killed: false, signal: 'SIGKILL', message: 'Command failed: node' }, '', 1000), { status: 'error', detail: 'The check process produced no result: Command failed: node' })
+})
+
+/** A lane directory whose only package runs `code` when it is loaded. */
+async function laneWith(root: string, name: string, code: string) {
+  const directory = path.join(root, 'lane-' + name.replaceAll('/', '-'), 'node_modules', name)
+  await mkdir(directory, { recursive: true })
+  await writeFile(path.join(directory, 'package.json'), JSON.stringify({ name, version: '1.0.0', main: 'index.js' }))
+  for (const file of ['index.js', 'auto.js']) await writeFile(path.join(directory, file), code)
+  return path.join(root, 'lane-' + name.replaceAll('/', '-'))
+}
+const blockForever = 'Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0)'
+
+test('a check process that is killed from outside is an error, one that outlives its time limit is a timeout', async () => {
+  const root = await scratch()
+  try {
+    const killed = await runLocalCheck(await laneWith(root, '@ecadlabs/beacon-core', "process.kill(process.pid, 'SIGKILL')"), 'serializer.wire-format', 20_000)
+    assert.equal(killed.status, 'error')
+    assert.match(killed.detail, /^The check process produced no result: /)
+    const endless = await runLocalCheck(await laneWith(root, '@ecadlabs/beacon-core', blockForever), 'serializer.wire-format', 700)
+    assert.deepEqual({ status: endless.status, detail: endless.detail }, { status: 'timeout', detail: 'The check did not finish within 700 ms' })
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('a peer that is still loading its SDK when the check ends is stopped, and nothing more can start', async () => {
+  const root = await scratch()
+  const pidFile = path.join(root, 'pid')
+  let environment: Environment | undefined
+  try {
+    const lane = await laneWith(root, 'fake-indexeddb', "require('node:fs').writeFileSync(" + JSON.stringify(pidFile) + ', String(process.pid)); ' + blockForever)
+    let pid = 0
+    const result = await runRelayCheck({
+      id: 'blocks-while-loading',
+      timeoutMs: 20_000,
+      run: async env => {
+        environment = env
+        const starting = env.peer('wallet', 'Wallet', {})
+        starting.catch(() => undefined)
+        for (let i = 0; i < 300 && !pid; i++) {
+          await new Promise(resolve => setTimeout(resolve, 50))
+          pid = Number(await readFile(pidFile, 'utf8').catch(() => '0'))
+        }
+        return { status: 'pass', detail: 'the check ended early' }
+      }
+    }, { dapp: lane, wallet: lane }, noTls, root)
+    assert.equal(result.status, 'pass')
+    assert.ok(pid > 0, 'the peer process started')
+    assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' })
+    await assert.rejects(environment!.peer('wallet', 'Late', {}), /The check has ended, so it can start nothing more/)
+    await assert.rejects(environment!.matrix(1), /The check has ended/)
+    await assert.rejects(environment!.walletConnect(), /The check has ended/)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('each peer must upload a sync filter and use its own', () => {
+  type World = Parameters<typeof syncFilterProblems>[0]
+  const record = (at: number, user: string, endpoint: string, extra: object = {}) => ({ at, relay: 'a', method: 'GET', path: '', prefix: 'v3', endpoint, user, status: 200, ...extra })
+  const world = (log: object[], filters: Record<string, string[]>) => ({
+    log, users: new Map(Object.entries(filters).map(([id, ids]) => [id, { id, filters: new Map(ids.map(filter => [filter, {}])) }]))
+  }) as unknown as World
+  const peers = [{ name: 'wallet', user: '@w' }, { name: 'dApp', user: '@d' }]
+  const uploadBy = (user: string, at: number, extra = {}) => record(at, user, '/user/{user}/filter', extra)
+  const syncBy = (user: string, at: number, filter?: string) => record(at, user, '/sync', filter === undefined ? {} : { filter })
+  const both = { '@w': ['1'], '@d': ['2'] }
+  assert.deepEqual(syncFilterProblems(world([uploadBy('@w', 1), syncBy('@w', 2, '1'), uploadBy('@d', 3), syncBy('@d', 4, '2')], both), peers), [])
+  // Only the wallet filters.
+  assert.deepEqual(syncFilterProblems(world([uploadBy('@w', 1), syncBy('@w', 2, '1'), syncBy('@d', 4)], { '@w': ['1'], '@d': [] }), peers),
+    ['the dApp uploaded no sync filter', 'no /sync request of the dApp named its filter'])
+  // The dApp uploads a filter but syncs without it, with the wallet's, or only before the upload.
+  for (const sync of [syncBy('@d', 4), syncBy('@d', 4, '1'), syncBy('@d', 2, '2')]) {
+    assert.deepEqual(syncFilterProblems(world([uploadBy('@w', 1), syncBy('@w', 2, '1'), uploadBy('@d', 3), sync], both), peers), ['no /sync request of the dApp named its filter'])
+  }
+  assert.deepEqual(syncFilterProblems(world([uploadBy('@w', 1), syncBy('@w', 2, '1'), uploadBy('@d', 3, { status: 500 }), syncBy('@d', 4)], both), peers),
+    ['the dApp uploaded no sync filter', 'no /sync request of the dApp named its filter'])
+  assert.equal(syncFilterProblems(world([], {}), [{ name: 'dApp', user: undefined }]).length, 2)
 })
 
 test('a relay check that throws or loses a peer is an error, one that does not finish is a timeout, and none is a pass', async () => {

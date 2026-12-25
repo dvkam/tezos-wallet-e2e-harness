@@ -85,8 +85,9 @@ async function runMutations(laneDirectory: string, selected: readonly Mutation[]
         log('stale          mutation ' + mutation.id)
         continue
       }
-      results.push({ id: mutation.id, applied: true, kills: outcome.value.map(result => ({ id: result.id, status: result.status, detail: result.detail })) })
-      log('mutation       ' + mutation.id + ': ' + (outcome.value.map(result => result.id + ' ' + result.status + ' (' + result.detail.slice(0, 160) + ')').join(', ') || 'only known failures, not run'))
+      results.push({ id: mutation.id, applied: true, kills: outcome.value.map(({ id, status, detail, peerErrors }) => ({ id, status, detail, ...(peerErrors ? { peerErrors } : {}) })) })
+      log('mutation       ' + mutation.id + ': ' + (outcome.value.map(result => result.id + ' ' + result.status + ' (' + result.detail.slice(0, 160) + ')' +
+        (result.peerErrors?.length ? ' | uncaught in a peer: ' + result.peerErrors.join(' | ') : '')).join(', ') || 'only known failures, not run'))
     }
   })
   await Promise.all(workers)
@@ -191,7 +192,8 @@ export async function runBeacon(argv: readonly string[]) {
       lane, specs: catalogue, results,
       ...(mutationResults ? { mutations: mutationResults } : {}),
       expectedMutations: mutations,
-      provenanceProblems
+      provenanceProblems,
+      developmentOptions: [...(args.only ? ['--only'] : []), ...(args.noMutations ? ['--no-mutations'] : [])]
     })
     // What the peers tried to reach outside this machine, by number of checks. Refused, and listed so it is seen.
     const refusedHosts: Record<string, number> = {}

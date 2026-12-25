@@ -136,7 +136,7 @@ export const catalogue: readonly CatalogueEntry[] = [
   {
     id: 'matrix.sync-filter.upload', patches: ['5b7f760d'], kind: 'performance',
     claim: 'Each peer uploads a sync filter after login, later /sync requests name it, and it keeps create, member and message events.',
-    outcomes: on({ released: fail('no sync filter was uploaded', 'no /sync request named a filter') })
+    outcomes: on({ released: fail('the wallet uploaded no sync filter', 'no /sync request of the wallet named its filter', 'the dApp uploaded no sync filter', 'no /sync request of the dApp named its filter') })
   },
   {
     id: 'matrix.sync-filter.events-kept', patches: ['5b7f760d', '4bcf506b', 'f8604ff6'], kind: 'compatibility',

@@ -25,13 +25,13 @@ The exit code is `0` for `beacon-checks-as-expected` and for `beacon-known-failu
 | `beacon-checks-as-expected` | `remote`: every check passed and every mutant was killed. Released lane: every check gave the outcome recorded below. |
 | `beacon-known-failures` | `remote` only: as above, except for the checks listed under [known failures](#known-failures-on-remote), which showed exactly what is recorded. The result lists them with the upstream fix. A check that failed is never counted as passed. |
 | `beacon-regression` | On `remote`: a check did not pass, a known failure showed something else than recorded, or a peer had an uncaught error that is not on record as a known failure. |
-| `beacon-controls-failed` | A mutant survived, made its check fail for another reason than the control names, no longer applies, or a check has no mutation control. |
+| `beacon-controls-failed` | A mutant survived, made its check fail for another reason than the control names, left an uncaught error in a peer that the control does not name, no longer applies, or a check has no mutation control. |
 | `beacon-expectation-drift` | A released lane gave another outcome than recorded, or failed for another reason than recorded, or a peer had an uncaught error. A recorded failure that now passes means the check no longer tells the versions apart. On `remote`: a known failure passed, so its record must be removed. |
-| `beacon-incomplete` | A check threw, lost a peer or left no result (status `error`), a result is missing, mutation controls were skipped, or the packages do not match another pin of the same commit. |
+| `beacon-incomplete` | A check threw, lost a peer or left no result (status `error`), a result is missing, mutation controls were skipped, a development option was used, or the packages do not match another pin of the same commit. |
 | `interrupted` | The run got SIGINT, SIGTERM or SIGHUP. It killed its check processes and peers, closed its relays and removed both temporary directories. |
 | `failed` | The runner itself failed, for example while installing the lane. |
 
-`--only <id,id>` and `--no-mutations` are for development. Both give `beacon-incomplete`.
+`--only <id,id>` and `--no-mutations` are for development. Both give `beacon-incomplete` on every lane, also when `--only` names every check.
 
 `node scripts/verify-beacon-interrupt.ts` is the control for interruption. For each of the three signals it starts a run of the stable lane, waits until the serializer check is burning CPU and two peers are up, sends the signal and requires exit code 1, status `interrupted`, no process of the run left and nothing of the run in the temporary directory.
 

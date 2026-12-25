@@ -114,6 +114,26 @@ test('a mutant is killed only when the check fails for the reason its control na
   assert.deepEqual(stale.reasons, ['Mutation undo-a is stale: text found 0 times'])
 })
 
+test('a mutant that leaves an uncaught error its control does not name is no clean kill', () => {
+  const withErrors = (...peerErrors: string[]): BeaconMutationResult => ({ id: 'undo-a', applied: true, kills: [{ id: 'a', status: 'fail', detail: 'a notices the edit', peerErrors }] })
+  const other = remote({ mutations: [withErrors('dApp: unhandled rejection: Error: x', 'dApp: unhandled rejection: Error: x'), killed[1]!] })
+  assert.equal(other.status, 'beacon-controls-failed')
+  assert.deepEqual(other.reasons, ['Mutation undo-a: a left an uncaught error in a peer that its control does not name (dApp: unhandled rejection: Error: x)'])
+  assert.equal(other.mutants!.killed, 1)
+  const named = [{ id: 'undo-a', kills: [{ id: 'a', problems: ['a notices the edit'], uncaught: ['dApp: unhandled rejection: Error: x'] }] }, expectedMutations[1]!]
+  assert.equal(remote({ mutations: [withErrors('dApp: unhandled rejection: Error: x'), killed[1]!], expectedMutations: named }).status, 'beacon-checks-as-expected')
+  const absent = remote({ expectedMutations: named })
+  assert.equal(absent.status, 'beacon-controls-failed')
+  assert.deepEqual(absent.reasons, ['Mutation undo-a: a did not leave the uncaught error its control names (dApp: unhandled rejection: Error: x)'])
+})
+
+test('a run with a development option is incomplete, also when it left nothing out', () => {
+  const partial = beaconVerdict({ lane: 'candidate', specs, results: [result('a', 'fail', recordedA), result('b', 'pass')], developmentOptions: ['--only', '--no-mutations'] })
+  assert.equal(partial.status, 'beacon-incomplete')
+  assert.deepEqual(partial.reasons, ['Run with --only, which is for development only', 'Run with --no-mutations, which is for development only'])
+  assert.equal(candidate(result('a', 'fail', recordedA)).status, 'beacon-checks-as-expected')
+})
+
 test('a check without a mutation control fails the controls', () => {
   const verdict = remote({ expectedMutations: [expectedMutations[0]!], mutations: [killed[0]!] })
   assert.equal(verdict.status, 'beacon-controls-failed')

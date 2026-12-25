@@ -45,14 +45,15 @@ export type BeaconCheckResult = {
   /** Uncaught errors and unhandled rejections in a dApp or wallet process during the check. */
   peerErrors?: readonly string[]
 }
-export type BeaconKill = { id: string; problems: readonly BeaconProblem[] }
+/** `uncaught` names errors that the edit itself leaves uncaught in a peer. Any other is unexpected. */
+export type BeaconKill = { id: string; problems: readonly BeaconProblem[]; uncaught?: readonly BeaconProblem[] }
 export type BeaconMutationSpec = { id: string; kills: readonly BeaconKill[] }
 export type BeaconMutationResult = {
   id: string
   /** False when the text to change was not found the expected number of times. */
   applied: boolean
   detail?: string
-  kills: { id: string; status: BeaconCheckStatus; detail: string }[]
+  kills: { id: string; status: BeaconCheckStatus; detail: string; peerErrors?: readonly string[] }[]
 }
 export type BeaconVerdictStatus =
   | 'beacon-checks-as-expected'
@@ -109,8 +110,11 @@ export function beaconVerdict(input: {
   expectedMutations?: readonly BeaconMutationSpec[]
   /** Problems with where the packages came from, such as bytes that differ from another pin. */
   provenanceProblems?: readonly string[]
+  /** Options that leave part of a run out. Such a run is never a result, whatever it selected. */
+  developmentOptions?: readonly string[]
 }) {
   const incomplete: string[] = [...(input.provenanceProblems ?? [])]
+  for (const option of input.developmentOptions ?? []) incomplete.push('Run with ' + option + ', which is for development only')
   const regressions: string[] = []
   const drift: string[] = []
   const controls: string[] = []
@@ -196,6 +200,16 @@ export function beaconVerdict(input: {
             every = false
           } else if (!matchesProblems(result.detail, kill.problems)) {
             controls.push('Mutation ' + mutation.id + ' made ' + kill.id + ' fail for another reason than its control names (' + short(result.detail) + ')')
+            every = false
+          }
+          // An uncaught error on record for the unedited build may occur here too.
+          const onRecord = input.specs.find(spec => spec.id === kill.id)?.outcomes.remote.uncaught ?? []
+          for (const error of compareUncaught(result.peerErrors ?? [], [...onRecord, ...(kill.uncaught ?? [])]).unexpected) {
+            controls.push('Mutation ' + mutation.id + ': ' + kill.id + ' left an uncaught error in a peer that its control does not name (' + short(error) + ')')
+            every = false
+          }
+          for (const error of compareUncaught(result.peerErrors ?? [], kill.uncaught ?? []).missing) {
+            controls.push('Mutation ' + mutation.id + ': ' + kill.id + ' did not leave the uncaught error its control names (' + short(error) + ')')
             every = false
           }
         }

@@ -57,7 +57,11 @@ export function runLocalCheck(laneDirectory: string, id: string, timeoutMs = 240
   })
 }
 
-/** Read the result line of a local check process. No readable result is an error, not a failure. */
+/**
+ * Read the result line of a local check process. No readable result is an error, not a failure.
+ * `killed` is true only when execFile's own time limit ended the process. A SIGKILL from elsewhere,
+ * such as the system running out of memory, is an error: some lanes have a timeout on record.
+ */
 export function localOutcome(stdout: string, error: { killed: boolean; signal?: string; message: string } | undefined, stderr: string, timeoutMs: number): Omit<CheckResult, 'id' | 'durationMs'> {
   const line = stdout.trim().split('\n').at(-1) ?? ''
   try {
@@ -66,7 +70,7 @@ export function localOutcome(stdout: string, error: { killed: boolean; signal?: 
       return { status: parsed.status as CheckStatus, detail: parsed.detail, ...(parsed.observed === undefined ? {} : { observed: parsed.observed }) }
     }
   } catch { /* no result line */ }
-  if (error && (error.killed || error.signal === 'SIGKILL') && !running.stopped) return { status: 'timeout', detail: 'The check did not finish within ' + timeoutMs + ' ms' }
+  if (error?.killed && !running.stopped) return { status: 'timeout', detail: 'The check did not finish within ' + timeoutMs + ' ms' }
   return { status: 'error', detail: 'The check process produced no result: ' + (error?.message ?? stderr).slice(0, 800) }
 }
 
