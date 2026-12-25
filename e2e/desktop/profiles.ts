@@ -153,15 +153,16 @@ const amami: DesktopProfile = {
   signDialog: page => dialogHeaded(page, 'Signature request'),
   // Amami shows the requesting dApp's name as a heading of its own inside the dialog.
   signRequester: appName => new RegExp(literal(appName)),
-  operationDialog: page => page.getByRole('dialog').filter({ has: page.getByTestId('TezSignPage') })
-    .or(page.getByTestId('TezSignPage')),
+  // The sign page is a test ID on the content inside the dialog element.
+  operationDialog: page => page.getByRole('dialog').filter({ has: page.getByTestId('TezSignPage') }),
   async allowPermission(dialog, address) {
     await dialog.getByRole('textbox', { name: 'address', exact: true }).fill(address)
     await expect(dialog.getByTestId('selected-address-tile-' + address)).toBeVisible()
     await dialog.getByRole('button', { name: 'Allow', exact: true }).click()
   },
   async dismiss(dialog) {
-    await dialog.getByRole('button', { name: 'Close', exact: true }).click()
+    // Amami shows toasts inside the dialog layer, each with its own Close button. Take the dialog's.
+    await dialog.getByRole('button', { name: 'Close', exact: true }).and(dialog.locator(':not([role="status"] *)')).click()
   },
   async enterSigningPassword(dialog, password) {
     await dialog.getByTestId('password').fill(password)

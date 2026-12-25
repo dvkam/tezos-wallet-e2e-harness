@@ -83,3 +83,12 @@ test('the desktop wallet sources drive each wallet through locators, not through
     assert.doesNotMatch(read(file), /maroniApi|umamiApi|amamiApi/, file)
   }
 })
+
+test('a Tezbox workflow failure is reported before any cleanup failure, never replaced by one', () => {
+  const workflow = read('e2e/desktop/tezbox-transfer.ts')
+  assert.match(workflow, /failure = phase \+ ': ' \+ redact\(String\(error\)\)/)
+  assert.match(workflow, /\.\.\.\(failure \? \{ error: failure \} : \{\}\)/)
+  assert.match(workflow, /throw new Error\(\[\.\.\.\(failure \? \[failure\] : \[\]\), \.\.\.cleanupErrors\.map\(error => 'cleanup: ' \+ error\)\]\.join\('; '\)\)/)
+  // The driver names every cleanup step that failed in the one message callers print.
+  assert.match(read('e2e/desktop/driver.ts'), /label \+ ' cleanup failed: ' \+ errors\.map\(error => redact\(String\(error\)\)\)\.join\('; '\)/)
+})

@@ -64,6 +64,7 @@ for (const wallet of desktopWalletNames) test(wallet + ' HTTPS requires its run 
       }])
       assert.deepEqual(await get('/indexer/v1/blocks?limit=1'), [200, '[{"level":23,"cycle":1}]'])
       assert.deepEqual(await get('/indexer/v1/tokens/balances'), [200, '[]'])
+      assert.deepEqual(await get('/indexer/v1/contracts/count?kind=smart_contract'), [200, '0'])
       assert.equal((await get('/indexer/v1/accounts?address.in=unknown'))[0], 404)
       assert.equal((await get('/indexer/v1/unknown'))[0], 404)
       assert.equal((await get('/indexer/v1/blocks', 'POST'))[0], 404)
@@ -100,4 +101,26 @@ test('the wallet reaches the proxy through a resolver rule that carries the port
   for (const [name, source] of Object.entries(sources)) assert.doesNotMatch(source, disabled, name)
   // Nothing in the desktop wallet path asks for a privileged port or for authbind.
   for (const [name, source] of Object.entries(sources)) assert.doesNotMatch(source, /authbind|listen\(443|:443\b/, name)
+})
+
+test('the Tezbox indexer reports an operation from the chain, with its own status, and an empty list before that', async () => {
+  const applied = 'o' + 'a'.repeat(50), failed = 'o' + 'b'.repeat(50), source = sandboxChain.recipient
+  const result = (kind: string, status: string) => ({ kind, source, metadata: { operation_result: { status } } })
+  const blocks: Record<string, unknown> = { 2: [], 3: [{ hash: applied, contents: [result('reveal', 'applied'), result('transaction', 'applied')] }],
+    4: [{ hash: failed, contents: [result('transaction', 'failed')] }] }
+  let head = 2
+  const indexer = createTezboxIndexer(async path => {
+    if (path === '/chains/main/blocks/head/header') return { level: head }
+    const level = /^\/chains\/main\/blocks\/(\d+)\/operations\/3$/.exec(path)?.[1]
+    if (!level || !blocks[level]) throw new Error('Unexpected read of ' + path)
+    return blocks[level]
+  }, source)
+  const get = (hash: string) => indexer(new URL('https://' + tezboxTlsHost + '/indexer/v1/operations/' + hash))
+  assert.deepEqual(await get(applied), [])
+  head = 4
+  const entry = { hash: applied, level: 3, sender: { address: source }, status: 'applied' }
+  assert.deepEqual(await get(applied), [{ type: 'reveal', ...entry }, { type: 'transaction', ...entry }])
+  assert.deepEqual(await get(failed), [{ ...entry, type: 'transaction', hash: failed, level: 4, status: 'failed' }])
+  assert.deepEqual(await get('o' + 'c'.repeat(50)), [])
+  assert.equal(await get('not-a-hash'), undefined)
 })

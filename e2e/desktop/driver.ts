@@ -84,7 +84,8 @@ export async function launchDesktopWallet(wallet: DesktopWalletName, outputDirec
         process.removeListener('SIGTERM', terminate)
         process.removeListener('SIGINT', interrupt)
       }
-      if (errors.length) throw new AggregateError(errors, label + ' cleanup failed')
+      // Name each failed step. The aggregate's own message is all that most callers print.
+      if (errors.length) throw new AggregateError(errors, label + ' cleanup failed: ' + errors.map(error => redact(String(error))).join('; '))
     })()
     return closing
   }

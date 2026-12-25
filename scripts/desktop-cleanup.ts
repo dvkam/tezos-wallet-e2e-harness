@@ -44,8 +44,12 @@ export async function stopOwnedWallet(ledger: z.infer<typeof ledgerSchema>) {
     const members=await groupMembers(owned.pid)
     if(!members.length)continue
     const expected='--user-data-dir='+path.join(ledger.profile,'browser')
-    if(members.some(member=>member.executable!==ledger.binary)||!members.some(member=>(' '+member.args.join(' ')+' ').includes(' '+expected+' '))){
-      throw new Error('Wallet command group ownership mismatch')
+    // The driver starts the wallet in a session of its own, so only the wallet's own children can be in its
+    // group. The desktop's image loader is one: GTK runs glycin-svg under bwrap. One member that is the
+    // pinned program with this run's profile therefore proves the group. Without it nothing is stopped.
+    if(!members.some(member=>member.executable===ledger.binary&&(' '+member.args.join(' ')+' ').includes(' '+expected+' '))){
+      const programs=[...new Set(members.map(member=>path.basename(member.executable)))].sort().join(', ')
+      throw new Error('Wallet command group ownership mismatch: '+programs)
     }
     const signal=(value:NodeJS.Signals)=>{
       try{process.kill(-owned.pid,value)}

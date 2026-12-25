@@ -45,6 +45,8 @@ test(label + ' adds the HTTPS Tezbox network and applies one approved Beacon tra
   let tls: Awaited<ReturnType<typeof startTezboxHttpsProxy>> | undefined
   let session: DesktopAdapterSession | undefined
   const cleanupErrors: string[] = []
+  // The workflow's own failure. A cleanup failure is reported next to it and never in its place.
+  let failure: string | undefined
   const redact = (message: string) => message.replaceAll(mnemonic, '[redacted]').replaceAll(password, '[redacted]')
   try {
     const tezbox = chain = await startTezbox({ wallet: walletName, runId })
@@ -173,12 +175,16 @@ test(label + ' adds the HTTPS Tezbox network and applies one approved Beacon tra
     evidence.transfer = { hash, level, receipt, ...balances }
     evidence.workflow = 'passed'
   } catch (error) {
-    throw new Error(phase + ': ' + redact(String(error)))
+    failure = phase + ': ' + redact(String(error))
+    throw new Error(failure)
   } finally {
     for (const close of [() => session?.close(), () => tls?.close(), () => chain?.close()]) {
       try { await close() } catch (error) { cleanupErrors.push(redact(String(error))) }
     }
-    Object.assign(evidence, { phase, cleanupErrors, health: session?.health(), walletEndpoints: session?.walletEndpoints(), rpc: chain?.calls })
+    Object.assign(evidence, {
+      phase, ...(failure ? { error: failure } : {}), cleanupErrors,
+      health: session?.health(), walletEndpoints: session?.walletEndpoints(), rpc: chain?.calls
+    })
     const file = info.outputPath('measurement.json')
     await writeFile(file, redact(JSON.stringify(evidence, null, 2)))
     const scan = spawnSync('python3', ['scripts/desktop-evidence-scan.py', info.outputDir], {
@@ -190,7 +196,7 @@ test(label + ' adds the HTTPS Tezbox network and applies one approved Beacon tra
     }
     evidence.secretScan = { status: 'passed' }
     await writeFile(file, redact(JSON.stringify(evidence, null, 2)))
-    if (cleanupErrors.length) throw new Error(cleanupErrors.join('; '))
+    if (cleanupErrors.length) throw new Error([...(failure ? [failure] : []), ...cleanupErrors.map(error => 'cleanup: ' + error)].join('; '))
   }
 })
 }
