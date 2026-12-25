@@ -174,6 +174,8 @@ test('Temple stable permission, signing and disconnect', async ({}, info) => {
     measurements.workflow = 'passed'
     await app.screenshot({ path: info.outputPath('consumer.png') })
   } catch (error) {
+    // A failure outside a recorded step, such as a launch failure, still names itself.
+    measurements.error = String(error).split('\n')[0]
     if (session && tracing) await captureFailure(session.context, appOrigin, info)
     throw error
   } finally {

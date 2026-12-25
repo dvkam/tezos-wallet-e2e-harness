@@ -54,7 +54,7 @@ test('Kukai real P2P permission, signing and disconnect',async({},info)=>{
     signed?:{requestedPayload:string;response:{signature:string;signingType?:unknown}};
     deployment?:Awaited<ReturnType<ReturnType<typeof observeKukaiDeployment>>>;
     health?:HealthSnapshot|null;
-    phase?:string;secretScan?:{status:'passed'|'failed'}
+    phase?:string;error?:string;secretScan?:{status:'passed'|'failed'}
   }
   const measurement:Measurement={wallet:'kukai',picker:'p2p',attempt:info.repeatEachIndex,workflow:'failed',artifact,browserVersion:session.browserVersion,steps:[],stepResults:[]}
   if(hosted)measurement.distribution='hosted'
@@ -162,6 +162,7 @@ test('Kukai real P2P permission, signing and disconnect',async({},info)=>{
     if(!hosted)execFileSync(process.execPath,['scripts/kukai-artifact.mjs'],{encoding:'utf8'})
     measurement.workflow='passed'
   }catch(error){
+    measurement.error=String(error).split('\n')[0]
     if(tracing){
       for(const page of session.context.pages()){
         if(new URL(page.url()).origin===appOrigin)await page.screenshot({path:info.outputPath('failure-dapp.png')}).catch(()=>{})
