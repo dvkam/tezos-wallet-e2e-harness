@@ -35,7 +35,7 @@ export async function onboard(context: BrowserContext, mnemonic = fixture.mnemon
   if (!page) throw new Error('Temple did not open onboarding')
   await page.getByTestId('Welcome/Import Existing Wallet button').click()
   const inputs = page.getByTestId('Import Seed Form/Word Input')
-  await expect(inputs).toHaveCount(12)
+  await expect(inputs).toHaveCount(12, { timeout: walletWait })
   for (const [index, word] of mnemonic.split(' ').entries()) await inputs.nth(index).fill(word)
   await page.getByTestId('Import Seed Form/Next Button').click()
   const password = 'Temple-Test-1!' + randomBytes(12).toString('hex')

@@ -24,7 +24,9 @@ test('no Temple spec waits on a wallet page with the five second assertion defau
     .filter(name => name.endsWith('.ts') && path.basename(name).startsWith('temple'))
   for (const name of files) {
     const source = readFileSync(path.join('e2e', name), 'utf8')
-    const bare = source.split('\n').filter(line => /\.(toContainText\([^,)]*\)|toBeEnabled\(\)|toBeVisible\(\)|toHaveCount\(\d+\))\s*$/.test(line.replace(/\s*\}?\s*$/, '')))
-    assert.deepEqual(bare.map(line => line.trim()).filter(line => !line.includes('inputs')), [], name)
+    const bare = source.split('\n').filter(line => /\.(toContainText\([^,)]*\)|toBeEnabled\(\)|toBeVisible\(\)|toHave(?:Count|Text)\([^,)]*\))\s*$/.test(line.replace(/\s*\}?\s*$/, '')))
+    assert.deepEqual(bare.map(line => line.trim()), [], name)
   }
+  // As long as the lifecycle run allows. A longer wait would hide a wallet that got slow.
+  assert.match(readFileSync('e2e/temple-browser.ts', 'utf8'), /^export const walletWait = 20_000$/m)
 })
