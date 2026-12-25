@@ -90,7 +90,10 @@ test('verdict requires both actual client observations and rejects blocked attem
   assert.equal(shadownetVerdict({ ...evidence, health: { ...evidence.health, wallet: { status: 'degraded', findings: ['429'], canceledRequests: [] } } }).status, 'workflow-passed-with-wallet-findings')
   // A gateway request the browser saw fail never reaches the gateway's call log.
   const rpcHealth = { status: 'degraded', findings: [{ kind: 'request-failed', detail: 'net::ERR_CONNECTION_REFUSED' }], canceledRequests: [] }
-  assert.equal(shadownetVerdict({ ...evidence, health: { ...evidence.health, rpc: rpcHealth } }, digest).status, 'workflow-passed-with-rpc-findings')
+  const degraded = shadownetVerdict({ ...evidence, health: { ...evidence.health, rpc: rpcHealth } }, digest)
+  assert.equal(degraded.status, 'workflow-passed-with-rpc-findings')
+  assert.deepEqual(degraded.blocking, [{ class: 'rpc', count: 1, attempts: [0] }])
+  assert.deepEqual(degraded.reasons, ['RPC findings: 1 in attempt 0'])
 })
 
 test('failed gateway requests count as RPC health, not dApp or wallet health', async () => {

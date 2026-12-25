@@ -125,7 +125,8 @@ const blockingLabels = {
   'wallet-request-handling': 'Wallet request-handling findings',
   'ambient-service-unbaselined': 'Unbaselined ambient service findings',
   unattributed: 'Unattributed findings',
-  contract: 'Contract findings'
+  contract: 'Contract findings',
+  rpc: 'RPC findings'
 } as const
 export type BlockingClass = {
   class: keyof typeof blockingLabels | 'ambient-baseline-missing'

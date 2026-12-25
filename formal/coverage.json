@@ -11,7 +11,7 @@
     "scripts/consumer-graph.ts": "6863809b46717b0ae3f775b12fcad58a43cd72eb7caaec13bfe0cd6b4ee59699",
     "scripts/remote-sdk.ts": "7687aa5f0d16bc810a673b2fc0a9b3105bea885fad8edf0228dcc4817d3ac5d7",
     "scripts/lifecycle-verdict.ts": "428c6ac0e068b4cb0bc8302de5b7da8f2588bf98ebf3c97985f404b29f8cae4e",
-    "scripts/ambient-findings.ts": "d20783990fe701156ca16107d1a7a4b704e50fc4056af676fd66e3bed395d0ab",
+    "scripts/ambient-findings.ts": "2c78b019ad6fcbebafa2cc08b0906bae5c652d9b3375e159f2112ed19bc09c2b",
     "fixtures/ambient-baseline.json": "991be00563e0a6acabc00414ee165da9cc2a11954a0c506f4063245e2af37e43",
     "formal/verify-publication.ts": "7798606d0e11ac711bc58bac6ee94aa38c6513391ff23a1c07b68e06b3619ba9"
   },
