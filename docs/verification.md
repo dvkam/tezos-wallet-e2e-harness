@@ -108,6 +108,7 @@ All real-wallet commands default to `--lane stable`. Pass `-- --lane candidate`,
 | `authbind --deep xvfb-run -a npm run maroni:tezbox` | Diagnostic local Tezbox transfer with Maroni | Maroni artifact, Chromium, Xvfb, Docker, `authbind`, `certutil` |
 | `npm run build && node --test tests/beacon-picker-images.browser.mjs` | On-demand Beacon picker image loading and Matrix P2P readiness check. It does not apply to a `remote` build, which keeps the images inline | Chromium |
 | `node --test tests/confirm-click.browser.ts` | Confirmation click when the wallet window closes during the click, with controls for a window that closes too early or stays open | Chromium |
+| `node scripts/soak-report.ts <lifecycle report>... [--out soak.json]` | Diagnostic soak report over lifecycle runs of any attempt count. Never qualifies a row | Saved lifecycle reports |
 | `npm run build && npm run wire:measure` | Browser-to-preview TCP wire-byte benchmark for `/`, `/sandbox.html`, and `/shadownet.html` | Chromium |
 
 Each runner prints its report directory under `reports/`. That directory holds `result.json`, `run.log`, `installed-graph.json`, `source-files.json`, copied lane manifests, `remote-sdk.json` with the tested commits and hashes on the `remote` lane, `playwright.json`, `artifacts/*/trace.zip`, and raw measurement files such as `measurement.json`, `sandbox.json`, `shadownet.json`, `requests.json`, `picker.json`, or `bounded-transfer.json`. Inspect a trace with `npx playwright show-trace <trace.zip>`.
