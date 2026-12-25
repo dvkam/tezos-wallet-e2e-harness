@@ -44,7 +44,8 @@
     "temple:shadownet:control": "node scripts/run-temple.ts shadownet-control",
     "shadownet:reconcile": "node scripts/shadownet-reconcile.ts",
     "temple:requests": "node scripts/run-temple.ts requests",
-    "sdk:chain": "node scripts/run-chain.ts"
+    "sdk:chain": "node scripts/run-chain.ts",
+    "sdk:chain:diff": "node scripts/chain-diff.ts"
   },
   "dependencies": {
     "@ecadlabs/beacon-dapp": "4.8.4-ecad",
