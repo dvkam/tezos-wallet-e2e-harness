@@ -2,6 +2,7 @@ import { test, expect, type BrowserContext } from '@playwright/test'
 import { rm, writeFile } from 'node:fs/promises'
 import { z } from 'zod'
 import { captureFailure, fixture, launchTemple, onboard, templeProfile, traceStep } from './temple-browser'
+import { clickUntilClosed } from './confirm-click'
 import { observeSandboxHealth, requestOrigin } from './sandbox-health'
 import { proveShadownet, shadownet, NetworkProofError } from '../lib/shadownet'
 import { startReadOnlyGateway } from './shadownet-gateway'
@@ -72,10 +73,7 @@ test('Temple and the dApp query Shadownet without sending an operation', async (
         ])
         try { await expect(confirmation.locator('body')).toContainText('Temple Shadownet preflight') }
         finally { confirmationRenderMs = Date.now() - readinessStarted }
-        await Promise.all([
-          confirmation.waitForEvent('close'),
-          confirmation.getByTestId('ConfirmPage/ConnectAction/ConnectButton').click()
-        ])
+        await clickUntilClosed(confirmation, 'ConfirmPage/ConnectAction/ConnectButton')
         await expect(app.locator('#result')).toContainText('"status":"passed"')
         expect(JSON.parse(await app.locator('#result').innerText())).toMatchObject({
           status: 'passed', address: fixture.address,
