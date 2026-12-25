@@ -1,6 +1,7 @@
 // Build-time edits to two Beacon files, so the test pages load faster:
 //   1. WalletConnectCommunicationClient.js imports @walletconnect/sign-client when a WalletConnect
-//      client is first initialised, not when the page loads.
+//      client is first initialised, not when the page loads. On 4.9.0-ecad this saves nothing,
+//      because the package's index.js imports sign-client statically as well.
 //   2. DAppClient.js connects the Matrix transport when the pairing data is first read, not when
 //      pairing starts.
 // Beacon does neither by itself up to 4.9.0-ecad and taquito-patches ffe3153e. vite.config.ts
@@ -45,8 +46,8 @@ export function lazySignClient(code: string): string {
     fail(file, "the line `import Client from '@walletconnect/sign-client';`", listed(mentions, 'no import of @walletconnect/sign-client'))
   }
   const withoutImport = code.replace(signClientImport, '')
-  const eager = lines(withoutImport, /^(?:import|export)\b.*['"]@walletconnect\/sign-client['"]/)
-  if (eager.length) fail(file, 'one static import of @walletconnect/sign-client', 'another that would still load it with the page (' + listed(eager, '') + ')')
+  const others = lines(withoutImport, /@walletconnect\/sign-client/)
+  if (others.length) fail(file, 'one mention of @walletconnect/sign-client, its import', 'another that may load it with the page (' + listed(others, '') + ')')
   const uses = lines(withoutImport, /\bClient\b/)
   const count = withoutImport.match(/\bClient\b/g)?.length ?? 0
   if (count !== 1) fail(file, 'exactly one use of `Client` besides its import (the Client.init call)', count + ' uses (' + listed(uses, 'none') + ')')
@@ -59,7 +60,7 @@ export function lazySignClient(code: string): string {
   }
   // The dynamic import declares `Client` for this try block only, so the call must be in it.
   const blockStart = start.index + start[0].length
-  const blockEnd = withoutImport.indexOf('\n' + /( *)try \{$/.exec(start[1]!)![1] + '}', blockStart)
+  const blockEnd = withoutImport.indexOf('\n' + /( *)try \{$/.exec(start[1]!)![1] + '}', start.index + start[1]!.length)
   if (use.index < blockStart || use.index > blockEnd) fail(file, '`Client.init(` inside the first try block of initSignClientWithTimeout', 'it outside that block (' + listed(uses, 'none') + ')')
   return withoutImport.replace(initialization, '$1$2$3' + lazySignClientImport + '$2$3')
 }
