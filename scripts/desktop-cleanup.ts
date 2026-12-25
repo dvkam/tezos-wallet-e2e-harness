@@ -44,8 +44,10 @@ export async function stopOwnedWallet(ledger: z.infer<typeof ledgerSchema>) {
     const members=await groupMembers(owned.pid)
     if(!members.length)continue
     const expected='--user-data-dir='+path.join(ledger.profile,'browser')
-    if(members.some(member=>member.executable!==ledger.binary)||!members.some(member=>(' '+member.args.join(' ')+' ').includes(' '+expected+' '))){
-      throw new Error('Wallet command group ownership mismatch')
+    const foreign=[...new Set(members.filter(member=>member.executable!==ledger.binary).map(member=>path.basename(member.executable)))]
+    if(foreign.length||!members.some(member=>(' '+member.args.join(' ')+' ').includes(' '+expected+' '))){
+      // Name the other programs found in the group. Nothing is stopped while one is there.
+      throw new Error('Wallet command group ownership mismatch'+(foreign.length?': '+foreign.sort().join(', '):''))
     }
     const signal=(value:NodeJS.Signals)=>{
       try{process.kill(-owned.pid,value)}
