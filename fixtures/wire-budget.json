@@ -1,0 +1,62 @@
+{
+  "schemaVersion": 1,
+  "lanes": {
+    "stable": {
+      "recordedAt": "2026-12-25",
+      "harnessCommit": "71f88b6a8134a1b18d416a6f29f7caeee5f80aa9",
+      "headroomPercent": 1,
+      "routes": {
+        "/": {
+          "recordedBytes": 375126,
+          "budgetBytes": 378880
+        },
+        "/sandbox.html": {
+          "recordedBytes": 377179,
+          "budgetBytes": 381952
+        },
+        "/shadownet.html": {
+          "recordedBytes": 387839,
+          "budgetBytes": 392192
+        }
+      }
+    },
+    "candidate": {
+      "recordedAt": "2026-12-25",
+      "harnessCommit": "71f88b6a8134a1b18d416a6f29f7caeee5f80aa9",
+      "headroomPercent": 1,
+      "routes": {
+        "/": {
+          "recordedBytes": 464456,
+          "budgetBytes": 470016
+        },
+        "/sandbox.html": {
+          "recordedBytes": 466514,
+          "budgetBytes": 472064
+        },
+        "/shadownet.html": {
+          "recordedBytes": 477155,
+          "budgetBytes": 482304
+        }
+      }
+    },
+    "historical": {
+      "recordedAt": "2026-12-25",
+      "harnessCommit": "71f88b6a8134a1b18d416a6f29f7caeee5f80aa9",
+      "headroomPercent": 1,
+      "routes": {
+        "/": {
+          "recordedBytes": 371797,
+          "budgetBytes": 375808
+        },
+        "/sandbox.html": {
+          "recordedBytes": 373863,
+          "budgetBytes": 377856
+        },
+        "/shadownet.html": {
+          "recordedBytes": 384503,
+          "budgetBytes": 389120
+        }
+      }
+    }
+  }
+}

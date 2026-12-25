@@ -330,7 +330,7 @@ export async function runWallet(argv: readonly string[]) {
       path.join(directory, 'installed-graph.json'),
       ...(mode === 'check' || storePicker ? [] : ['--browser'])
     ])
-    if (!isAdapter && mode !== 'check' && !storePicker) await verifyTempleArtifact('wallet artifact', workspace)
+    if (!isAdapter && mode !== 'check' && mode !== 'wire' && !storePicker) await verifyTempleArtifact('wallet artifact', workspace)
     await run('build', 'npm', ['run', 'build'])
 
     if (!isAdapter && mode === 'check') {
@@ -340,6 +340,21 @@ export async function runWallet(argv: readonly string[]) {
       await run('bounded Umami verdict verification', 'npm', ['run', 'verify:umami'])
       report.status = 'harness-checks-passed'
       report.stage = 'check'
+    } else if (!isAdapter && mode === 'wire') {
+      // First-load wire bytes of this lane's build against its recorded budget. No wallet is involved.
+      const saved = path.join(directory, 'wire.json')
+      let budgetError: unknown
+      try {
+        await run('wire budget', process.execPath, ['scripts/wire-budget.ts', 'run', lane, saved])
+      } catch (error) {
+        budgetError = error
+      }
+      try { report.wire = JSON.parse(await readFile(saved, 'utf8')) } catch (error) { budgetError ??= error }
+      if (budgetError) throw report.wire && report.wire.status !== 'within-budget'
+        ? new Error('Wire budget ' + report.wire.status.replace('-', ' ') + ': ' + report.wire.reasons.join('; '))
+        : budgetError
+      report.status = 'harness-checks-passed'
+      report.stage = 'wire'
     } else if (isAdapter) {
       report.appOrigin = await startServer('scripts/temple-preview.mjs', workspace)
       if (adapterWallet === 'kukai' && !hosted) report.walletOrigin = await startServer('scripts/kukai-serve.mjs', sourceRoot)
@@ -508,7 +523,7 @@ export async function runWallet(argv: readonly string[]) {
         report.status = 'failed'
       }
     }
-    if (workspace && mode !== 'check') {
+    if (workspace && mode !== 'check' && mode !== 'wire') {
       try {
         let executable: string
         if (storePicker) {

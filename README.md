@@ -192,7 +192,15 @@ npm run wire:measure
 node --test tests/beacon-picker-images.browser.mjs
 ```
 
-`wire:measure` opens `/`, `/sandbox.html`, and `/shadownet.html` in fresh Chromium instances with normal compression negotiation against the preview server. It reports browser-to-preview TCP payload totals in both directions and CDP request details. Those totals exclude TCP and IP headers, browser background traffic, wallet flows, and RPC calls. `tests/beacon-picker-images.browser.mjs` verifies that cold page loads fetch no picker images and that the default Beacon picker loads and displays them when opened.
+`wire:measure` opens `/`, `/sandbox.html`, and `/shadownet.html` in fresh Chromium instances with normal compression negotiation against the preview server. It reports browser-to-preview TCP payload totals in both directions and CDP request details. Those totals exclude TCP and IP headers, browser background traffic, wallet flows, and RPC calls.
+
+The wire check measures a lane's own build and compares it with the budget recorded for that lane in `fixtures/wire-budget.json`:
+
+```sh
+node scripts/run-temple.ts wire --lane candidate
+```
+
+It installs the lane, builds it, measures the three routes and writes `wire.json` to the report directory. Each route shows the recorded bytes, the measured bytes, the difference, the budget and the headroom, and for lanes other than `stable` the distance from the recorded `stable` lane. The run exits `0` only if every route is within its budget. A lane or route without a recorded budget fails. See [the wire budget](docs/verification.md#wire-budget) for how to record one. `tests/beacon-picker-images.browser.mjs` verifies that cold page loads fetch no picker images and that the default Beacon picker loads and displays them when opened.
 
 ## Documentation
 

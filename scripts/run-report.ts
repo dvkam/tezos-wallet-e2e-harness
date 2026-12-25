@@ -12,6 +12,7 @@ import type { sandboxVerdict } from './sandbox-verdict.ts'
 import type { shadownetVerdict } from './shadownet-verdict.ts'
 import type { umamiVerdict } from './umami-verdict.ts'
 import type { umamiTezboxVerdict } from './umami-tezbox-verdict.ts'
+import type { WireResult } from './wire-budget.ts'
 
 type LifecycleVerdict = ReturnType<typeof templeLifecycleReport | typeof kukaiVerdict | typeof kukaiHostedVerdict | typeof umamiVerdict>
 type EvidenceVerdict = ReturnType<typeof boundedTransferVerdict | typeof kukaiTezboxVerdict | typeof umamiTezboxVerdict | typeof pickerVerdict | typeof requestsVerdict | typeof sandboxVerdict | typeof shadownetVerdict>
@@ -64,6 +65,7 @@ export type RunReport = {
   lifecycleAttempts?: unknown[]
   lifecycle?: LifecycleVerdict
   summary?: RunSummary
+  wire?: WireResult & { measurement?: unknown }
   shadownet?: ReturnType<typeof shadownetVerdict>
   requests?: ReturnType<typeof requestsVerdict>
   boundedTransfer?: ReturnType<typeof boundedTransferVerdict>

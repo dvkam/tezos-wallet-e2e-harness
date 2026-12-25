@@ -1,6 +1,7 @@
 import { chromium } from '@playwright/test'
 import { fork } from 'node:child_process'
 import { once } from 'node:events'
+import { realpathSync } from 'node:fs'
 import { connect, createServer } from 'node:net'
 import { fileURLToPath } from 'node:url'
 
@@ -108,13 +109,19 @@ async function measure(previewPort, route) {
   }
 }
 
-const preview = await startPreview()
-try {
-  const loads = []
-  for (const route of ['/', '/sandbox.html?' + networkQuery, '/shadownet.html?' + networkQuery]) {
-    loads.push(await measure(preview.port, route))
+export async function measureWireBytes() {
+  const preview = await startPreview()
+  try {
+    const loads = []
+    for (const route of ['/', '/sandbox.html?' + networkQuery, '/shadownet.html?' + networkQuery]) {
+      loads.push(await measure(preview.port, route))
+    }
+    return { scope: 'browser-to-preview TCP payload', loads }
+  } finally {
+    await preview.close()
   }
-  console.log(JSON.stringify({ scope: 'browser-to-preview TCP payload', loads }, null, 2))
-} finally {
-  await preview.close()
+}
+
+if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  console.log(JSON.stringify(await measureWireBytes(), null, 2))
 }
