@@ -94,7 +94,8 @@ export const matrixChecks: readonly RelayCheck[] = [
       const problems: string[] = []
       if (observed.pairingError) problems.push('the dApp did not connect: ' + observed.pairingError)
       if (observed.loginRelay && observed.faultedRelays.includes(observed.loginRelay)) problems.push('the dApp logged in to a relay that never answered its probe')
-      if (observed.firstProbeToLoginMs === undefined || observed.firstProbeToLoginMs > 3_000) problems.push('login came ' + observed.firstProbeToLoginMs + ' ms after the first probe')
+      if (observed.firstProbeToLoginMs === undefined) problems.push('the dApp never logged in to a relay')
+      else if (observed.firstProbeToLoginMs > 3_000) problems.push('login came ' + observed.firstProbeToLoginMs + ' ms after the first probe')
       return verdict(problems, observed, 'When the first two relays asked drop the connection, the dApp logs in to another relay within three seconds of its first probe')
     }
   },
@@ -105,7 +106,8 @@ export const matrixChecks: readonly RelayCheck[] = [
       const problems: string[] = []
       if (observed.pairingError) problems.push('the dApp did not connect: ' + observed.pairingError)
       if (observed.loginRelay && observed.faultedRelays.includes(observed.loginRelay)) problems.push('the dApp waited for a stalled relay')
-      if (observed.firstProbeToLoginMs === undefined || observed.firstProbeToLoginMs > 4_000) problems.push('login came ' + observed.firstProbeToLoginMs + ' ms after the first probe')
+      if (observed.firstProbeToLoginMs === undefined) problems.push('the dApp never logged in to a relay')
+      else if (observed.firstProbeToLoginMs > 4_000) problems.push('login came ' + observed.firstProbeToLoginMs + ' ms after the first probe')
       return verdict(problems, observed, 'When the first two relays asked stay silent for eight seconds, the dApp widens the probe and logs in to another relay within four seconds of its first probe')
     }
   },
@@ -116,7 +118,8 @@ export const matrixChecks: readonly RelayCheck[] = [
       const problems: string[] = []
       if (observed.pairingError) problems.push('the dApp did not connect: ' + observed.pairingError)
       if (observed.loginRelay && observed.faultedRelays.includes(observed.loginRelay)) problems.push('the dApp logged in to a relay whose probe answer was not relay information')
-      if (observed.firstProbeToLoginMs === undefined || observed.firstProbeToLoginMs > 3_000) problems.push('login came ' + observed.firstProbeToLoginMs + ' ms after the first probe')
+      if (observed.firstProbeToLoginMs === undefined) problems.push('the dApp never logged in to a relay')
+      else if (observed.firstProbeToLoginMs > 3_000) problems.push('login came ' + observed.firstProbeToLoginMs + ' ms after the first probe')
       return verdict(problems, observed, 'When the first two relays asked answer 200 with a body that is not relay information, the dApp logs in to another relay within three seconds of its first probe')
     }
   },

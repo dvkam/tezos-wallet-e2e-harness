@@ -6,7 +6,7 @@ import { createRequire } from 'node:module'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-export type LocalOutcome = { status: 'pass' | 'fail' | 'not-applicable'; detail: string; observed?: unknown }
+export type LocalOutcome = { status: 'pass' | 'fail' | 'not-applicable' | 'error'; detail: string; observed?: unknown }
 type Sdk = { require: NodeJS.Require; directory: string }
 type LocalCheck = { id: string; needsWindow?: boolean; run(sdk: Sdk): Promise<LocalOutcome> }
 
@@ -299,7 +299,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   try {
     outcome = await check.run({ require, directory: path.resolve(directory) })
   } catch (error) {
-    outcome = { status: 'fail', detail: 'The check threw: ' + (error instanceof Error ? error.stack ?? error.message : String(error)).slice(0, 1500) }
+    outcome = { status: 'error', detail: 'The check threw: ' + (error instanceof Error ? error.stack ?? error.message : String(error)).slice(0, 1500) }
   }
   output(JSON.stringify(outcome) + '\n')
   process.exit(0)

@@ -316,7 +316,7 @@ export const walletConnectChecks: readonly RelayCheck[] = [
       const permission = async () => (await wallet.call('getPermissions') as Row[])[0]
       const active = async () => (await dapp.call('getActiveAccount') as { address?: string } | null)?.address
       const change = (input: Record<string, unknown>) => wallet.call('changeAccount', senderId, input)
-        .then(() => 'accepted', error => error.detail ? String(error.detail.name) + ': ' + String(error.detail.message) : String(error.message))
+        .then(() => 'accepted', error => (error.detail ? String(error.detail.name) + ': ' + String(error.detail.message) : String(error.message)).replace(/\s+/g, ' '))
       const senderId = (await permission())!.senderId
       const both = ['operation_request', 'sign']
       const problems: string[] = []

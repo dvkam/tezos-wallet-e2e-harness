@@ -186,7 +186,19 @@ export type InstalledLane = {
 }
 
 /** Install a lane with npm ci into a new directory and verify what was installed. */
-export async function installLane(lane: BeaconLane, parent: string): Promise<InstalledLane> {
+/** Why the installed Beacon packages are not one copy of each lane package at the lane's version. */
+export function installedBeaconProblems(lane: BeaconLane, beacon: readonly { name: string; version: string }[]) {
+  const problems: string[] = []
+  const names = beacon.map(pkg => pkg.name).sort()
+  const expected = lanePackages.map(name => '@ecadlabs/' + name)
+  if (names.join() !== expected.join()) problems.push('Lane ' + lane + ' installed ' + names.join(', ') + ' instead of one copy of each of ' + expected.join(', '))
+  const wrong = beacon.filter(pkg => pkg.version !== beaconLanes[lane])
+  if (wrong.length) problems.push('Lane ' + lane + ' installed ' + wrong.map(pkg => pkg.name + '@' + pkg.version).join(', ') + ' instead of ' + beaconLanes[lane])
+  return problems
+}
+
+/** `signal` stops npm when the run is interrupted. */
+export async function installLane(lane: BeaconLane, parent: string, signal?: AbortSignal): Promise<InstalledLane> {
   const directory = await mkdtemp(path.join(parent, 'beacon-lane-' + lane + '-'))
   const source = path.join(beaconRoot, 'lanes', lane)
   const manifest = await readFile(path.join(source, 'package.json'))
@@ -200,7 +212,7 @@ export async function installLane(lane: BeaconLane, parent: string): Promise<Ins
     await mkdir(path.join(directory, '.remote-sdk'))
     for (const name of Object.keys(pin.tarballs)) await cp(path.join(remotePackagesDirectory(pin), name), path.join(directory, '.remote-sdk', name))
   }
-  await promisify(execFile)('npm', ['ci', '--ignore-scripts', '--no-audit', '--no-fund'], { cwd: directory, timeout: 10 * 60_000, maxBuffer: 64 * 1024 * 1024 })
+  await promisify(execFile)('npm', ['ci', '--ignore-scripts', '--no-audit', '--no-fund'], { cwd: directory, timeout: 10 * 60_000, maxBuffer: 64 * 1024 * 1024, ...(signal ? { signal } : {}) })
 
   const inventory: { path: string; name: string; version: string }[] = []
   const walk = async (folder: string, relative: string): Promise<void> => {
@@ -224,11 +236,8 @@ export async function installLane(lane: BeaconLane, parent: string): Promise<Ins
       } satisfies RemoteSdkConfig)
     : validateGraph(lockJson, inventory)
   const beacon = installed.filter(pkg => pkg.name.startsWith('@ecadlabs/beacon-'))
-  const names = beacon.map(pkg => pkg.name).sort()
-  const expected = lanePackages.map(name => '@ecadlabs/' + name)
-  if (names.join() !== expected.join()) throw new Error('Lane ' + lane + ' installed ' + names.join(', ') + ' instead of one copy of each of ' + expected.join(', '))
-  const wrong = beacon.filter(pkg => pkg.version !== beaconLanes[lane])
-  if (wrong.length) throw new Error('Lane ' + lane + ' installed ' + wrong.map(pkg => pkg.name + '@' + pkg.version).join(', ') + ' instead of ' + beaconLanes[lane])
+  const problems = installedBeaconProblems(lane, beacon)
+  if (problems.length) throw new Error(problems.join('; '))
   return {
     lane,
     directory,

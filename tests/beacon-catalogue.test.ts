@@ -6,6 +6,7 @@ import { mutations } from '../e2e/beacon/mutations.ts'
 import { patches } from '../e2e/beacon/patches.ts'
 import { localCheckIds, relayCheckIds } from '../e2e/beacon/run-checks.ts'
 import { beaconLanes, compareWithConsumerPin, lanePackages, loadRemotePin, parseRemotePin, type BeaconLane } from '../e2e/beacon/support/lanes.ts'
+import { knownToFail } from '../scripts/beacon-verdict.ts'
 
 const read = (file: string) => JSON.parse(readFileSync(new URL('../' + file, import.meta.url), 'utf8'))
 const released = ['historical', 'stable', 'candidate'] as const
@@ -16,21 +17,48 @@ test('the catalogue lists exactly the implemented checks, once each', () => {
   assert.deepEqual(catalogue.map(entry => entry.id).sort(), [...implemented].sort())
 })
 
+const lanes = ['historical', 'stable', 'candidate', 'remote'] as const
+// A pattern may stand for a number that varies between runs, never for text.
+const narrow = (problem: string | RegExp) => typeof problem === 'string' || !/\.[*+?{]|\[\^|\\[sSwWD]|\|/.test(problem.source)
+
 test('every check must pass on the remote lane, or names the upstream fix it waits for', () => {
   for (const entry of catalogue) {
+    const remote = entry.outcomes.remote
     if (entry.knownFailure) {
-      assert.equal(entry.expected.remote, 'fail', entry.id)
+      // A known failure is a check that fails, or one that passes while a peer has an uncaught error.
+      assert.ok(remote.status === 'fail' || (remote.status === 'pass' && remote.uncaught?.length), entry.id)
       assert.match(entry.knownFailure.pull, /^https:\/\/github\.com\/ecadlabs\/beacon-sdk-taquito-patches\/pull\/\d+$/, entry.id)
       assert.ok(entry.knownFailure.note.length > 60, entry.id + ' needs a note that says what fails')
-    } else assert.equal(entry.expected.remote, 'pass', entry.id)
-    if (released.some(lane => entry.expected[lane] !== 'fail')) assert.ok(entry.note && entry.note.length > 40, entry.id + ' needs a note')
+    } else assert.deepEqual(remote, { status: 'pass' }, entry.id)
+    // No released version is on record with an uncaught error: there it is always a finding.
+    for (const lane of released) assert.equal(entry.outcomes[lane].uncaught, undefined, entry.id + ' on ' + lane)
+    if (released.some(lane => entry.outcomes[lane].status !== 'fail')) assert.ok(entry.note && entry.note.length > 40, entry.id + ' needs a note')
     assert.ok(entry.claim.length > 30, entry.id)
   }
 })
 
+test('every recorded outcome that is not a pass carries its reason', () => {
+  for (const entry of catalogue) {
+    for (const lane of lanes) {
+      const outcome = entry.outcomes[lane]
+      if (outcome.status === 'fail') {
+        assert.ok(outcome.problems.length > 0, entry.id + ' on ' + lane + ' names no problem')
+        for (const problem of outcome.problems) {
+          assert.ok(typeof problem === 'string' ? problem.length > 10 : problem.source.length > 10, entry.id + ' on ' + lane + ': a problem is too short to tell failures apart')
+          assert.ok(narrow(problem), entry.id + ' on ' + lane + ': a pattern may only stand for numbers: ' + String(problem))
+        }
+      } else if (outcome.status === 'not-applicable') assert.match(outcome.detail, /^This version has no /, entry.id + ' on ' + lane)
+      else if (outcome.status === 'timeout') assert.match(outcome.reason, /quadratic time/, entry.id + ' on ' + lane)
+    }
+    assert.ok(!['timeout', 'not-applicable'].includes(entry.outcomes.candidate.status), entry.id + ': 4.9.0 can run every check')
+  }
+  // Only the two serializer bounds are recorded as not finishing, and only on 4.8.x.
+  assert.deepEqual(catalogue.filter(entry => lanes.some(lane => entry.outcomes[lane].status === 'timeout')).map(entry => entry.id), ['serializer.decode-bound', 'serializer.encode-bound'])
+})
+
 test('every security check fails or cannot finish on the newest release that can run it', () => {
   for (const entry of catalogue.filter(candidate => candidate.kind === 'security')) {
-    assert.ok(['fail', 'timeout'].includes(entry.expected.candidate), entry.id + ' does not show the problem on 4.9.0-ecad')
+    assert.equal(entry.outcomes.candidate.status, 'fail', entry.id + ' does not show the problem on 4.9.0-ecad')
   }
 })
 
@@ -54,9 +82,21 @@ test('every check has a mutation control and every control targets known checks'
     assert.notEqual(mutation.find, mutation.replace, mutation.id)
     assert.match(mutation.file, /^dist\/cjs\/.+\.js$/, mutation.id)
     assert.ok(lanePackages.some(name => mutation.package === '@ecadlabs/' + name), mutation.id)
-    for (const id of mutation.kills) assert.ok(catalogue.some(entry => entry.id === id), mutation.id + ' targets unknown check ' + id)
+    assert.equal(new Set(mutation.kills.map(kill => kill.id)).size, mutation.kills.length, mutation.id)
+    for (const kill of mutation.kills) {
+      assert.ok(catalogue.some(entry => entry.id === kill.id), mutation.id + ' targets unknown check ' + kill.id)
+      assert.ok(kill.problems.length > 0, mutation.id + ' does not say how ' + kill.id + ' must fail')
+      for (const problem of kill.problems) assert.ok(narrow(problem), mutation.id + ': a pattern may only stand for numbers: ' + String(problem))
+    }
   }
-  for (const entry of catalogue) assert.ok(mutations.some(mutation => mutation.kills.includes(entry.id)), entry.id + ' has no mutation control')
+  for (const entry of catalogue) assert.ok(mutations.some(mutation => mutation.kills.some(kill => kill.id === entry.id)), entry.id + ' has no mutation control')
+  // A check that is known to fail does so without any edit, so its control must also target a check that passes.
+  const failing = knownToFail(catalogue)
+  for (const mutation of mutations.filter(candidate => candidate.kills.some(kill => failing.includes(kill.id)))) {
+    assert.ok(mutation.kills.some(kill => !failing.includes(kill.id)), mutation.id + ' targets known failures only')
+  }
+  assert.deepEqual(failing, ['wc.account-change.fast-answer', 'wc.account-change.dapp-offline'])
+  assert.deepEqual(catalogue.filter(entry => entry.knownFailure).map(entry => entry.id), ['wc.account-change.fast-answer', 'wc.account-change.dapp-offline', 'wc.account-change.relay-refuses'])
 })
 
 test('the documentation names every commit and every check', () => {

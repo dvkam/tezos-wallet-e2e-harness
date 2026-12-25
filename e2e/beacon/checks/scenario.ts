@@ -6,6 +6,20 @@ import { sleep, spawnPeer, type Outcome, type Peer, type PeerRole } from '../sup
 import { startWcRelay, type WcRelay } from '../support/wc-relay.ts'
 
 export type CheckOutcome = { status: 'pass' | 'fail' | 'not-applicable'; detail: string; observed?: unknown }
+export type PeerFindings = { refusedHosts: string[]; peerErrors: string[]; deadPeers: string[] }
+
+/** What the peers of one check were refused, what they swallowed, and which of them ended without being stopped. */
+export function summarisePeers(peers: readonly { name: string; refused: readonly { host: string; port?: number }[]; uncaught: readonly string[]; died?: string | undefined }[]): PeerFindings {
+  const refused = new Set<string>()
+  const errors: string[] = []
+  const dead: string[] = []
+  for (const peer of peers) {
+    for (const entry of peer.refused) refused.add(entry.host + (entry.port === undefined ? '' : ':' + entry.port))
+    for (const line of peer.uncaught) errors.push(peer.name + ': ' + line)
+    if (peer.died) dead.push(peer.name + ' ' + peer.died)
+  }
+  return { refusedHosts: [...refused].sort(), peerErrors: errors, deadPeers: dead }
+}
 export type RelayCheck = { id: string; timeoutMs?: number; run(environment: Environment): Promise<CheckOutcome> }
 export type Tls = { key: string; cert: string; certPath: string }
 
@@ -24,6 +38,7 @@ export class Environment {
   readonly tls: Tls
   readonly directory: string
   private readonly closers: (() => Promise<unknown>)[] = []
+  private readonly peers: { name: string; peer: Peer }[] = []
   private storageFiles = 0
 
   constructor(lanes: { dapp: string; wallet: string; previous?: string }, tls: Tls, directory: string) {
@@ -64,8 +79,14 @@ export class Environment {
       caPath: this.tls.certPath
     })
     this.closers.push(() => peer.kill())
+    this.peers.push({ name, peer })
     if (options.start !== false) await peer.command('start')
     return peer
+  }
+
+  /** What every peer of this check reported while it ran, also those the check has stopped since. */
+  findings(): PeerFindings {
+    return summarisePeers(this.peers.map(({ name, peer }) => ({ name, refused: peer.refused, uncaught: peer.uncaught, died: peer.died() })))
   }
 
   async close() {
