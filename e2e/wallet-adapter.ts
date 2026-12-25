@@ -1,3 +1,4 @@
+import os from 'node:os'
 import type { HealthSnapshot } from './sandbox-health.ts'
 import type { StepResult } from '../scripts/verdict-core.ts'
 
@@ -46,7 +47,9 @@ export interface WalletAdapter<TOptions = Record<string, unknown>, TSession exte
 
 // Tests pass one clock for both readings. A real run reads the wall clock for the start
 // and the monotonic clock for the duration, so a clock adjustment cannot distort a step.
-export function createStepRecorder(clock?: () => number) {
+// Each step also records the one minute load average at its start: a slow step on a busy
+// host reads differently from a slow step on an idle one.
+export function createStepRecorder(clock?: () => number, load: () => number = () => os.loadavg()[0] ?? 0) {
   const results: StepResult[] = []
   const wall = clock ?? Date.now
   const elapsed = clock ?? (() => performance.now())
@@ -67,8 +70,9 @@ export function createStepRecorder(clock?: () => number) {
     },
     async run<T>(step: string, fn: () => Promise<T>): Promise<T> {
       const startedAt = new Date(wall()).toISOString()
+      const loadAverage = Math.round(load() * 100) / 100
       const began = elapsed()
-      const timing = () => ({ startedAt, durationMs: Math.round(elapsed() - began) })
+      const timing = () => ({ startedAt, durationMs: Math.round(elapsed() - began), loadAverage })
       try {
         const value = await fn()
         results.push({ step, status: 'passed', ...timing() })

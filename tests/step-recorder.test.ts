@@ -11,16 +11,20 @@ function steppedClock(start: number) {
 test('a recorded step carries its start time and duration whether it passes or fails', async () => {
   const start = Date.parse('2026-12-25T08:00:00.000Z')
   const { clock, advance } = steppedClock(start)
-  const recorder = createStepRecorder(clock)
+  const loads = [0.514, 31.276]
+  const recorder = createStepRecorder(clock, () => loads.shift()!)
   await recorder.run('first', async () => { advance(1500) })
   advance(250)
   await assert.rejects(recorder.run('second', async () => { advance(30_000); throw new Error('timeout') }), /timeout/)
   assert.deepEqual(recorder.stepResults(), [
-    { step: 'first', status: 'passed', startedAt: '2026-12-25T08:00:00.000Z', durationMs: 1500 },
-    { step: 'second', status: 'failed', error: 'Error: timeout', startedAt: '2026-12-25T08:00:01.750Z', durationMs: 30_000 }
+    { step: 'first', status: 'passed', startedAt: '2026-12-25T08:00:00.000Z', durationMs: 1500, loadAverage: 0.51 },
+    { step: 'second', status: 'failed', error: 'Error: timeout', startedAt: '2026-12-25T08:00:01.750Z', durationMs: 30_000, loadAverage: 31.28 }
   ])
   assert.deepEqual(recorder.steps(), ['first'])
-  for (const result of recorder.stepResults()) assert.deepEqual(stepResultSchema.parse(result), result)
+  // The verdict reads the step, its status and its timing. The load figure stays in the raw measurement.
+  for (const { loadAverage: _, ...result } of recorder.stepResults() as (ReturnType<typeof recorder.stepResults>[number] & { loadAverage?: number })[]) {
+    assert.deepEqual(stepResultSchema.parse(result), result)
+  }
 })
 
 test('the default clock records a real start time and a non-negative duration', async () => {
@@ -31,6 +35,8 @@ test('the default clock records a real start time and a non-negative duration', 
   assert.ok(result?.status === 'passed' && result.startedAt && result.durationMs !== undefined)
   assert.ok(Date.parse(result.startedAt) >= before && Date.parse(result.startedAt) <= Date.now())
   assert.ok(result.durationMs >= 15 && result.durationMs < 5000, 'duration ' + result.durationMs)
+  const { loadAverage } = result as typeof result & { loadAverage?: number }
+  assert.ok(typeof loadAverage === 'number' && loadAverage >= 0, 'load ' + loadAverage)
 })
 
 test('step evidence rejects a malformed start time or a negative duration', () => {

@@ -116,12 +116,13 @@ Each runner prints its report directory under `reports/`. That directory holds `
 - `schemaVersion` is `1`. Reports written before this field carry no version.
 - `runId` is a fresh UUID. Temple lifecycle measurements repeat it.
 - `startedAt`, `endedAt` and `durationMs` cover the whole run, cleanup included.
-- `stages` lists each command the runner started, with its start time, duration, outcome and exit code or signal.
+- `stages` lists each command the runner started, with its start time, duration, outcome, exit code or signal and the one minute load average at its start.
+- `host` records the CPU count and the one, five and fifteen minute load averages at the start and end of the run. Compare durations between runs only with the load in view.
 - `log` names the log file inside the report directory.
 
 `run.log` keeps what the run printed. Runner lines carry a UTC time. Child output is saved as written and still appears live. Treat the log as private evidence and scan it for secrets before sharing.
 
-Lifecycle measurements record `startedAt` and `durationMs` for every step in `stepResults`, whether the step passed or failed.
+Lifecycle measurements record `startedAt`, `durationMs` and `loadAverage` for every step in `stepResults`, whether the step passed or failed. `loadAverage` is the one minute load average of the host when the step began.
 
 A lifecycle verdict names what blocks a clean pass. `blocking` lists each class with its count and attempts. `reasons` says the same in words, for example `Unbaselined ambient service findings: 44 in attempts 0, 1, 2, 3, 4`. The classes are `dapp`, `wallet-protocol`, `wallet-request-handling`, `ambient-service-unbaselined`, `unattributed`, `contract` and `ambient-baseline-missing`. The status still names only the first class. A clean pass has empty `blocking` and `reasons`. The runner prints the reasons before its final status line.
 

@@ -108,12 +108,14 @@ export async function runWallet(argv: readonly string[]) {
   process.stdout.on('error', ignoreClosedTerminal)
   process.stderr.on('error', ignoreClosedTerminal)
 
+  const hostLoad = () => os.loadavg().map(value => Math.round(value * 100) / 100)
   const report: RunReport = {
     status: 'running' as RunStatus,
     schemaVersion: runReportSchemaVersion,
     runId: randomUUID(),
     startedAt: new Date(started).toISOString(),
     log: path.basename(log.file),
+    host: { cpus: os.availableParallelism(), loadAverage: { start: hostLoad() } },
     stages: [],
     lane,
     node: process.version,
@@ -135,6 +137,7 @@ export async function runWallet(argv: readonly string[]) {
   if (sandboxRun) report.sandboxRun = sandboxRun
   say('Report directory: ' + directory)
   log.note('run ' + report.runId + ': ' + target + ' --lane ' + lane)
+  log.note('host load average ' + report.host.loadAverage.start.join(' ') + ' on ' + report.host.cpus + ' CPUs')
 
   let workspace: string | undefined
   let temporaryDirectory: string | undefined
@@ -189,7 +192,7 @@ export async function runWallet(argv: readonly string[]) {
   async function run(stage: string, command: string, args: string[]) {
     if (interrupted) throw new Error('Run interrupted')
     report.stage = stage
-    const record: RunStage = { stage, startedAt: new Date().toISOString(), outcome: 'running' }
+    const record: RunStage = { stage, startedAt: new Date().toISOString(), loadAverage: hostLoad()[0]!, outcome: 'running' }
     report.stages.push(record)
     writeFileSync(path.join(directory, 'progress.json.tmp'), JSON.stringify(report, null, 2) + '\n')
     renameSync(path.join(directory, 'progress.json.tmp'), path.join(directory, 'progress.json'))
@@ -517,6 +520,7 @@ export async function runWallet(argv: readonly string[]) {
     }
     report.endedAt = new Date().toISOString()
     report.durationMs = Date.now() - started
+    report.host.loadAverage.end = hostLoad()
     process.exitCode = publishAdapterResult(report, interrupted, path.join(directory, 'result.json'))
     process.off('SIGINT', interrupt)
     process.off('SIGTERM', interrupt)

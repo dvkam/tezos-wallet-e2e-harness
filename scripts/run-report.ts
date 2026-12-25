@@ -23,6 +23,7 @@ export type RunStage = {
   stage: string
   startedAt: string
   durationMs?: number
+  loadAverage: number
   outcome: 'running' | 'passed' | 'failed' | 'interrupted'
   exit?: number | NodeJS.Signals | null
   outputHeldAfterExit?: true
@@ -35,6 +36,8 @@ export type RunReport = {
   endedAt?: string
   durationMs?: number
   log: string
+  // One, five and fifteen minute load averages of the host, so slow steps can be told from a busy machine.
+  host: { cpus: number; loadAverage: { start: number[]; end?: number[] } }
   stages: RunStage[]
   lane: ConsumerLane
   node: string

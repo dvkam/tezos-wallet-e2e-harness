@@ -40,10 +40,15 @@ try {
   assert.match(report.runId, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/)
   assert.ok(Date.parse(report.endedAt) >= Date.parse(report.startedAt))
   assert.ok(report.durationMs >= 0 && report.durationMs < 60_000)
+  assert.ok(report.host.cpus >= 1)
+  for (const load of [report.host.loadAverage.start, report.host.loadAverage.end]) {
+    assert.ok(Array.isArray(load) && load.length === 3 && load.every(value => typeof value === 'number' && value >= 0), 'host load average')
+  }
   const [stage] = report.stages
   assert.equal(report.stages.length, 1)
   assert.deepEqual({ stage: stage.stage, outcome: stage.outcome, exit: stage.exit }, { stage: 'install', outcome: 'interrupted', exit: 'SIGTERM' })
   assert.ok(stage.durationMs >= 0 && Date.parse(stage.startedAt) >= Date.parse(report.startedAt))
+  assert.ok(typeof stage.loadAverage === 'number' && stage.loadAverage >= 0)
   const log = await readFile(path.join(directory, report.log), 'utf8')
   for (const line of ['Report directory: ' + directory, 'run ' + report.runId + ': check --lane stable',
     'stage install started: npm ci', 'stage install interrupted after ' + stage.durationMs + ' ms', 'interrupted: ' + directory]) {
