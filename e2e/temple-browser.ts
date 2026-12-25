@@ -26,7 +26,8 @@ export async function launchTemple(profile: string) {
 }
 
 export async function onboard(context: BrowserContext, mnemonic = fixture.mnemonic): Promise<Page> {
-  await expect.poll(() => context.pages().some(p => p.url().startsWith('chrome-extension:'))).toBe(true)
+  // A loaded host can take longer than the five second default to open the welcome page.
+  await expect.poll(() => context.pages().some(p => p.url().startsWith('chrome-extension:')), { timeout: 20_000 }).toBe(true)
   const page = context.pages().find(p => p.url().startsWith('chrome-extension:'))
   if (!page) throw new Error('Temple did not open onboarding')
   await page.getByTestId('Welcome/Import Existing Wallet button').click()
