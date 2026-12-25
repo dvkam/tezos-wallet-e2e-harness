@@ -1,5 +1,5 @@
 {
-  "sourceRevision": "4ee53d03f13785f78d649b735fb040fe864133dc",
+  "sourceRevision": "7dc59b8ae9b2206a3e277e6693f9652086adc693",
   "checkedOn": "2026-12-25",
   "node": "24.22.1",
   "method": "Finite enumeration against shared verdict core, consumer graph validator, and remote SDK graph validator, with in-memory mutation controls",
@@ -9,7 +9,7 @@
   "sha256": {
     "scripts/verdict-core.ts": "931d7a92720229b1d029e1b50eb21c580039404f4b0b6a000275af8d76b2d4a7",
     "scripts/consumer-graph.ts": "6863809b46717b0ae3f775b12fcad58a43cd72eb7caaec13bfe0cd6b4ee59699",
-    "scripts/remote-sdk.ts": "e6b7a69f30af024d616cb2ed6ac27101d6e37a56b7ddc32f5c0eba523b7c0343",
+    "scripts/remote-sdk.ts": "7687aa5f0d16bc810a673b2fc0a9b3105bea885fad8edf0228dcc4817d3ac5d7",
     "scripts/lifecycle-verdict.ts": "428c6ac0e068b4cb0bc8302de5b7da8f2588bf98ebf3c97985f404b29f8cae4e",
     "scripts/ambient-findings.ts": "0af987b0af23f2771d53f8bc9617c51ce39a8694192910e930b727ebb926425c",
     "fixtures/ambient-baseline.json": "991be00563e0a6acabc00414ee165da9cc2a11954a0c506f4063245e2af37e43",
