@@ -83,3 +83,12 @@ and hosted Kukai do not use this policy.
   attempts passed with clean dApp and wallet health and zero protocol, dApp,
   wallet request-handling, or ambient findings, so the baseline uses an empty
   rules list. [Debian workflow run](https://github.com/dvkam/maroni/actions/runs/50207856092)
+- Maroni 095405b rebuilt package observation. The first package's workflow
+  artifact expired and its build is not byte-reproducible, so the same source
+  was packaged again (archive SHA-256
+  `4c7643e38b60307b73fce3ae5cbe0f7dcac8cf1e4c0fb0bb28f09333f0c4b0b7`). Run
+  `maroni-lifecycle-PaNFmS` completed all three attempts on the `remote` lane
+  with Taquito `d2cba65d6618bda6990e5e35ab986470840b53e5` and Beacon
+  `ffe3153e7b6464373e8676000582ea74a3f5a86d`. Every attempt passed all nine
+  steps with zero protocol, dApp, wallet request-handling, or ambient findings,
+  so the rules list is empty. [Debian workflow run](https://github.com/dvkam/maroni/actions/runs/51747385570)

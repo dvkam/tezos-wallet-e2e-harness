@@ -12,7 +12,7 @@
     "scripts/remote-sdk.ts": "22013663997a71a56bc6e63a40eb7d7f92202e2f15b6c71a197176c3438306fb",
     "scripts/lifecycle-verdict.ts": "428c6ac0e068b4cb0bc8302de5b7da8f2588bf98ebf3c97985f404b29f8cae4e",
     "scripts/ambient-findings.ts": "0af987b0af23f2771d53f8bc9617c51ce39a8694192910e930b727ebb926425c",
-    "fixtures/ambient-baseline.json": "2026c6c0df4b26ac1f8e3e941f4508f8f4ee3733204281f203d857899c297725",
+    "fixtures/ambient-baseline.json": "991be00563e0a6acabc00414ee165da9cc2a11954a0c506f4063245e2af37e43",
     "formal/verify-publication.ts": "8d176c8a894dcfd501853d7451a6e473243f6d8ddac206189d1050d202fdb57f"
   },
   "exclusions": [
