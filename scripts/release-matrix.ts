@@ -3,6 +3,7 @@ import { readFileSync, realpathSync, readdirSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { z } from 'zod'
+import { isDesktopWallet } from '../lib/desktop-wallets.ts'
 import { adapterWallet, installedGraphSha256, releaseEvidence, releasePlan, releaseRows, releaseVerdict } from './release-verdict.ts'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
@@ -63,6 +64,16 @@ export function loadReport(directory: string) {
     const artifact = candidates.map(entry => json(artifactFile(entry.name, 'measurement.json')))
     const kukaiManifests = wallet === 'kukai' ? candidates.map(entry => rawJson(artifactFile(entry.name, 'artifact.json'))) : undefined
     return { result, graph, artifact, kukaiManifests }
+  }
+  if (adapter.success && isDesktopWallet(adapter.data) && result.stage === 'transfer') {
+    // A desktop wallet Tezbox transfer keeps one raw measurement, written by <wallet>-tezbox.spec.ts.
+    const artifacts = inside(directory, 'artifacts')
+    const candidates = readdirSync(artifacts, { withFileTypes: true })
+      .filter(entry => entry.isDirectory() && entry.name.startsWith(adapter.data + '-tezbox-'))
+    const [candidate] = candidates
+    if (!candidate || candidates.length !== 1) throw new Error('Expected one Tezbox transfer evidence directory')
+    const artifactPath = inside(directory, path.join('artifacts', candidate.name, 'measurement.json'))
+    return { result, graph, artifact: [json(artifactPath)], artifactPath }
   }
   const scope: unknown = result.scope
   const single = typeof scope === 'string' ? singleArtifacts[scope] : undefined

@@ -8,6 +8,8 @@ import {desktopWalletLabels,type DesktopWalletName} from '../../lib/desktop-wall
 import {desktopPins} from '../../scripts/desktop-verdict.ts'
 import {createStepRecorder} from '../wallet-adapter.ts'
 import {createRequestPacer} from './pacing.ts'
+import {decodePairingRequest} from './pairing-request.ts'
+import {desktopTransport,type PairingRequest} from '../../lib/desktop-transport.ts'
 import {deriveAddress,verifySignature} from '../../lib/oracle.ts'
 import type {MainnetApi} from '../../src/mainnet-ui.ts'
 const fixture = z.object({mnemonic:z.string(),derivationPath:z.string(),address:z.string(),publicKey:z.string(),payload:z.string()}).parse(JSON.parse(await readFile('fixtures/account.json','utf8')))
@@ -21,7 +23,8 @@ const {rejection}=desktopPins[wallet]
 test(label+' desktop permission, signing and disconnect',async ({},info) => {
   const recorder=createStepRecorder()
   const beaconRequests:{operation:string;status:string;requestId:string;responseId:string}[]=[]
-  const measurement:Record<string,unknown>={attempt:info.repeatEachIndex,workflow:'failed',signedRequests:[],beaconRequests,wallet,picker:'p2p',steps:[],stepResults:[]}
+  const pairings:PairingRequest[]=[]
+  const measurement:Record<string,unknown>={attempt:info.repeatEachIndex,workflow:'failed',signedRequests:[],beaconRequests,wallet,picker:'p2p',transport:{kind:desktopTransport,pairings},steps:[],stepResults:[]}
   let session:DesktopAdapterSession|undefined
   let tracing=false
   let walletTracing=false
@@ -134,6 +137,7 @@ test(label+' desktop permission, signing and disconnect',async ({},info) => {
           const serialized=await pairing.jsonValue()
           await pairing.dispose()
           if(!serialized)throw new Error('Public P2P pairing payload is absent')
+          pairings.push(decodePairingRequest(serialized))
           await activeSession.pair?.(serialized)
         })
         return log.during('permission-popup',async()=>{

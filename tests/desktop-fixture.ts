@@ -8,9 +8,13 @@ export function pinnedArtifact(wallet:DesktopWalletName){
  const pin=desktopPins[wallet]
  return {name:pin.name,version:pin.version,sourceCommit:pin.sourceCommit,source:pin.source,archiveSha256:pin.sha256,executable:pin.executable,embeddedSdk:structuredClone(pin.embeddedSdk),relayHosts:[...pin.relayHosts],extractedFileCount:187,extractedTreeSha256:'1'.repeat(64),executableSha256:'2'.repeat(64),extractedFilesMatchArchive:true}
 }
+// The transport record of a workflow that paired this many times over the wallet's first declared relay.
+export function pairedOverMatrix(wallet:DesktopWalletName,pairings:number){
+ return {kind:'matrix-p2p' as string,pairings:Array.from({length:pairings},()=>({type:'p2p-pairing-request',version:'3',relayServer:desktopPins[wallet].relayHosts[0]!}))}
+}
 export function completeAttempts(wallet:DesktopWalletName='maroni'){
  return [0,1,2].map(attempt=>({
-  attempt,wallet:wallet as string,picker:'p2p',workflow:'passed',stage:'completed',steps:[...desktopSteps],
+  attempt,wallet:wallet as string,picker:'p2p',transport:pairedOverMatrix(wallet,4),workflow:'passed',stage:'completed',steps:[...desktopSteps],
   artifact:pinnedArtifact(wallet),
   walletEndpoints:['https://'+desktopPins[wallet].relayHosts[0]+'/_matrix/client/v3/sync'],
   walletRuntimeVersion:'122.0.6261.156',consumerBrowserVersion:'148.0.7778.0',account:{...identity},

@@ -13,12 +13,14 @@ Declare the matrix before collecting local acceptance evidence. Each platform ne
 | Pinned Kukai production source build | Lifecycle | 3 |
 | Pinned Kukai production source build | Tezbox transfer | 1 |
 | Pinned Kukai production source build | Bounded Shadownet transfer | 1 |
-| Pinned Maroni Linux amd64 package | Permission, signing, disconnect and rejection recovery | 3 |
-| Pinned Maroni Linux amd64 package | Tezbox transfer | 1 |
-| Pinned Maroni Linux amd64 package | Bounded Shadownet transfer | 1 |
-| Pinned Amami Linux amd64 package | Permission, signing, disconnect and rejection recovery | 3 |
-| Pinned Amami Linux amd64 package | Tezbox transfer | 1 |
-| Pinned Amami Linux amd64 package | Bounded Shadownet transfer | 1 |
+| Pinned Maroni Linux amd64 package, Matrix P2P | Permission, signing, disconnect and rejection recovery | 3 |
+| Pinned Maroni Linux amd64 package, Matrix P2P | Tezbox transfer | 1 |
+| Pinned Maroni Linux amd64 package, Matrix P2P | Bounded Shadownet transfer | 1 |
+| Pinned Amami Linux amd64 package, Matrix P2P | Permission, signing, disconnect and rejection recovery | 3 |
+| Pinned Amami Linux amd64 package, Matrix P2P | Tezbox transfer | 1 |
+| Pinned Amami Linux amd64 package, Matrix P2P | Bounded Shadownet transfer | 1 |
+
+Maroni and Amami rows name their transport. Each wallet also has one row for WalletConnect and one for postMessage. No workflow drives those transports, so the evaluator reports both rows as `unsupported` with the reason, whatever the manifest says. They are `diagnostic` rows: every verdict lists them and none decides it. Temple and Kukai rows do not record a transport yet.
 
 A lifecycle bundle counts as one row. It requires three attempts with no skips or retries. You can declare the Temple request-type suite as optional or diagnostic. The report includes its result, but it cannot change the release verdict. Hosted deployments and WalletConnect under the audit override do not qualify these rows.
 
@@ -48,7 +50,7 @@ The table records known blockers, not verdicts for a new declaration. Without ev
 
 The release evaluator does not yet accept qualification reports from `temple:picker` for `store-signing` or from `temple:shadownet:transfer` for `shadownet-transfer`. A Store-derived unpacked copy cannot qualify the Store row.
 
-The [Kukai Tezbox variant](kukai.md#local-tezbox-source-variant) has a different build manifest and does not qualify the pinned production build. Kukai has no bounded Shadownet transfer runner. The evaluator does not yet accept Maroni or Amami Tezbox reports, and neither wallet has a Shadownet transfer runner. Record these rows as blocked or unsupported with a reason. The [ambient baseline](ambient-baseline.md) lists reviewed findings by artifact hash. Findings outside that list still block qualification.
+The [Kukai Tezbox variant](kukai.md#local-tezbox-source-variant) has a different build manifest and does not qualify the pinned production build. Kukai has no bounded Shadownet transfer runner. Neither Maroni nor Amami has one either, so the evaluator reports their Shadownet rows as blocked. It does evaluate their Tezbox transfer rows. Record these rows as blocked or unsupported with a reason. The [ambient baseline](ambient-baseline.md) lists reviewed findings by artifact hash. Findings outside that list still block qualification.
 
 ## Declare, run, and evaluate
 
@@ -84,14 +86,14 @@ The [Kukai Tezbox variant](kukai.md#local-tezbox-source-variant) has a different
 
    Run `node scripts/release-matrix.ts declare plan.json > declared.json`. The command checks the consumer locks and Temple pin against the checkout. Keep the declaration unchanged. Write these files inside the ignored `reports/` directory or outside the checkout. The evaluator rejects reports from a dirty checkout.
 
-4. Run the applicable Temple commands and run `npm run kukai:lifecycle`, `npm run maroni:lifecycle` and `npm run amami:lifecycle` on each lock. In the evidence manifest, give each row at most one result. Report directories can use absolute paths or paths relative to the manifest:
+4. Run the applicable Temple commands and run `npm run kukai:lifecycle`, `npm run maroni:lifecycle`, `npm run amami:lifecycle`, `npm run maroni:tezbox` and `npm run amami:tezbox` on each lock. In the evidence manifest, give each row at most one result. Report directories can use absolute paths or paths relative to the manifest:
 
    ```json
    [
      {"row": "linux-x64/stable/lifecycle", "status": "reported", "directory": "temple-lifecycle-EXAMPLE", "evidence": ["temple-lifecycle-EXAMPLE/result.json"], "inspection": "private"},
      {"row": "linux-x64/stable/kukai/lifecycle", "status": "reported", "directory": "kukai-lifecycle-EXAMPLE", "evidence": ["kukai-lifecycle-EXAMPLE/result.json"], "inspection": "private"},
      {"row": "linux-x64/stable/maroni/lifecycle", "status": "reported", "directory": "maroni-lifecycle-EXAMPLE", "evidence": ["maroni-lifecycle-EXAMPLE/result.json"], "inspection": "private"},
-     {"row": "linux-x64/candidate/amami/transfer", "status": "blocked", "reason": "The evaluator does not accept Amami Tezbox reports yet"},
+     {"row": "linux-x64/stable/maroni/transfer", "status": "reported", "directory": "maroni-tezbox-transfer-EXAMPLE", "evidence": ["maroni-tezbox-transfer-EXAMPLE/result.json"], "inspection": "private"},
      {"row": "linux-x64/stable/store-signing", "status": "unsupported", "reason": "Genuine Store provisioning is not available on this platform"},
      {"row": "linux-x64/stable/shadownet-transfer", "status": "blocked", "reason": "Dedicated funded credentials and reconciliation runner are not ready"}
    ]
@@ -107,7 +109,9 @@ The evaluator reads the saved result, installed graph, source snapshot, and lock
 
 - Temple uses the pinned archive identity recorded by the runner and recomputes the verdict from the raw workflow files.
 - Kukai requires all three raw `measurement.json` and `artifact.json` pairs. The evaluator hashes each saved manifest and its file inventory. All three attempts must match the production build identity declared for the platform and the verification recorded before and after the run.
-- Maroni and Amami require all three raw `measurement.json` files. Each one must name the row's wallet and contain verification of that wallet's pinned archive and extracted files. Its archive, tree and executable identities must match the runner's verification before and after the run. A report from one desktop wallet cannot qualify the other's row.
+- Maroni and Amami lifecycle rows require all three raw `measurement.json` files. Each one must name the row's wallet and contain verification of that wallet's pinned archive and extracted files. Its archive, tree and executable identities must match the runner's verification before and after the run. A report from one desktop wallet cannot qualify the other's row.
+- Maroni and Amami transfer rows require the one raw `measurement.json` of a Tezbox run. The evaluator recomputes the Tezbox verdict from it with the run's chain identity and verified artifact, and compares the result with what the runner reported. A pass needs one applied receipt, one wallet injection, the recipient balance delta and clean wallet and dApp RPC calls. Two rows cannot share a chain.
+- Every Maroni and Amami row requires the evidence to show its transport. For Matrix P2P that means each pairing request the dApp published, decoded by the runner, is a `p2p-pairing-request` naming a relay host from the pin, there are as many as the workflow makes, and the wallet itself called a pinned relay's Matrix client API.
 
 The evaluator recomputes each workflow verdict. The unit test covers all five outcomes and three priorities on matrices of up to three rows. The test does not establish Store provenance or live transfer behavior.
 

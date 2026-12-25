@@ -4,7 +4,7 @@ import { desktopTezboxNetwork as name, desktopTezboxRpc } from '../lib/desktop-t
 import { desktopWalletLabels, desktopWalletNames } from '../lib/desktop-wallets.ts'
 import { desktopTezboxVerdict } from '../scripts/desktop-tezbox-verdict.ts'
 import { sandboxChain } from '../src/sandbox-chain.ts'
-import { completeAttempts, passedStats, pinnedArtifact } from './desktop-fixture.ts'
+import { completeAttempts, pairedOverMatrix, passedStats, pinnedArtifact } from './desktop-fixture.ts'
 
 const runId = '72ef9086-a2d1-41d4-8c01-76f8f8663247'
 const stats = { ...passedStats, expected: 1 }
@@ -21,8 +21,9 @@ function evidence(wallet: (typeof desktopWalletNames)[number]) {
   const sample = {
     wallet: wallet as string, artifact, runId, workflow: 'passed', address, publicKey,
     walletRuntimeVersion: 'Electron', consumerBrowserVersion: 'Chromium',
-    walletEndpoints: ['https://' + artifact.relayHosts[0] + '/_matrix/client'],
+    walletEndpoints: ['https://' + artifact.relayHosts[0] + '/_matrix/client/r0/sync'],
     httpsProxy: { host: 'tezbox.test', address: '127.0.0.1', port: 41234 },
+    transport: pairedOverMatrix(wallet, 1),
     network: { name, rpcUrl, walletRpc },
     permission: { value: { address, publicKey, network: { name, rpcUrl, type: 'custom' }, scopes: ['operation_request'] } },
     requests: ['permission', 'reject-transfer', 'transfer'].map((action, index) => ({ action, requestId: String(index), responseId: String(index) })),
@@ -49,10 +50,18 @@ test('the Maroni Tezbox verdict binds wallet identity, relays, RPC evidence and 
   assert.deepEqual(verdict(sample), { status: 'workflow-passed', reasons: [] })
   const relay = 'Missing declared relay evidence or observed a retired papers.tech wallet relay'
   const transfer = 'Transfer did not match the approved operation and Tezbox balance delta'
+  const transport = 'Missing Matrix P2P transport evidence'
   for (const [invalid, reason] of [
     [{ wallet: 'umami' }, 'Missing complete Maroni Tezbox evidence'],
     [{ artifact: { ...artifact, distribution: 'forked-linux-deb', qualifiesPublished: false } }, 'Missing complete Maroni Tezbox evidence'],
-    [{ walletEndpoints: [...sample.walletEndpoints, 'https://relay.papers.tech/_matrix/client'] }, relay],
+    [{ walletEndpoints: [...sample.walletEndpoints, 'https://relay.papers.tech/_matrix/client/r0/sync'] }, relay],
+    [{ transport: undefined }, 'Missing complete Maroni Tezbox evidence'],
+    [{ transport: { ...sample.transport, kind: 'walletconnect' } }, 'Missing complete Maroni Tezbox evidence'],
+    [{ transport: { ...sample.transport, pairings: [] } }, transport],
+    [{ transport: pairedOverMatrix('maroni', 2) }, transport],
+    [{ transport: { ...sample.transport, pairings: [{ ...sample.transport.pairings[0]!, type: 'walletconnect-pairing-request' }] } }, transport],
+    [{ transport: { ...sample.transport, pairings: [{ ...sample.transport.pairings[0]!, relayServer: 'relay.example.org' }] } }, transport],
+    [{ walletEndpoints: ['https://' + artifact.relayHosts[0] + '/_synapse/client/beacon/info'] }, transport],
     [{ walletEndpoints: [] }, relay],
     [{ network: { ...sample.network, rpcUrl: desktopTezboxRpc('amami') } }, 'Wallet or permission network is not the Maroni Tezbox RPC'],
     [{ rejection: { ...sample.rejection, code: 'NOT_GRANTED_ERROR' } }, 'Rejection outcome differs from the behaviour declared in the maroni pin'],

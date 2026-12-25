@@ -1,13 +1,15 @@
 import { createHash } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { z } from 'zod'
-import { desktopWalletLabels, desktopWalletNames } from '../lib/desktop-wallets.ts'
+import { desktopTransport, unsupportedDesktopTransports, type WalletTransport } from '../lib/desktop-transport.ts'
+import { desktopWalletLabels, desktopWalletNames, isDesktopWallet } from '../lib/desktop-wallets.ts'
 import { sandboxChain } from '../src/sandbox-chain.ts'
 import { kukaiMeasurement, kukaiVerdict } from './kukai-verdict.ts'
 import { lifecycleVerdict } from './lifecycle-verdict.ts'
 import { requestsVerdict } from './requests-verdict.ts'
 import { sandboxVerdict } from './sandbox-verdict.ts'
 import { shadownetVerdict } from './shadownet-verdict.ts'
+import { desktopTezboxVerdict } from './desktop-tezbox-verdict.ts'
 import { desktopArtifactSchemas, desktopMeasurementSchema, desktopPins, desktopVerdict } from './desktop-verdict.ts'
 
 const line = z.string().trim().min(1).max(500)
@@ -39,6 +41,7 @@ const workflows = [
   ['shadownet-network', 1], ['shadownet-transfer', 1]
 ] as const
 type TempleMode = (typeof workflows)[number][0] | 'requests'
+type AdapterMode = 'lifecycle' | 'transfer' | 'shadownet-transfer' | 'unsupported-transport'
 type Priority = 'required' | 'optional' | 'diagnostic'
 
 export function releaseRows(plan: ReleasePlan) {
@@ -67,10 +70,16 @@ export function releaseRows(plan: ReleasePlan) {
           : { name: 'Kukai', sourceCommit: kukaiSourceCommit.value, filesSha256: target.kukaiFilesSha256 },
         distribution: pin ? 'pinned-linux-amd64-deb' : 'production-source-build'
       }
-      return (['lifecycle', 'transfer', 'shadownet-transfer'] as const).map(mode => ({
-        id: [target.id, lane, wallet, mode].join('/'), lane, wallet, mode,
-        attempts: mode === 'lifecycle' ? 3 : 1, priority: 'required' as const, inputs
-      }))
+      // A desktop wallet workflow pairs over a Matrix relay and its evidence must show that.
+      const row = (name: string, mode: AdapterMode, attempts: number, priority: Priority, transport?: WalletTransport) => ({
+        id: [target.id, lane, wallet, name].join('/'), lane, wallet, mode, attempts, priority, inputs, transport
+      })
+      const driven = (['lifecycle', 'transfer', 'shadownet-transfer'] as const).map(mode =>
+        row(mode, mode, mode === 'lifecycle' ? 3 : 1, 'required', pin ? desktopTransport : undefined))
+      // The transports no workflow drives are rows too, so a verdict never leaves them out. They cannot pass and do not gate.
+      const undriven = !pin ? [] : (Object.keys(unsupportedDesktopTransports) as (keyof typeof unsupportedDesktopTransports)[])
+        .map(transport => row(transport, 'unsupported-transport', 0, 'diagnostic', transport))
+      return [...driven, ...undriven]
     })
     return [...temple, ...adapters]
   }))
@@ -103,6 +112,11 @@ const runnerResult = runnerInputs.extend({
   lifecycleAttempts: z.unknown().optional(), requests: z.unknown().optional(),
   sandbox: z.unknown().optional(), shadownet: z.unknown().optional(),
   sandboxRun: z.uuid().optional()
+})
+const desktopTransferResult = runnerInputs.extend({
+  wallet: z.enum(desktopWalletNames), stage: z.literal('transfer'), distribution: z.undefined().optional(),
+  walletOrigin: z.undefined().optional(), qualifiesPinned: z.undefined().optional(), sandboxRun: z.uuid(),
+  attempts: z.array(z.unknown()).length(1), artifact: z.unknown(), artifactAfter: z.unknown(), transfer: z.unknown()
 })
 const adapterResult = runnerInputs.extend({
   wallet: adapterWallet, stage: z.literal('lifecycle'), distribution: z.undefined().optional(),
@@ -264,9 +278,43 @@ function adapterEvidence(row: Exclude<Row, { wallet: 'temple' }>, result: z.infe
   }
   const health = raw.map(value => z.object({ health: z.object({ wallet: healthSide, dapp: healthSide }).nullish() }).parse(value).health)
     .filter(value => value != null)
+  const transports = new Set(raw.map(value => z.object({ transport: z.object({ kind: z.string() }).optional() }).safeParse(value).data?.transport?.kind))
   return {
+    transport: transports.size === 1 ? [...transports][0] : undefined,
     protocol: verdict.workflow, operation: 'not-applicable', rpc: 'not-applicable', status: verdict.status, consistent, provenance,
     wallet: sideHealth(health.map(value => value.wallet)), dapp: sideHealth(health.map(value => value.dapp)), findings: verdict.findings
+  }
+}
+
+// A desktop wallet Tezbox transfer: one attempt on its own chain. The verdict is recomputed from the raw measurement.
+const desktopTransferRaw = z.object({
+  wallet: z.enum(desktopWalletNames), consumerBrowserVersion: z.string().min(1),
+  transport: z.object({ kind: z.string() }),
+  health: z.object({ wallet: healthSide, dapp: healthSide }),
+  rpc: z.array(z.object({ client: z.string(), method: z.string(), path: z.string(), status: z.number() })),
+  transfer: z.object({ hash: z.string().min(1) })
+})
+function desktopTransferEvidence(row: Exclude<Row, { wallet: 'temple' }>, result: z.infer<typeof desktopTransferResult>, loaded: Loaded) {
+  const wallet = result.wallet
+  const [raw] = z.tuple([z.unknown()]).parse(loaded.artifact)
+  const verdict = desktopTezboxVerdict(wallet, [raw], result.stats, result.sandboxRun, result.artifact)
+  const consistent = isDeepStrictEqual([raw], result.attempts) && isDeepStrictEqual(verdict, result.transfer)
+  const before = desktopArtifactSchemas[wallet].safeParse(result.artifact)
+  const parsed = desktopTransferRaw.safeParse(raw)
+  const data = parsed.data
+  const provenance = wallet === row.wallet && before.success && isDeepStrictEqual(result.artifact, result.artifactAfter) &&
+    row.inputs.os.type === 'Linux' && row.inputs.os.architecture === 'x64' && !!data && data.wallet === wallet &&
+    row.inputs.browser.endsWith(' ' + data.consumerBrowserVersion)
+  const applied = verdict.status === 'workflow-passed'
+  const rpcClean = !!data && data.rpc.every(call => (call.client === wallet || call.client === 'dapp') && call.status >= 200 && call.status < 300)
+  return {
+    protocol: applied ? 'passed' as const : 'failed' as const,
+    // The Tezbox verdict passes only with one applied receipt, one wallet injection and the recipient balance delta.
+    operation: applied ? 'applied' : 'not-proven', rpc: rpcClean ? 'clean' : 'degraded',
+    status: verdict.status, consistent, provenance, reasons: verdict.reasons, findings: undefined,
+    transport: data?.transport.kind,
+    wallet: sideHealth(data ? [data.health.wallet] : []), dapp: sideHealth(data ? [data.health.dapp] : []),
+    hash: applied ? data?.transfer.hash : undefined
   }
 }
 
@@ -288,7 +336,7 @@ type RowResult = Row & {
   directory?: string
   artifact?: string
   inspection?: 'private' | 'reviewed'
-  dimensions?: ReturnType<typeof workflowEvidence> | ReturnType<typeof adapterEvidence>
+  dimensions?: ReturnType<typeof workflowEvidence> | ReturnType<typeof adapterEvidence> | ReturnType<typeof desktopTransferEvidence>
   sandboxRun?: string
   hash?: string
 }
@@ -306,17 +354,24 @@ export function releaseVerdict(plan: ReleasePlan, evidence: ReleaseEvidence[], l
     const entry = entries.get(row.id)
     const reasons: string[] = []
     const detail = { ...row, evidence: entry?.evidence ?? [] }
+    const undriven = 'transport' in row && row.transport && row.transport !== desktopTransport ? row.transport : undefined
+    if (row.mode === 'unsupported-transport' || undriven) {
+      // No workflow drives this transport, so no manifest entry can change the row.
+      const reason = undriven ? unsupportedDesktopTransports[undriven] : 'No workflow drives this transport'
+      return { ...detail, status: 'unsupported', reasons: [reason], reconciliation: [] }
+    }
     if (entry?.status !== 'reported') {
       return { ...detail, status: entry?.status ?? 'unrun', reasons: [entry?.reason ?? 'No report supplied'],
         reconciliation: entry?.reconciliation ?? [] }
     }
     const recorded = { ...detail, directory: entry.directory, artifact: entry.artifact, inspection: entry.inspection, reasons }
-    if (row.wallet !== 'temple' && row.mode !== 'lifecycle') {
+    const desktopRow = row.wallet !== 'temple' && isDesktopWallet(row.wallet)
+    if (row.wallet !== 'temple' && row.mode !== 'lifecycle' && !(desktopRow && row.mode === 'transfer')) {
       const reason = row.wallet === 'kukai'
         ? row.mode === 'transfer'
           ? 'The Kukai Tezbox source variant does not qualify the pinned production build (#21)'
           : 'No bounded Shadownet runner for pinned Kukai (#21)'
-        : 'No qualified transfer runner for the pinned ' + desktopWalletLabels[row.wallet] + ' build (#22)'
+        : 'No bounded Shadownet transfer runner exists for ' + desktopWalletLabels[row.wallet]
       return { ...recorded, status: 'blocked', reasons: [reason] }
     }
     if (row.mode === 'store-signing' || row.mode === 'shadownet-transfer') {
@@ -324,13 +379,14 @@ export function releaseVerdict(plan: ReleasePlan, evidence: ReleaseEvidence[], l
     }
     try {
       const loaded = load(entry)
-      const adapter = row.wallet === 'temple' ? undefined : adapterResult.parse(loaded.result)
+      const desktopTransfer = row.wallet !== 'temple' && row.mode === 'transfer' ? desktopTransferResult.parse(loaded.result) : undefined
+      const adapter = row.wallet === 'temple' || desktopTransfer ? undefined : adapterResult.parse(loaded.result)
       const temple = row.wallet === 'temple' ? runnerResult.parse(loaded.result) : undefined
-      const result = adapter ?? temple!
+      const result = desktopTransfer ?? adapter ?? temple!
       const graph = graphResult.parse(loaded.graph)
       const expected = row.inputs
       const matchesRow = row.lane === result.lane && row.lane === graph.lane &&
-        (adapter ? adapter.wallet === row.wallet : temple?.scope === 'Temple ' + row.mode &&
+        (desktopTransfer ? desktopTransfer.wallet === row.wallet : adapter ? adapter.wallet === row.wallet : temple?.scope === 'Temple ' + row.mode &&
           isDeepStrictEqual(temple.wallet, expected.wallet)) && result.stage === row.mode &&
         result.harnessCommit === expected.harnessCommit && result.sourceSha256 === expected.sourceSha256 &&
         JSON.stringify(result.os) === JSON.stringify(expected.os) && result.node === expected.node && graph.node === expected.node &&
@@ -343,19 +399,25 @@ export function releaseVerdict(plan: ReleasePlan, evidence: ReleaseEvidence[], l
       if (count !== row.attempts || unexpected !== 0 || skipped !== 0 || flaky !== 0) {
         reasons.push('Expected all attempts to pass with zero skips or retries')
       }
-      const sandboxRun = temple?.sandboxRun
-      if (temple && (row.mode === 'network' || row.mode === 'transfer')) {
+      const sandboxRun = temple?.sandboxRun ?? desktopTransfer?.sandboxRun
+      if ((temple && (row.mode === 'network' || row.mode === 'transfer')) || desktopTransfer) {
         if (!sandboxRun) reasons.push('Missing fresh Tezbox run identity')
         else if (matchesRow) runs.set(sandboxRun, (runs.get(sandboxRun) ?? 0) + 1)
       }
-      const dimensions = row.wallet === 'temple' ? workflowEvidence(row, temple!, loaded.artifact) : adapterEvidence(row, adapter!, loaded)
+      const transferred = row.wallet !== 'temple' && desktopTransfer ? desktopTransferEvidence(row, desktopTransfer, loaded) : undefined
+      const dimensions = transferred ?? (row.wallet === 'temple' ? workflowEvidence(row, temple!, loaded.artifact) : adapterEvidence(row, adapter!, loaded))
+      // A row is for one transport. Evidence gathered over another, or with none recorded, cannot fill it.
+      if ('transport' in row && row.transport && (!('transport' in dimensions) || dimensions.transport !== row.transport)) {
+        reasons.push('Evidence does not show the ' + row.transport + ' transport')
+      }
       if ('provenance' in dimensions && !dimensions.provenance) reasons.push('Raw artifact provenance does not match the declared wallet')
       if (!dimensions.consistent) reasons.push('Runner verdict disagrees with its artifact')
       if (dimensions.status !== 'workflow-passed' || result.status !== dimensions.status) reasons.push('Runner did not report a clean workflow pass')
       if (dimensions.findings && !dimensions.findings.baselineMatched) reasons.push('No ambient baseline matches the wallet artifact')
       if (dimensions.rpc === 'degraded') reasons.push('RPC evidence is missing or degraded')
       if (['conflicting', 'unresolved', 'not-proven'].includes(dimensions.operation)) reasons.push('Operation evidence is ' + dimensions.operation)
-      const hash = row.mode === 'transfer' ? sandboxArtifact.parse(loaded.artifact).confirmedTransfer?.hash : undefined
+      const hash = row.mode !== 'transfer' ? undefined
+        : transferred ? transferred.hash : sandboxArtifact.parse(loaded.artifact).confirmedTransfer?.hash
       return { ...recorded, status: reasons.length ? 'failed' : 'passed', dimensions, sandboxRun, hash }
     } catch (error) {
       reasons.push(error instanceof z.ZodError ? 'Missing or malformed runner evidence' : String(error))
