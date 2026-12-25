@@ -71,6 +71,7 @@ export type RunReport = {
   sandbox?: ReturnType<typeof sandboxVerdict>
   transfer?: ReturnType<typeof kukaiTezboxVerdict | typeof umamiTezboxVerdict>
   browserCleanup?: number[]
+  sandboxCleanup?: string[]
   measurementReadErrors?: string[]
   error?: string
   workflowError?: string
