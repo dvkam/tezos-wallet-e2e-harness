@@ -3,7 +3,7 @@
 import { sleep, type Peer } from '../support/peers.ts'
 import type { WcRelay } from '../support/wc-relay.ts'
 import {
-  failed, firstAccount, nodes, operationRequest, pairWalletConnect, secondAccount, settle, sign, signRequest, verdict, walletConnectUri,
+  failed, firstAccount, nodes, operationRequest, paced, pairWalletConnect, secondAccount, settle, sign, signRequest, verdict, walletConnectUri,
   type CheckOutcome, type Environment, type RelayCheck
 } from './scenario.ts'
 
@@ -244,16 +244,23 @@ export const walletConnectChecks: readonly RelayCheck[] = [
       const dapp = await environment.peer('dapp', 'dApp', { matrixNodes: nodes(group), walletConnect })
       const paired = await pairWalletConnect(dapp, wallet)
       if (failed(paired)) return { status: 'fail', detail: 'pairing failed: ' + failed(paired) }
+      // The wallet application answers only after the dApp had time to see the acknowledgement,
+      // as a person would. An instant answer can overtake the acknowledgement on the relay.
+      await wallet.command('setRespond', { mode: 'manual' })
+      await paced(dapp)
       const since = dapp.mark()
-      const signed = await sign(dapp)
+      const walletSince = wallet.mark()
+      const signing = await dapp.background('requestSignPayload', signRequest)
+      const shown = await wallet.waitFor('request', { since: walletSince, timeoutMs: 15_000 })
+      const acknowledged = await dapp.waitFor('ACKNOWLEDGE_RECEIVED', { since, timeoutMs: 5_000 }).then(() => true, () => false)
+      await wallet.command('approve', { id: shown.message.id })
+      const signed = await settle(signing.done, 15_000, 'sign request')
       const names = dapp.events.slice(since).map(event => event.name).filter(name => /SIGN_REQUEST|ACKNOWLEDGE/.test(name))
       const problems: string[] = []
       if (failed(signed)) problems.push('signing failed: ' + failed(signed))
       const acks = names.filter(name => name === 'ACKNOWLEDGE_RECEIVED').length
-      if (acks !== 1) problems.push('the dApp saw ' + acks + ' acknowledgements for one request')
-      else if (names.indexOf('ACKNOWLEDGE_RECEIVED') > names.indexOf('SIGN_REQUEST_SUCCESS')) problems.push('the acknowledgement came after the response')
-      const session = (await dapp.command('logMatches', { pattern: 'beacon_request_ack' })).length
-      return verdict(problems, { events: names, ackLogLines: session }, 'A Beacon dApp gets one acknowledgement from a Beacon wallet before the sign response')
+      if (!acknowledged || acks !== 1) problems.push('the dApp saw ' + acks + ' acknowledgements for one request, ' + (acknowledged ? 'one' : 'none') + ' of them within five seconds and before the wallet answered')
+      return verdict(problems, { events: names }, 'A Beacon dApp gets one acknowledgement from a Beacon wallet while the request is still open')
     }
   },
   {

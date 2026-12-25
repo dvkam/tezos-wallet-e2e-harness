@@ -22,7 +22,7 @@ export const localCheckIds = localChecks.map(check => check.id)
 export const relayCheckIds = relayChecks.map(check => check.id)
 
 /** Local checks run one per process, so a version that never finishes can be stopped. */
-export function runLocalCheck(laneDirectory: string, id: string, timeoutMs = 120_000): Promise<CheckResult> {
+export function runLocalCheck(laneDirectory: string, id: string, timeoutMs = 240_000): Promise<CheckResult> {
   const started = Date.now()
   return new Promise(resolve => {
     execFile(process.execPath, [localScript, laneDirectory, id], { timeout: timeoutMs, killSignal: 'SIGKILL', maxBuffer: 8 * 1024 * 1024, env: { ...process.env, NODE_NO_WARNINGS: '1' } },

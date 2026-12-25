@@ -94,7 +94,7 @@ The run prints a note when `fixtures/remote-sdk.json` pins another Beacon commit
 | `wc.request-ack.end-to-end` | not applicable | not applicable | fail | pass |
 | `wc.account-change` | not applicable | not applicable | fail | pass |
 
-Checks that pass on a released lane guard new code rather than show an old fault: the wire format, the session key cache, the two-step relay probe and the sync filter. Their mutation controls show that they can fail. `timeout` means the version did not finish within two minutes: 4.8.x encodes and decodes large payloads in quadratic time. 4.8.x has no WalletConnect transport in `beacon-wallet` and no `changeAccount()`, and it never renews an expired Matrix token.
+Checks that pass on a released lane guard new code rather than show an old fault: the wire format, the session key cache, the two-step relay probe and the sync filter. Their mutation controls show that they can fail. `timeout` means the version did not finish within four minutes: 4.8.x encodes and decodes large payloads in quadratic time. 4.8.x has no WalletConnect transport in `beacon-wallet` and no `changeAccount()`, and it never renews an expired Matrix token.
 
 ## Mutation controls
 

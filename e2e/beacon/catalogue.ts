@@ -26,12 +26,12 @@ export const catalogue: readonly CatalogueEntry[] = [
   {
     id: 'serializer.decode-bound', patches: ['26a83046'], kind: 'security', ...lanes('timeout', 'timeout', 'fail'),
     claim: 'A peer-supplied string above 1,048,576 characters is rejected at once with SerializerSizeLimitError; a string of exactly that length is decoded.',
-    note: '4.8.x decodes large payloads in quadratic time and does not finish one megabyte within two minutes. That unbounded work is the failure the limit removes.'
+    note: '4.8.x decodes large payloads in quadratic time and does not finish one megabyte within four minutes. That unbounded work is the failure the limit removes.'
   },
   {
     id: 'serializer.encode-bound', patches: ['26a83046'], kind: 'security', ...lanes('timeout', 'timeout', 'fail'),
     claim: 'Messages up to 767,813 bytes serialize to at most 1,048,576 characters and round-trip; one byte more is refused.',
-    note: '4.8.x encodes large payloads in quadratic time and does not finish within two minutes, so its lack of a limit shows as a timeout.'
+    note: '4.8.x encodes large payloads in quadratic time and does not finish within four minutes, so its lack of a limit shows as a timeout.'
   },
   {
     id: 'cryptobox.malformed-input', patches: ['26a83046'], kind: 'security', ...lanes('fail', 'fail', 'fail'),
@@ -129,7 +129,7 @@ export const catalogue: readonly CatalogueEntry[] = [
   },
   {
     id: 'wc.request-ack.end-to-end', patches: ['e1f0cf89'], kind: 'behaviour', ...lanes('not-applicable', 'not-applicable', 'fail'),
-    claim: 'A Beacon dApp gets exactly one acknowledgement from a Beacon wallet before the response.',
+    claim: 'A Beacon dApp gets exactly one acknowledgement from a Beacon wallet while the request is still open.',
     note: noWalletTransport
   },
   {
