@@ -43,7 +43,7 @@ Kinds used below:
 
 | Commits | Change | What an application can observe | Kind | Catching case |
 | --- | --- | --- | --- | --- |
-| `281f4c05` | `trace_code` is retried like `run_code` after transport errors and HTTP 502 to 504. | One more request after a gateway error. | additive | `rpc.fault.5xx` |
+| `281f4c05` | `trace_code` is retried like `run_code` after transport errors and HTTP 502 to 504. | One more request after a gateway error. | additive | `rpc.trace-code`, for one HTTP 503 |
 | `4a85226a` `10a4c6df` `0ce7d567` | Opt-in retry of HTTP 500 when the body is not a Tezos protocol error: `new HttpBackend(timeout, { retryTransient500: true })` or `TAQUITO_HTTP_RETRY_TRANSIENT_500`. Never for `/injection/operation`. New export `isTransientHttp500Body`. | Off by default. With the option, a proxy error page is retried and a protocol error is not. | additive | `rpc.fault.5xx` |
 | `32ec7d84` | `retryCount` and `retryBaseMs` in `HttpBackendOptions`. Invalid values throw `RangeError`. | Per-instance retry budget. Defaults unchanged. | additive | `rpc.fault.retry-options` |
 | `80619621` | Query serialisation accepts objects without a prototype. | A `TypeError` goes away. | fix | not covered |
@@ -122,7 +122,7 @@ A release decision should weigh these as untested, not as passed.
 | `@taquito/remote-signer` with tz4 and tz5 keys, public key caching | `1a4386bb` `c8008421` | Not installed in the lanes. |
 | `@taquito/tezosx`, `@taquito/contracts-library` | `d7eed2b8` `52164eb5` | Not installed in the lanes. |
 | `RpcClientCache`: entry limit, timers that no longer hold the process, the new cached methods, `traceCode` forwarding | `80619621` `709f0e94` `798efada` | Every case uses a plain `RpcClient`. |
-| HTTP: retry of `trace_code`, `TAQUITO_HTTP_RETRY_TRANSIENT_500`, `retryTransient500` on an injection, query objects without a prototype, the trace `reason` field | `281f4c05` `4a85226a` `80619621` `0ce7d567` | `rpc.fault.*` faults a header read, a simulation and an injection, with the option set through the constructor only. |
+| HTTP: retry of `trace_code` after a transport error or HTTP 502 or 504, `TAQUITO_HTTP_RETRY_TRANSIENT_500`, `retryTransient500` on an injection, query objects without a prototype, the trace `reason` field | `281f4c05` `4a85226a` `80619621` `0ce7d567` | `rpc.fault.*` faults a header read, a simulation and an injection, with the option set through the constructor only. `rpc.trace-code` answers one `trace_code` request with HTTP 503. |
 | Local forger: DAL `slot_index`, voting `period`, seed nonce `level`, the `transfer_ticket` entrypoint limit, parsing a negative level | `fba2c4d8` `5265cc5b` `0815e59e` | `offline.forge-edge` covers attestation fields and transaction entrypoints only. |
 | Depth limit for shapes other than nested sequences, and for typed unpack | `3f64468e` `0b21d7b1` | `offline.depth-limits` nests sequences. `offline.pack-edge` checks constructor arity on pack, not on unpack. |
 | Fee limit on `prepare.toPreapply`, detached contract signatures, counter retries, batches, and bytes that do not decode | `f57eb987` | `fee.max-fee-mutez` sends single transfers through the contract and wallet API. |
