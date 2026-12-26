@@ -37,21 +37,21 @@ export const intendedChanges: IntendedChange[] = [
     from: {"result":{"thrown":true,"class":"HttpResponseError","chain":["HttpResponseError","NetworkError","TaquitoError","Error"],"name":"HttpResponseError","status":429,"message":"Http error response: (<n>) \"slow down\""},"requests":1,"forwarded":0},
     to: {"result":"ok","requests":2,"forwarded":1},
     commits: ['c7683166'],
-    note: "GET requests retry HTTP 429 once, honouring Retry-After."
+    note: "A GET answered with HTTP 429 is asked once more."
   },
   {
     case: 'rpc.fault.429', between: 'stable-candidate', path: 'getOnceRetryAfter1',
     from: {"result":{"thrown":true,"class":"HttpResponseError","chain":["HttpResponseError","NetworkError","TaquitoError","Error"],"name":"HttpResponseError","status":429,"message":"Http error response: (<n>) \"slow down\""},"requests":1,"forwarded":0},
     to: {"result":"ok","requests":2,"forwarded":1},
     commits: ['c7683166'],
-    note: "GET requests retry HTTP 429 once, honouring Retry-After."
+    note: "A GET answered with HTTP 429 and Retry-After: 1 is asked once more. rpc.fault.429 checks by the proxy's clock that the second request waits that second."
   },
   {
     case: 'rpc.fault.429', between: 'stable-candidate', path: 'getTwice',
     from: {"result":{"thrown":true,"class":"HttpResponseError","chain":["HttpResponseError","NetworkError","TaquitoError","Error"],"name":"HttpResponseError","status":429,"message":"Http error response: (<n>) \"slow down\""},"requests":1,"forwarded":0},
     to: {"result":{"thrown":true,"class":"HttpResponseError","chain":["HttpResponseError","NetworkError","TaquitoError","Error"],"name":"HttpResponseError","status":429,"message":"Http error response: (<n>) \"slow down\""},"requests":2,"forwarded":0},
     commits: ['c7683166'],
-    note: "GET requests retry HTTP 429 once, honouring Retry-After."
+    note: "A GET answered with HTTP 429 is asked once more, and only once."
   },
   {
     case: 'rpc.fault.5xx', between: 'stable-candidate', path: 'faults.get502Once',
@@ -335,10 +335,10 @@ export const intendedChanges: IntendedChange[] = [
   },
   {
     case: 'signer.tz4', between: 'candidate-remote', path: 'signature',
-    from: {"prefix":"BLsig","sigIsPrefixSig":false,"signedBytesAreBytesPlusSignature":true},
-    to: {"prefix":"BLsig","sigIsPrefixSig":true,"signedBytesAreBytesPlusSignature":true},
+    from: {"prefix":"BLsig","sigPrefix":"sig","sigIsPrefixSig":false,"signedBytesAreBytesPlusSignature":true},
+    to: {"prefix":"BLsig","sigPrefix":"BLsig","sigIsPrefixSig":true,"signedBytesAreBytesPlusSignature":true},
     commits: ['fe00dd5b'],
-    note: "SignResult.sig is the BLsig form for BLS keys."
+    note: "SignResult.sig is the BLsig form for BLS keys. Before, it held the 96 bytes behind the prefix of a generic signature, which octez-client does not read: the check on SignResult.sig is a known failure on stable and candidate."
   },
   {
     case: 'rpc.fault.5xx', between: 'candidate-remote', path: 'faults.get500HtmlWithRetryTransient500',
@@ -385,9 +385,9 @@ export const intendedChanges: IntendedChange[] = [
   {
     case: 'rpc.trace-code', between: 'candidate-remote', path: '',
     from: {"supported":false},
-    to: {"supported":true,"failingScript":{"class":"HttpResponseError","status":500},"runCodeStorageMatches":true},
-    commits: ['798efada'],
-    note: "RpcClient.traceCode is new."
+    to: {"supported":true,"failingScript":{"class":"HttpResponseError","status":500},"runCodeStorageMatches":true,"gatewayErrorOnce":{"result":"ok","requests":2,"forwarded":1}},
+    commits: ['798efada', '281f4c05'],
+    note: "RpcClient.traceCode is new. A trace_code request answered with HTTP 503 is asked once more."
   },
   {
     case: 'rpc.constants', between: 'candidate-remote', path: 'saplingOffsetNegative',
@@ -577,6 +577,27 @@ export const intendedChanges: IntendedChange[] = [
     to: {"unpack":{"class":"MichelineParseError","message":"packed data is nested deeper than 1000 levels"},"parse":{"class":"OperationDecodingError","message":"Micheline value is nested deeper than 1000 levels"},"pack":{"class":"RangeError","message":"Maximum call stack size exceeded"}},
     commits: ['3f64468e'],
     note: "Decoding stops at 1000 nesting levels with a decoding error."
+  },
+  {
+    case: 'offline.pack-edge', between: 'stable-candidate', path: 'inputs.keys.bls',
+    from: {"class":"MichelsonTypeError","message":"public key base58 expected: BLpk1mh3AWrjQwGw21DArtKVGWhs5p6Gq96MYGB5iqrGPR1SbSAnfsqUXYEwPBNZxCjduueFEpsh"},
+    to: "packed",
+    commits: ['39edcc64'],
+    note: "PACK accepts a BLS public key (BLpk) as a value of type key. The node packs it on every lane."
+  },
+  {
+    case: 'offline.pack-edge', between: 'stable-candidate', path: 'inputs.tz4.address',
+    from: {"class":"MichelsonTypeError","message":"address base58 expected: tz49q2VPWv5umiWjFTUuVvbARgFjPLycozCn"},
+    to: "packed",
+    commits: ['2e15216a'],
+    note: "PACK accepts a tz4 address. The node packs it on every lane."
+  },
+  {
+    case: 'offline.pack-edge', between: 'stable-candidate', path: 'inputs.tz4.keyHash',
+    from: {"class":"MichelsonTypeError","message":"key hash base58 expected: tz49q2VPWv5umiWjFTUuVvbARgFjPLycozCn"},
+    to: "packed",
+    commits: ['2e15216a'],
+    note: "PACK accepts a tz4 key hash. The node packs it on every lane."
   },
   {
     case: 'offline.pack-edge', between: 'candidate-remote', path: 'inputs.someWithoutArgument',
