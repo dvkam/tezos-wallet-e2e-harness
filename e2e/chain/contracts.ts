@@ -60,8 +60,27 @@ code { UNPAIR ;
          { SWAP ; DROP ; SOME ; NIL operation ; PAIR } } ;`
 export const ticketsCode: Micheline[] = [{"prim":"parameter","args":[{"prim":"or","args":[{"prim":"nat","annots":["%mint"]},{"prim":"ticket","args":[{"prim":"string"}],"annots":["%receive"]}]}]},{"prim":"storage","args":[{"prim":"option","args":[{"prim":"ticket","args":[{"prim":"string"}]}]}]},{"prim":"code","args":[[{"prim":"UNPAIR"},{"prim":"IF_LEFT","args":[[{"prim":"PUSH","args":[{"prim":"string"},{"string":"sdk"}]},{"prim":"TICKET"},[{"prim":"IF_NONE","args":[[[{"prim":"UNIT"},{"prim":"FAILWITH"}]],[]]}],{"prim":"SENDER"},{"prim":"CONTRACT","args":[{"prim":"ticket","args":[{"prim":"string"}]}]},[{"prim":"IF_NONE","args":[[[{"prim":"UNIT"},{"prim":"FAILWITH"}]],[]]}],{"prim":"PUSH","args":[{"prim":"mutez"},{"int":"0"}]},{"prim":"DIG","args":[{"int":"2"}]},{"prim":"TRANSFER_TOKENS"},{"prim":"NIL","args":[{"prim":"operation"}]},{"prim":"SWAP"},{"prim":"CONS"},{"prim":"PAIR"}],[{"prim":"SWAP"},{"prim":"DROP"},{"prim":"SOME"},{"prim":"NIL","args":[{"prim":"operation"}]},{"prim":"PAIR"}]]}]]}]
 
+// Calls `fail_string` of the contract at the given address. Its own code succeeds, so the only
+// failure of a call is in the internal operation.
+export const forwarderMichelson = `parameter address;
+storage unit;
+code { CAR ;
+       CONTRACT %fail_string unit ;
+       IF_NONE { PUSH string "no fail_string entrypoint" ; FAILWITH } {} ;
+       PUSH mutez 0 ;
+       UNIT ;
+       TRANSFER_TOKENS ;
+       NIL operation ;
+       SWAP ;
+       CONS ;
+       UNIT ;
+       SWAP ;
+       PAIR }`
+export const forwarderCode: Micheline[] = [{"prim":"parameter","args":[{"prim":"address"}]},{"prim":"storage","args":[{"prim":"unit"}]},{"prim":"code","args":[[{"prim":"CAR"},{"prim":"CONTRACT","args":[{"prim":"unit"}],"annots":["%fail_string"]},{"prim":"IF_NONE","args":[[{"prim":"PUSH","args":[{"prim":"string"},{"string":"no fail_string entrypoint"}]},{"prim":"FAILWITH"}],[]]},{"prim":"PUSH","args":[{"prim":"mutez"},{"int":"0"}]},{"prim":"UNIT"},{"prim":"TRANSFER_TOKENS"},{"prim":"NIL","args":[{"prim":"operation"}]},{"prim":"SWAP"},{"prim":"CONS"},{"prim":"UNIT"},{"prim":"SWAP"},{"prim":"PAIR"}]]}]
+
 export const contracts = {
   sink: { michelson: sinkMichelson, code: sinkCode },
   ledger: { michelson: ledgerMichelson, code: ledgerCode },
-  tickets: { michelson: ticketsMichelson, code: ticketsCode }
+  tickets: { michelson: ticketsMichelson, code: ticketsCode },
+  forwarder: { michelson: forwarderMichelson, code: forwarderCode }
 } as const

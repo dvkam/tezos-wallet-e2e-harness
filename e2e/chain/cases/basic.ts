@@ -70,7 +70,10 @@ export const basicCases: ChainCase[] = [
       const { address } = await originateSink(context, owner, tezos)
       const contract = await tezos.contract.at(address)
       const first = await sendApplied(context, owner, 'increment 5', ['transaction'], () => contract.methodsObject.increment!(5).send())
-      await sendApplied(context, owner, 'increment 7', ['transaction'], () => contract.methodsObject.increment!(7).send())
+      // The second call carries tez. The receipt and the balance of the contract say what arrived.
+      const paid = await sendApplied(context, owner, 'increment 7 with 2 tez', ['transaction'], () => contract.methodsObject.increment!(7).send({ amount: 2 }))
+      context.equal('the node stores the 2 tez of the call in the operation', String(paid.found.operation.contents.at(-1)?.amount), '2000000')
+      context.equal('the contract holds the 2 tez sent with the call', await context.raw.balance(address), 2_000_000n)
       context.equal('the node stores counter 12', (await sinkState(context, address)).counter, '12')
       const decoded = await contract.storage<{ counter: { toString(): string } }>()
       context.equal('Taquito decodes the same counter', decoded.counter.toString(), '12')
@@ -120,6 +123,20 @@ export const basicCases: ChainCase[] = [
       context.check('the batch originated a second contract', await context.raw.exists(second), second)
       context.equal('the three contents share one operation hash', found.operation.hash, operation.hash)
       context.observation.costs = costs(found)
+      // A contract call in a batch with its own amount, fee and limits. The values are odd on purpose,
+      // so that no estimate gives them, and the node's receipt says whether they were used.
+      const options = { amount: 1, fee: 1789, gasLimit: 5432, storageLimit: 21 }
+      const withOptions = await sendApplied(context, owner, 'batch with call options', ['transaction', 'transaction'], () =>
+        tezos.contract.batch()
+          .withContractCall(contract.methodsObject.increment!(6), options)
+          .withTransfer({ to: recipient.address, amount: 1 })
+          .send())
+      const call = withOptions.found.operation.contents.find(content => content.destination === address)
+      context.equal('the node stores the amount, fee and limits given to the call in the batch',
+        { amount: String(call?.amount), fee: String(call?.fee), gasLimit: String(call?.gas_limit), storageLimit: String(call?.storage_limit) },
+        { amount: '1000000', fee: '1789', gasLimit: '5432', storageLimit: '21' })
+      context.equal('the contract holds the 1 tez sent with the call in the batch', await context.raw.balance(address), 1_000_000n)
+      context.equal('the second call inside a batch changed the storage', (await sinkState(context, address)).counter, '10')
     }
   },
   {

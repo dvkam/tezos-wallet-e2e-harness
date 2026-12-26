@@ -4,6 +4,7 @@ import type { TezosToolkit } from '@taquito/taquito'
 import { startTezbox } from '../tezbox.ts'
 import { describeError } from './errors.ts'
 import { startFaultProxy, type FaultProxy } from './fault-proxy.ts'
+import { missingFeatureProblem, type Feature } from './features.ts'
 import { deterministicSecretKey, type Curve } from './keys.ts'
 import { createRawRpc, summarizeReceipt, type IncludedOperation, type RawRpc } from './raw-rpc.ts'
 import { sdk, type Sdk } from './sdk.ts'
@@ -43,6 +44,8 @@ type Confirmable = { hash: string; confirmation(confirmations?: number): Promise
 
 export type CaseContext = {
   id: string
+  // The dependency lane the installed SDK belongs to.
+  lane: string
   sdk: Sdk
   raw: RawRpc
   rpcUrl: string
@@ -51,6 +54,8 @@ export type CaseContext = {
   evidence: Record<string, unknown>
   check(name: string, ok: boolean, detail?: unknown): void
   equal(name: string, actual: unknown, expected: unknown): void
+  // Call when the installed SDK lacks a feature. Fails the case unless the lane's version is pinned as not having it.
+  lacks(feature: Feature, detail?: unknown): void
   toolkit(account?: Account, rpcUrl?: string): TezosToolkit
   proxy(): Promise<FaultProxy>
   exec(command: readonly string[], timeout?: number): Promise<string>
@@ -93,6 +98,7 @@ async function deriveAccount(name: string, curve: Curve, tez: number): Promise<A
 
 export async function runCases(cases: readonly ChainCase[], options: {
   runId: string
+  lane: string
   concurrency?: number
   log?: (line: string) => void
 }) {
@@ -150,7 +156,12 @@ export async function runCases(cases: readonly ChainCase[], options: {
         return { ...found, summary: summarizeReceipt(found.operation) }
       }
       const context: CaseContext = {
-        id: entry.id, sdk, raw, rpcUrl: tezbox.upstream, accounts: accounts.get(entry.id) ?? {}, observation, evidence, check,
+        id: entry.id, lane: options.lane, sdk, raw, rpcUrl: tezbox.upstream, accounts: accounts.get(entry.id) ?? {}, observation, evidence, check,
+        lacks(feature, detail) {
+          const problem = missingFeatureProblem(options.lane, feature)
+          check('the installed Taquito has every feature its lane requires: ' + feature, problem === undefined,
+            problem === undefined ? undefined : problem + (detail === undefined ? '' : ' (' + text(detail) + ')'))
+        },
         equal(name, actual, expected) {
           const ok = isDeepStrictEqual(plain(actual), plain(expected))
           check(name, ok, ok ? undefined : 'got ' + text(actual) + ', expected ' + text(expected))

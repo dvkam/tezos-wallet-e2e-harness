@@ -1,7 +1,8 @@
 import { setTimeout as sleep } from 'node:timers/promises'
 import { describeError } from '../errors.ts'
+import type { Feature } from '../features.ts'
 import type { Account, CaseContext, ChainCase } from '../harness.ts'
-import type { Curve } from '../keys.ts'
+import { base58Payload, type Curve } from '../keys.ts'
 import { costs, sendApplied } from './shared.ts'
 
 const payload = '05010000000b73646b2d636861696e2d31'
@@ -17,18 +18,44 @@ async function octezIdentity(context: CaseContext, alias: string, secretKey?: st
   }
 }
 
+// The signature bytes of a Base58Check signature, decoded here without Taquito. The number of bytes
+// is not judged here: octez-client says whether a signature has a form it reads.
+const signaturePrefixes = ['edsig', 'spsig', 'p2sig', 'BLsig', 'sig'] as const
+function signatureHex(value: string) {
+  for (const prefix of signaturePrefixes) {
+    const bytes = base58Payload(prefix, value)
+    if (bytes) return Buffer.from(bytes).toString('hex')
+  }
+  return undefined
+}
+const signaturePrefix = (value: string) => signaturePrefixes.find(prefix => base58Payload(prefix, value)) ?? (value.startsWith('mdsig') ? 'mdsig' : 'other')
+
 async function signAndCheck(context: CaseContext, alias: string, secretKey: string) {
   const signer = new context.sdk.signer.InMemorySigner(secretKey)
   const signed = await signer.sign(payload)
-  let verdict: string
-  try {
-    verdict = (await context.octez('check', 'that', 'bytes', '0x' + payload, 'were', 'signed', 'by', alias, 'to', 'produce', signed.prefixSig)).trim()
-  } catch (error) {
-    verdict = 'octez-client rejected the signature: ' + String((error as { stderr?: string }).stderr ?? error).slice(-300)
+  const octezVerdict = async (signature: string) => {
+    try {
+      return (await context.octez('check', 'that', 'bytes', '0x' + payload, 'were', 'signed', 'by', alias, 'to', 'produce', signature)).trim()
+    } catch (error) {
+      return 'octez-client rejected the signature: ' + String((error as { stderr?: string }).stderr ?? error).slice(-300)
+    }
   }
+  const verdict = await octezVerdict(signed.prefixSig)
   context.check('octez-client verifies the signature Taquito produced', /Signature check successful/.test(verdict), verdict)
+  // An application may use any of the three forms of one signature. Each is judged on its own.
+  const sigVerdict = await octezVerdict(signed.sig)
+  context.check('octez-client verifies SignResult.sig', /Signature check successful/.test(sigVerdict), sigVerdict)
+  const bytes = signatureHex(signed.prefixSig)
+  if (bytes !== undefined) {
+    context.equal('SignResult.sig holds the signature bytes of prefixSig', signatureHex(signed.sig), bytes)
+    // A signed operation carries a BLS signature behind the two bytes ff 03, and Taquito builds
+    // sbytes that way for any payload. The node accepted the transfer above in this form.
+    const tag = signed.prefixSig.startsWith('BLsig') ? 'ff03' : ''
+    context.equal('SignResult.sbytes is the payload followed by the signature bytes of prefixSig', signed.sbytes, payload + tag + bytes)
+  }
   return {
     prefix: /^(edsig|spsig|p2sig|BLsig|mdsig|sig)/.exec(signed.prefixSig)?.[1] ?? 'other',
+    sigPrefix: signaturePrefix(signed.sig),
     sigIsPrefixSig: signed.sig === signed.prefixSig,
     signedBytesAreBytesPlusSignature: signed.sbytes.startsWith(payload) && signed.sbytes.length > payload.length
   }
@@ -56,6 +83,7 @@ function signerCase(prefix: string, curve: Curve): ChainCase {
       if (owner.unavailable) {
         context.observation.supported = false
         context.observation.loadError = owner.unavailable
+        context.lacks(('signer.' + prefix) as Feature, owner.unavailable)
         return
       }
       context.equal('Taquito derives the address octez-client derives', owner.address, identity.address)
@@ -91,6 +119,7 @@ export const signerCases: ChainCase[] = [
       } catch (error) {
         context.observation.supported = false
         context.observation.loadError = describeError(error).class
+        context.lacks('signer.tz5', describeError(error).class)
         return
       }
       context.equal('Taquito derives the address octez-client derives', owner.address, identity.address)

@@ -2,9 +2,10 @@ import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { test, type TestContext } from 'node:test'
-import { describeError, maskMessage, outcome } from '../e2e/chain/errors.ts'
+import { describeError, maskMessage, outcome, PreconditionNotMet, preconditionPrefix } from '../e2e/chain/errors.ts'
 import { pathShape, startFaultProxy } from '../e2e/chain/fault-proxy.ts'
-import { base58Decode, base58Encode, deterministicSecretKey, seededRandom } from '../e2e/chain/keys.ts'
+import { missingFeatureProblem, requiredFeatures, type Feature } from '../e2e/chain/features.ts'
+import { base58Decode, base58Encode, base58Payload, deterministicSecretKey, seededRandom } from '../e2e/chain/keys.ts'
 import { stripProtocol, summarizeReceipt } from '../e2e/chain/raw-rpc.ts'
 
 async function upstream(t: TestContext) {
@@ -147,4 +148,62 @@ test('the fault proxy can delay a response before its first byte and before its 
   await response.text()
   assert.ok(headersAfter < 200, 'headers arrive before the stalled body')
   assert.ok(Date.now() - started >= 240)
+})
+
+test('the fault proxy records when each request arrived, by its own clock', async t => {
+  const node = await upstream(t)
+  const proxy = await startFaultProxy(node.origin)
+  t.after(() => proxy.close())
+  proxy.fault('busy', request => request.path === '/header', { kind: 'status', status: 429, headers: { 'retry-after': '1' }, body: '"slow down"' }, 1)
+  assert.equal(proxy.applied(), 0, 'a fault that no request has met is not applied')
+  assert.equal((await fetch(proxy.origin + '/header')).status, 429)
+  await new Promise(resolve => setTimeout(resolve, 250))
+  assert.equal((await fetch(proxy.origin + '/header')).status, 200)
+  assert.equal((await fetch(proxy.origin + '/other')).status, 200)
+  assert.deepEqual([proxy.applied('busy'), proxy.applied('other'), proxy.applied()], [1, 0, 1])
+  const [first, second] = proxy.log.filter(entry => entry.path === '/header')
+  assert.ok(first && second)
+  assert.ok(Number.isInteger(first.at) && first.at >= 0)
+  // The second request was sent 250 ms after the answer to the first, so it cannot have arrived earlier.
+  assert.ok(second.at - first.at >= 250, 'arrivals ' + first.at + ' and ' + second.at)
+  assert.ok(second.at - first.at < 5000)
+})
+
+test('each lane pins the features its Taquito must have, and an unlisted lane accepts no missing feature', () => {
+  assert.deepEqual(Object.keys(requiredFeatures), ['stable', 'candidate', 'remote'])
+  const keyTypes: Feature[] = ['signer.tz1', 'signer.tz2', 'signer.tz3', 'signer.tz4', 'signer.tz5']
+  for (const lane of ['stable', 'candidate', 'remote']) {
+    for (const feature of keyTypes) assert.equal(missingFeatureProblem(lane, feature), 'the Taquito version of lane ' + lane + ' must have ' + feature)
+  }
+  // RpcClient.traceCode is on the remote lane only: its absence is the expected state of the two releases.
+  assert.equal(missingFeatureProblem('remote', 'rpc.traceCode'), 'the Taquito version of lane remote must have rpc.traceCode')
+  assert.equal(missingFeatureProblem('candidate', 'rpc.traceCode'), undefined)
+  assert.equal(missingFeatureProblem('stable', 'rpc.traceCode'), undefined)
+  assert.match(missingFeatureProblem('historical', 'signer.tz5') ?? '', /^lane historical has no list of required features/)
+  assert.match(missingFeatureProblem('nightly', 'rpc.traceCode') ?? '', /has no list of required features/)
+})
+
+test('a stalled request counts as faulted before its answer is logged', async t => {
+  const node = await upstream(t)
+  const proxy = await startFaultProxy(node.origin)
+  t.after(() => proxy.close())
+  proxy.fault('slow', request => request.path === '/header', { kind: 'stall', ms: 400 }, 1)
+  const answer = fetch(proxy.origin + '/header')
+  await new Promise(resolve => setTimeout(resolve, 150))
+  assert.deepEqual([proxy.applied('slow'), proxy.count(entry => entry.path === '/header')], [1, 0])
+  assert.equal((await answer).status, 200)
+  assert.equal(proxy.count(entry => entry.path === '/header'), 1)
+})
+
+test('a Base58 payload is read whatever its length, and a failed precondition has a fixed mark in the evidence', () => {
+  const bytes = new Uint8Array(96).fill(7)
+  const oversized = base58Encode('sig', bytes)
+  assert.equal(base58Decode('sig', oversized), undefined, 'a generic signature has 64 bytes')
+  assert.deepEqual(base58Payload('sig', oversized), bytes)
+  assert.equal(base58Payload('edsig', oversized), undefined)
+  assert.equal(base58Payload('sig', 'not base58'), undefined)
+  assert.deepEqual(base58Decode('Net', base58Encode('Net', new Uint8Array([1, 2, 3, 4]))), new Uint8Array([1, 2, 3, 4]))
+  assert.match(base58Encode('Net', new Uint8Array(4)), /^Net/)
+  const error = new PreconditionNotMet('two sends missed one block interval')
+  assert.equal(describeError(error).class + ': ' + error.message, preconditionPrefix + 'two sends missed one block interval')
 })
