@@ -3,6 +3,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { isDeepStrictEqual } from 'node:util'
 import { chainCaseIds } from '../e2e/chain/case-ids.ts'
+import { preconditionPrefix } from '../e2e/chain/errors.ts'
 import { intendedChanges, type IntendedChange, type LanePair } from '../e2e/chain/intended-changes.ts'
 import { chainEvidenceSchema, chainVerdict, type ChainCaseStatus, type ChainEvidence } from './chain-verdict.ts'
 import { isRemoteLane, laneVersions } from './consumer-workspace.ts'
@@ -11,6 +12,8 @@ import { loadRemoteSdkConfig } from './remote-sdk.ts'
 // Compares the chain suite between lanes, case by case. Each case ends as identical, intended
 // change (with the Taquito commits that explain it) or regression. A difference nobody declared
 // is a regression. So is a declared change that did not happen, and a case that did not run blocks.
+// A case can be red on every lane. Its failed checks and crashes are compared too, so a new
+// failure inside a case that was already red is a regression and not "the same outcome".
 
 export const diffLanes = ['stable', 'candidate', 'remote'] as const
 export type DiffLane = (typeof diffLanes)[number]
@@ -48,6 +51,21 @@ const short = (value: unknown) => {
   const text = value === undefined ? 'absent' : JSON.stringify(value)
   return text.length > 120 ? text.slice(0, 117) + '...' : text
 }
+
+// The checks of a case that failed on one lane, by name, and the class of the error when the case crashed.
+// Details and messages hold values of one run, so they are not compared.
+export function failuresOf(lane: LaneInput, id: string) {
+  const result = lane.evidence.cases.find(item => item.id === id)
+  const crashed = result?.status === 'error'
+  return {
+    failedChecks: [...new Set((result?.checks ?? []).filter(check => !check.ok).map(check => check.name))],
+    crash: crashed ? (result.error ?? 'crashed').split(':')[0]! : undefined,
+    crashText: crashed ? (result.error ?? 'crashed').slice(0, 160) : undefined,
+    // The case could not bring about what it is about. It then says nothing about the SDK.
+    preconditionNotMet: crashed && (result.error ?? '').startsWith(preconditionPrefix) ? (result.error ?? '').slice(preconditionPrefix.length, 300) : undefined
+  }
+}
+const quoted = (names: readonly string[]) => names.slice(0, 3).map(name => '"' + name + '"').join(', ') + (names.length > 3 ? ' and ' + (names.length - 3) + ' more' : '')
 
 // Differences between two observations, and the declared changes that explain them.
 export function explainPair(id: string, pair: LanePair, older: unknown, newer: unknown, rules: readonly IntendedChange[]) {
@@ -94,6 +112,13 @@ export function diffChain(lanes: Partial<Record<DiffLane, LaneInput>>, options: 
       return { id, class: 'not run', blocks: true, statuses, commits: [], detail: 'not run on ' + notRun.join(', ') }
     }
     const problems: string[] = []
+    // A case whose precondition was not met on a lane did not test anything there. It blocks like a
+    // case that did not run, and it is not compared: the result would not be a difference of the SDK.
+    const unmet = diffLanes.filter(lane => failuresOf(lanes[lane]!, id).preconditionNotMet !== undefined)
+    if (unmet.length) {
+      return { id, class: 'not run', blocks: true, statuses, commits: [],
+        detail: 'precondition not met on ' + unmet.join(', ') + ': ' + failuresOf(lanes[unmet[0]!]!, id).preconditionNotMet }
+    }
     const commits = new Set<string>()
     let differing = 0
     for (const [older, newer] of [['stable', 'candidate'], ['candidate', 'remote']] as const) {
@@ -107,6 +132,19 @@ export function diffChain(lanes: Partial<Record<DiffLane, LaneInput>>, options: 
       if (order[statuses[older]!] < order[statuses[newer]!]) problems.push('passes on ' + older + ', ' + statuses[newer] + ' on ' + newer)
       else if (order[statuses[older]!] > order[statuses[newer]!] && !result.commits.length) {
         problems.push(statuses[older] + ' on ' + older + ', passes on ' + newer + ', and no declared change explains it')
+      }
+      // The same rules for each check and for a crash, so that a case which is red on both lanes
+      // is compared by what fails in it. A new failure is a regression whatever was declared.
+      const before = failuresOf(lanes[older]!, id)
+      const after = failuresOf(lanes[newer]!, id)
+      const started = after.failedChecks.filter(name => !before.failedChecks.includes(name))
+      const stopped = before.failedChecks.filter(name => !after.failedChecks.includes(name))
+      if (started.length) problems.push('fails on ' + newer + ' and not on ' + older + ': ' + quoted(started))
+      if (after.crash && !before.crash) problems.push('crashes on ' + newer + ' and not on ' + older + ': ' + after.crashText)
+      else if (after.crash && before.crash && after.crash !== before.crash) problems.push('crashes on ' + newer + ' in another way than on ' + older + ': ' + after.crashText)
+      if (!result.commits.length) {
+        if (stopped.length) problems.push('fails on ' + older + ' and not on ' + newer + ', and no declared change explains it: ' + quoted(stopped))
+        if (before.crash && !after.crash) problems.push('crashes on ' + older + ' and not on ' + newer + ', and no declared change explains it: ' + before.crashText)
       }
     }
     const failing = diffLanes.filter(lane => statuses[lane] !== 'passed')
@@ -130,16 +168,24 @@ export function diffChain(lanes: Partial<Record<DiffLane, LaneInput>>, options: 
 }
 export type ChainDiff = ReturnType<typeof diffChain>
 
-// Compares several runs of one lane. A case is repeatable when its status and its observation
-// are the same in every run. The differential between lanes means little for a case that is not.
+// Compares several runs of one lane. A case is repeatable when its status, its failed checks and
+// its observation are the same in every run. The differential between lanes means little for a case that is not.
 export function compareRepeats(runs: readonly LaneInput[], caseIds: readonly string[] = chainCaseIds) {
   const lines = caseIds.map(id => {
     const statuses = runs.map(run => run.statuses.get(id) ?? 'not-run')
     const observations = runs.map(run => run.evidence.cases.find(result => result.id === id)?.observation)
     const problems: string[] = []
     if (new Set(statuses).size > 1) problems.push('status ' + statuses.join(', '))
+    const failures = runs.map(run => failuresOf(run, id))
+    failures.forEach((failure, index) => {
+      if (failure.preconditionNotMet !== undefined) problems.push('precondition not met in run ' + (index + 1) + ': ' + failure.preconditionNotMet)
+    })
     observations.forEach((observation, index) => {
       if (index === 0) return
+      const [first, current] = [failures[0]!, failures[index]!]
+      const changed = [...current.failedChecks.filter(name => !first.failedChecks.includes(name)), ...first.failedChecks.filter(name => !current.failedChecks.includes(name))]
+      if (changed.length) problems.push('run ' + (index + 1) + ' fails other checks than run 1: ' + quoted(changed))
+      if (current.crash !== first.crash) problems.push('run ' + (index + 1) + ' ' + (current.crash ? 'crashes: ' + current.crashText : 'does not crash, run 1 does'))
       const result = explainPair(id, 'candidate-remote', observations[0], observation, [])
       if (result.differing) problems.push('run ' + (index + 1) + ' differs from run 1: ' + result.problems.join('; ').replace(/candidate-remote /g, ''))
     })
@@ -184,6 +230,28 @@ export function loadLane(directory: string, lane: DiffLane) {
   }
 }
 
+// The differential of three report directories. Lanes that ran other inputs or another harness
+// source cannot be compared, so either blocks.
+export function diffReports(directories: Partial<Record<DiffLane, string>>, options: { caseIds?: readonly string[]; rules?: readonly IntendedChange[] } = {}) {
+  const inputs: Partial<Record<DiffLane, LaneInput>> = {}
+  const infos: Parameters<typeof renderDiff>[1] = {}
+  const seeds = new Set<number>()
+  const sources = new Set<string | undefined>()
+  for (const lane of diffLanes) {
+    const directory = directories[lane]
+    if (!directory || !existsSync(directory)) continue
+    const loaded = loadLane(directory, lane)
+    inputs[lane] = loaded.input
+    infos[lane] = loaded.info
+    seeds.add(loaded.seed)
+    sources.add(loaded.sourceSha256)
+  }
+  const diff = diffChain(inputs, options)
+  if (seeds.size > 1) { diff.reasons.push('The lanes ran with different seeds'); diff.status = 'blocked' }
+  if (sources.size > 1) { diff.reasons.push('The lanes ran different harness sources'); diff.status = 'blocked' }
+  return { diff, infos }
+}
+
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const args = process.argv.slice(2)
   if (args[0] === '--repeat') {
@@ -206,22 +274,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     else if ((diffLanes as readonly string[]).includes(flag)) directories[flag as DiffLane] = value
     else throw new Error('Use --stable <report> --candidate <report> --remote <report> [--out <directory>]')
   }
-  const inputs: Partial<Record<DiffLane, LaneInput>> = {}
-  const infos: Parameters<typeof renderDiff>[1] = {}
-  const seeds = new Set<number>()
-  const sources = new Set<string | undefined>()
-  for (const lane of diffLanes) {
-    const directory = directories[lane]
-    if (!directory || !existsSync(directory)) continue
-    const loaded = loadLane(directory, lane)
-    inputs[lane] = loaded.input
-    infos[lane] = loaded.info
-    seeds.add(loaded.seed)
-    sources.add(loaded.sourceSha256)
-  }
-  const diff = diffChain(inputs)
-  if (seeds.size > 1) { diff.reasons.push('The lanes ran with different seeds'); diff.status = 'blocked' }
-  if (sources.size > 1) { diff.reasons.push('The lanes ran different harness sources'); diff.status = 'blocked' }
+  const { diff, infos } = diffReports(directories)
   const text = renderDiff(diff, infos)
   if (out) {
     mkdirSync(out, { recursive: true })
