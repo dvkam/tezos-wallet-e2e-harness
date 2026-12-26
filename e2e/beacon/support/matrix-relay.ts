@@ -191,7 +191,7 @@ export class MatrixWorld {
     this.user(userId).held = []
   }
 
-  /** Release held messages, optionally newest first and one batch per message. */
+  /** Release held messages in one batch, in the order sent or newest first. */
   release(userId: string, order: 'sent' | 'reversed') {
     const user = this.user(userId)
     const held = user.held ?? []

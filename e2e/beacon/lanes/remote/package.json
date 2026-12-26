@@ -1,0 +1,32 @@
+{
+  "name": "beacon-suite-remote",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Beacon packages of the remote lane, as installed for e2e/beacon.",
+  "dependencies": {
+    "@ecadlabs/beacon-core": "file:.remote-sdk/ecadlabs-beacon-core-4.9.0-ecad.tgz",
+    "@ecadlabs/beacon-dapp": "file:.remote-sdk/ecadlabs-beacon-dapp-4.9.0-ecad.tgz",
+    "@ecadlabs/beacon-transport-matrix": "file:.remote-sdk/ecadlabs-beacon-transport-matrix-4.9.0-ecad.tgz",
+    "@ecadlabs/beacon-transport-postmessage": "file:.remote-sdk/ecadlabs-beacon-transport-postmessage-4.9.0-ecad.tgz",
+    "@ecadlabs/beacon-transport-walletconnect": "file:.remote-sdk/ecadlabs-beacon-transport-walletconnect-4.9.0-ecad.tgz",
+    "@ecadlabs/beacon-types": "file:.remote-sdk/ecadlabs-beacon-types-4.9.0-ecad.tgz",
+    "@ecadlabs/beacon-ui": "file:.remote-sdk/ecadlabs-beacon-ui-4.9.0-ecad.tgz",
+    "@ecadlabs/beacon-utils": "file:.remote-sdk/ecadlabs-beacon-utils-4.9.0-ecad.tgz",
+    "@ecadlabs/beacon-wallet": "file:.remote-sdk/ecadlabs-beacon-wallet-4.9.0-ecad.tgz",
+    "fake-indexeddb": "6.2.5"
+  },
+  "overrides": {
+    "@ecadlabs/beacon-core": "file:.remote-sdk/ecadlabs-beacon-core-4.9.0-ecad.tgz",
+    "@ecadlabs/beacon-dapp": "file:.remote-sdk/ecadlabs-beacon-dapp-4.9.0-ecad.tgz",
+    "@ecadlabs/beacon-transport-matrix": "file:.remote-sdk/ecadlabs-beacon-transport-matrix-4.9.0-ecad.tgz",
+    "@ecadlabs/beacon-transport-postmessage": "file:.remote-sdk/ecadlabs-beacon-transport-postmessage-4.9.0-ecad.tgz",
+    "@ecadlabs/beacon-transport-walletconnect": "file:.remote-sdk/ecadlabs-beacon-transport-walletconnect-4.9.0-ecad.tgz",
+    "@ecadlabs/beacon-types": "file:.remote-sdk/ecadlabs-beacon-types-4.9.0-ecad.tgz",
+    "@ecadlabs/beacon-ui": "file:.remote-sdk/ecadlabs-beacon-ui-4.9.0-ecad.tgz",
+    "@ecadlabs/beacon-utils": "file:.remote-sdk/ecadlabs-beacon-utils-4.9.0-ecad.tgz",
+    "@ecadlabs/beacon-wallet": "file:.remote-sdk/ecadlabs-beacon-wallet-4.9.0-ecad.tgz",
+    "@walletconnect/utils@2.18.0": {
+      "query-string": "10.0.0"
+    }
+  }
+}

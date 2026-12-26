@@ -169,6 +169,8 @@ test('the WalletConnect relay routes by topic, keeps a mailbox and can hold, rep
     relay.duplicates = 1
     await sender.call('irn_publish', { topic: 't', message: 'twice', ttl: 300, tag: 1100 })
     relay.duplicates = 0
+    // The publisher listens on the topic too, as both sides of a session do. It must not get its own messages back.
+    await sender.call('irn_subscribe', { topic: 't' })
     relay.hold()
     await sender.call('irn_publish', { topic: 't', message: 'a', ttl: 300, tag: 1100 })
     await sender.call('irn_publish', { topic: 't', message: 'b', ttl: 300, tag: 1100 })
@@ -177,6 +179,7 @@ test('the WalletConnect relay routes by topic, keeps a mailbox and can hold, rep
     relay.release('reversed')
     await settle()
     assert.deepEqual(receiver.delivered().slice(-2), ['b', 'a'])
+    assert.deepEqual(sender.delivered(), [], 'release() echoed held messages to their publisher')
     assert.equal((await receiver.call('irn_unknown', {})).error.code, -32601)
     assert.deepEqual((await sender.call('irn_batchFetchMessages', { topics: ['other'] })).result.messages.map((message: { message: string }) => message.message), ['elsewhere'])
     assert.equal(relay.connections(), 2)

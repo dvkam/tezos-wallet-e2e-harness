@@ -1,0 +1,23 @@
+{
+  "name": "beacon-suite-stable",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Beacon packages of the stable lane, as installed for e2e/beacon.",
+  "dependencies": {
+    "@ecadlabs/beacon-core": "4.8.5-ecad",
+    "@ecadlabs/beacon-dapp": "4.8.5-ecad",
+    "@ecadlabs/beacon-transport-matrix": "4.8.5-ecad",
+    "@ecadlabs/beacon-transport-postmessage": "4.8.5-ecad",
+    "@ecadlabs/beacon-transport-walletconnect": "4.8.5-ecad",
+    "@ecadlabs/beacon-types": "4.8.5-ecad",
+    "@ecadlabs/beacon-ui": "4.8.5-ecad",
+    "@ecadlabs/beacon-utils": "4.8.5-ecad",
+    "@ecadlabs/beacon-wallet": "4.8.5-ecad",
+    "fake-indexeddb": "6.2.5"
+  },
+  "overrides": {
+    "@walletconnect/utils@2.18.0": {
+      "query-string": "10.0.0"
+    }
+  }
+}

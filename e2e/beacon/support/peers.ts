@@ -22,6 +22,12 @@ export type PeerRole = 'dapp' | 'wallet' | 'walletconnect'
 export type Peer = {
   role: PeerRole
   events: PeerEvent[]
+  /** Uncaught errors and unhandled rejections the process reported. */
+  uncaught: string[]
+  /** Connections to other machines that the process tried and was refused. */
+  refused: { host: string; port?: number }[]
+  /** How the process ended when nobody stopped it, for example "exited with code 1". Undefined while it runs and after kill(). */
+  died(): string | undefined
   /** Index of the next event: pass it as `since` to ignore what already happened. */
   mark(): number
   command(command: string, args?: Record<string, unknown>, timeoutMs?: number): Promise<any>
@@ -39,6 +45,8 @@ export async function spawnPeer(options: {
   storageFile: string
   config: Record<string, unknown>
   caPath?: string
+  /** Receives the way to stop the process as soon as it exists. It loads the SDK before it reports ready, and may never get there. */
+  onFork?: (kill: () => Promise<void>) => void
 }): Promise<Peer> {
   const child: ChildProcess = fork(peerScript, [options.role, options.laneDirectory, options.storageFile, JSON.stringify(options.config)], {
     env: { ...process.env, ...(options.caPath ? { NODE_EXTRA_CA_CERTS: options.caPath } : {}), NODE_NO_WARNINGS: '1' },
@@ -53,19 +61,25 @@ export async function spawnPeer(options: {
   child.stderr?.on('data', keep)
   const started = Date.now()
   const events: PeerEvent[] = []
+  const uncaught: string[] = []
+  const refused: { host: string; port?: number }[] = []
   const results = new Map<number, { resolve: (value: any) => void; reject: (error: Error) => void; command: string }>()
   const operations = new Map<number, (outcome: Outcome) => void>()
   const finished = new Map<number, Outcome>()
   const watchers = new Set<() => void>()
   let nextId = 1
   let exited = false
+  let stopping = false
+  let death: string | undefined
   let ready: () => void = () => undefined
   let failed: (error: Error) => void = () => undefined
   const isReady = new Promise<void>((resolve, reject) => { ready = resolve; failed = reject })
 
   child.on('message', (raw: unknown) => {
-    const message = raw as { type: string; id?: number; result?: unknown; error?: PeerError; name?: string; data?: unknown; operation?: number }
+    const message = raw as { type: string; id?: number; result?: unknown; error?: PeerError; name?: string; data?: unknown; operation?: number; text?: string; host?: string; port?: number }
     if (message.type === 'ready') ready()
+    else if (message.type === 'uncaught' && message.text) uncaught.push(message.text)
+    else if (message.type === 'refused' && message.host) refused.push({ host: message.host, ...(message.port === undefined || message.port === null ? {} : { port: message.port }) })
     else if (message.type === 'result' && message.id !== undefined) {
       const pending = results.get(message.id)
       results.delete(message.id)
@@ -81,13 +95,23 @@ export async function spawnPeer(options: {
       else finished.set(message.operation, outcome)
     }
   })
-  child.on('exit', code => {
+  child.on('exit', (code, signal) => {
     exited = true
+    if (!stopping) death = signal ? 'was ended by ' + signal : 'exited with code ' + code
     const error = new Error('Peer exited with code ' + code + ': ' + output.join('').slice(-2000))
     failed(error)
     for (const pending of results.values()) pending.reject(error)
     results.clear()
   })
+  const kill = async () => {
+    if (exited) return
+    stopping = true
+    await new Promise<void>(resolve => {
+      child.once('exit', () => resolve())
+      child.kill('SIGKILL')
+    })
+  }
+  options.onFork?.(kill)
   await isReady
 
   const command = (name: string, args: Record<string, unknown> = {}, timeoutMs = 60_000) =>
@@ -109,6 +133,9 @@ export async function spawnPeer(options: {
   return {
     role: options.role,
     events,
+    uncaught,
+    refused,
+    died: () => death,
     mark: () => events.length,
     command,
     call: (method, ...args) => command('call', { method, args }),
@@ -141,13 +168,7 @@ export async function spawnPeer(options: {
       })
     },
     count: (name, where, since = 0) => events.slice(since).filter(event => event.name === name && (!where || where(event.data))).length,
-    async kill() {
-      if (exited) return
-      await new Promise<void>(resolve => {
-        child.once('exit', () => resolve())
-        child.kill('SIGKILL')
-      })
-    }
+    kill
   }
 }
 

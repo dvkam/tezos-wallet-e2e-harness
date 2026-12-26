@@ -1,0 +1,23 @@
+{
+  "name": "beacon-suite-candidate",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Beacon packages of the candidate lane, as installed for e2e/beacon.",
+  "dependencies": {
+    "@ecadlabs/beacon-core": "4.9.0-ecad",
+    "@ecadlabs/beacon-dapp": "4.9.0-ecad",
+    "@ecadlabs/beacon-transport-matrix": "4.9.0-ecad",
+    "@ecadlabs/beacon-transport-postmessage": "4.9.0-ecad",
+    "@ecadlabs/beacon-transport-walletconnect": "4.9.0-ecad",
+    "@ecadlabs/beacon-types": "4.9.0-ecad",
+    "@ecadlabs/beacon-ui": "4.9.0-ecad",
+    "@ecadlabs/beacon-utils": "4.9.0-ecad",
+    "@ecadlabs/beacon-wallet": "4.9.0-ecad",
+    "fake-indexeddb": "6.2.5"
+  },
+  "overrides": {
+    "@walletconnect/utils@2.18.0": {
+      "query-string": "10.0.0"
+    }
+  }
+}

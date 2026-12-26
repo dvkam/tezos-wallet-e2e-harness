@@ -1,12 +1,19 @@
 // Keeps a test process on local infrastructure: TCP connections to anything but loopback are
 // refused and recorded. The record shows which public hosts the SDK tried to reach.
+//
+// It covers TCP opened in this thread of this process: net, tls, http, https, http2, fetch and
+// WebSocket all end in net.Socket.connect. It does not cover UDP, a dns.Resolver with its own
+// server, a child process, a worker thread, or a connection to the name "localhost" made with a
+// custom lookup function. Install one guard per process: restore() puts back the function that
+// was there when this guard was installed, which would also remove a guard installed later.
 import net from 'node:net'
 
 const loopback = new Set(['127.0.0.1', '::1', 'localhost', '[::1]'])
 
 export type BlockedConnection = { host: string; port: number | undefined }
 
-export function installNetGuard(allow: readonly string[] = []) {
+/** `onBlocked` is told of each refused connection as it happens. */
+export function installNetGuard(allow: readonly string[] = [], onBlocked?: (connection: BlockedConnection) => void) {
   const blocked: BlockedConnection[] = []
   const allowed = new Set([...loopback, ...allow])
   const original = net.Socket.prototype.connect
@@ -27,6 +34,7 @@ export function installNetGuard(allow: readonly string[] = []) {
     }
     if (allowed.has(host)) return Reflect.apply(original, this, args) as net.Socket
     blocked.push({ host, port })
+    onBlocked?.({ host, port })
     const error = Object.assign(new Error('connect ECONNREFUSED ' + host + ' (blocked: tests use local infrastructure only)'), {
       code: 'ECONNREFUSED', syscall: 'connect', address: host, port
     })

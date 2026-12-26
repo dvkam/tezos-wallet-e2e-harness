@@ -5,6 +5,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import path from 'node:path'
 import { installNetGuard } from './net-guard.ts'
+import { describeUncaught } from './uncaught.ts'
 
 type PeerConfig = {
   name: string
@@ -23,8 +24,9 @@ if ((role !== 'dapp' && role !== 'wallet' && role !== 'walletconnect') || !laneD
   throw new Error('Usage: peer.ts dapp|wallet|walletconnect <lane directory> <storage file> <config json>')
 }
 const config = JSON.parse(configText) as PeerConfig
-const guard = installNetGuard()
 const send = (message: Record<string, unknown>) => { if (process.connected) process.send!(message) }
+// The parent hears of every refused connection at once, so the record survives the end of this process.
+const guard = installNetGuard([], connection => send({ type: 'refused', host: connection.host, port: connection.port }))
 
 const store = new Map<string, string>(existsSync(storageFile) ? JSON.parse(readFileSync(storageFile, 'utf8')) as [string, string][] : [])
 const persist = () => writeFileSync(storageFile, JSON.stringify([...store]))
@@ -57,6 +59,7 @@ Object.assign(page, {
 Object.assign(globalThis, { localStorage, window: page })
 
 const consoleLines: string[] = []
+const uncaught: string[] = []
 for (const method of ['log', 'info', 'debug', 'warn', 'error', 'group', 'groupCollapsed', 'groupEnd', 'time', 'timeEnd', 'timeLog'] as const) {
   const original = (console as unknown as Record<string, (...args: unknown[]) => void>)[method]!.bind(console);
   (console as unknown as Record<string, unknown>)[method] = (...args: unknown[]) => {
@@ -148,6 +151,7 @@ async function startDApp() {
   })
 }
 const pairingSources: Record<string, (() => Promise<string>) | undefined> = {}
+const received = new Map<string, Record<string, unknown>>()
 
 async function startWallet() {
   const { WalletClient } = require('@ecadlabs/beacon-wallet')
@@ -159,6 +163,7 @@ async function startWallet() {
   })
   await client.init()
   await client.connect(async (message: Record<string, unknown>, context: unknown) => {
+    received.set(String(message.id), message)
     send({ type: 'event', name: 'request', data: { message: plain(message), context: plain(context) } })
     if (config.respond !== 'manual') {
       const response = defaultResponse(message)
@@ -295,6 +300,19 @@ const handlers: Record<string, (args: Record<string, unknown>) => Promise<unknow
     await client.respond(message)
     return null
   },
+  /** Wallet: answer requests itself (auto) or leave them to respond and approve (manual). */
+  async setRespond({ mode }) {
+    config.respond = mode === 'manual' ? 'manual' : 'auto'
+    return null
+  },
+  /** Wallet: approve a request it was shown earlier, as the auto mode would have. */
+  async approve({ id }) {
+    const message = received.get(String(id))
+    const response = message && defaultResponse(message)
+    if (!response) throw new Error('No request with ID ' + String(id) + ' can be approved')
+    await client.respond(response)
+    return null
+  },
   async windowEvent({ type, count }) {
     for (let index = 0; index < Number(count ?? 1); index++) page.dispatchEvent(new Event(String(type)))
     return null
@@ -308,7 +326,7 @@ const handlers: Record<string, (args: Record<string, unknown>) => Promise<unknow
     return null
   },
   async diagnostics() {
-    return { blocked: guard.blocked, log: logLines.slice(-400), console: consoleLines.slice(-200) }
+    return { blocked: guard.blocked, uncaught, log: logLines.slice(-400), console: consoleLines.slice(-200) }
   },
   async logMatches({ pattern }) {
     const expression = new RegExp(String(pattern))
@@ -326,7 +344,9 @@ process.on('message', async (raw: unknown) => {
     send({ type: 'result', id, error: describeError(error) })
   }
 })
-process.on('unhandledRejection', reason => { consoleLines.push('unhandledRejection: ' + text(reason).slice(0, 2000)) })
-process.on('uncaughtException', error => { consoleLines.push('uncaughtException: ' + text(error).slice(0, 2000)) })
+// Keep the process alive, as a page stays alive, but tell the parent: the runner reports each as a finding.
+const reportUncaught = (line: string) => { uncaught.push(line); send({ type: 'uncaught', text: line }) }
+process.on('unhandledRejection', reason => reportUncaught(describeUncaught('unhandled rejection', reason)))
+process.on('uncaughtException', error => reportUncaught(describeUncaught('uncaught exception', error)))
 process.on('disconnect', () => process.exit(0))
 send({ type: 'ready' })
