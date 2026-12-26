@@ -125,7 +125,10 @@ export const estimationCases: ChainCase[] = [
         } catch (error) {
           observed[label] = describeError(error)
         }
-        filterRequests += proxy.count(entry => entry.path === '/chains/main/mempool/filter')
+        const requests = proxy.count(entry => entry.path === '/chains/main/mempool/filter')
+        // A lane that does not read the filter says so in the observation below. One that reads it must have got the rewritten one.
+        if (requests > 0) context.equal(label + ': the proxy rewrote every mempool filter Taquito read', proxy.applied(label), requests)
+        filterRequests += requests
         await proxy.close()
       }
       context.equal('an untouched filter gives the estimate of a direct connection', observed.unchanged,

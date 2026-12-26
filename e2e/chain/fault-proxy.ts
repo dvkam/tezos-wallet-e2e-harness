@@ -13,7 +13,9 @@ export type FaultAction =
   | { kind: 'redirect'; status: 301 | 302 | 307 | 308 }
   | { kind: 'rewrite'; transform: (body: unknown) => unknown }
 export type FaultRule = { name: string; match: (request: ProxyRequest) => boolean; times: number; action: FaultAction }
-export type ProxyLogEntry = { method: string; path: string; shape: string; outcome: string; status: number; forwarded: boolean }
+// `at` is when the request arrived at the proxy, in milliseconds since the proxy started. It is
+// taken from the proxy's own clock, so it can time what the SDK does between two requests.
+export type ProxyLogEntry = { method: string; path: string; shape: string; outcome: string; status: number; forwarded: boolean; at: number }
 
 // Replaces run-specific path parts so two runs produce the same request shapes.
 export function pathShape(path: string) {
@@ -29,6 +31,9 @@ export async function startFaultProxy(upstream: string) {
   const target = new URL(upstream)
   const rules: FaultRule[] = []
   const log: ProxyLogEntry[] = []
+  // The name of a fault, once for every request it was applied to. Written when the fault is
+  // chosen, so a request that is still stalled counts too.
+  const appliedFaults: string[] = []
   let origin = ''
   const sockets = new Set<import('node:net').Socket>()
 
@@ -53,7 +58,10 @@ export async function startFaultProxy(upstream: string) {
     })
   }
 
+  const started = performance.now()
+
   async function handle(incoming: IncomingMessage, outgoing: ServerResponse) {
+    const at = Math.round(performance.now() - started)
     const chunks: Buffer[] = []
     for await (const chunk of incoming) chunks.push(chunk as Buffer)
     const body = Buffer.concat(chunks)
@@ -63,9 +71,9 @@ export async function startFaultProxy(upstream: string) {
     if (redirected) url = url.slice('/redirected'.length)
     const [path = '/', query = ''] = url.split('?')
     const record = (outcome: string, status: number, forwarded = false) =>
-      log.push({ method, path, shape: pathShape(path), outcome, status, forwarded })
+      log.push({ method, path, shape: pathShape(path), outcome, status, forwarded, at })
     const rule = redirected ? undefined : rules.find(candidate => candidate.times > 0 && candidate.match({ method, path, query }))
-    if (rule) rule.times--
+    if (rule) { rule.times--; appliedFaults.push(rule.name) }
     const action = rule?.action
     if (action?.kind === 'status') {
       record(rule!.name, action.status)
@@ -98,7 +106,7 @@ export async function startFaultProxy(upstream: string) {
 
   const server = createServer((incoming, outgoing) => {
     handle(incoming, outgoing).catch(error => {
-      log.push({ method: incoming.method ?? '', path: incoming.url ?? '', shape: '', outcome: 'proxy-error: ' + String(error), status: 502, forwarded: false })
+      log.push({ method: incoming.method ?? '', path: incoming.url ?? '', shape: '', outcome: 'proxy-error: ' + String(error), status: 502, forwarded: false, at: Math.round(performance.now() - started) })
       if (!outgoing.headersSent) outgoing.writeHead(502)
       outgoing.end()
     })
@@ -115,6 +123,8 @@ export async function startFaultProxy(upstream: string) {
       rules.push({ name, match, times, action })
     },
     clearFaults() { rules.length = 0 },
+    /** How many requests got a fault, or the fault of that name. A case checks this, so it cannot pass without its fault. */
+    applied(name?: string) { return appliedFaults.filter(item => name === undefined || item === name).length },
     // Refuses every request by closing the connection until `resume` is called.
     outage() {
       const rule: FaultRule = { name: 'outage', match: () => true, times: Number.MAX_SAFE_INTEGER, action: { kind: 'reset' } }

@@ -1,7 +1,7 @@
 import type { RpcClient } from '@taquito/rpc'
 import { contracts } from '../contracts.ts'
 import { describeError, outcome, withoutMessage } from '../errors.ts'
-import type { FaultAction, FaultProxy, ProxyRequest } from '../fault-proxy.ts'
+import { pathShape, type FaultAction, type FaultProxy, type ProxyRequest } from '../fault-proxy.ts'
 import type { CaseContext, ChainCase } from '../harness.ts'
 import { optionalExport } from '../sdk.ts'
 import { sendApplied, sinkInit, zeroSignature } from './shared.ts'
@@ -9,6 +9,7 @@ import { sendApplied, sinkInit, zeroSignature } from './shared.ts'
 const headerPath = '/chains/main/blocks/head/header'
 const simulationPath = '/chains/main/blocks/head/helpers/scripts/simulate_operation'
 const injectionPath = '/injection/operation'
+const tracePath = '/chains/main/blocks/head/helpers/scripts/trace_code'
 const isPath = (path: string, method?: string) => (request: ProxyRequest) => request.path === path && (!method || request.method === method)
 const protocolError = JSON.stringify([{ kind: 'temporary', id: 'proto.024-PsUshuai.contract.balance_too_low' }])
 const htmlError = '<html><body>500 Internal Server Error</body></html>'
@@ -22,11 +23,17 @@ function client(context: CaseContext, proxy: FaultProxy, timeout?: number, optio
 }
 
 // Runs one read against a proxy that answers the first `times` requests with `action`.
+// `arrivals` receives the proxy's own times, in milliseconds, of the requests for `path`.
 async function probe(context: CaseContext, action: FaultAction, times: number, call: (rpc: RpcClient) => Promise<unknown>,
-  path = headerPath, timeout?: number, options?: object) {
+  path = headerPath, timeout?: number, options?: object, arrivals?: number[]) {
   const proxy = await context.proxy()
   proxy.fault('fault', isPath(path), action, times)
   const result = await outcome(() => call(client(context, proxy, timeout, options)))
+  arrivals?.push(...proxy.log.filter(entry => entry.path === path).map(entry => entry.at))
+  // A probe without its fault is a plain request and proves nothing. The proxy counts the requests it faulted.
+  const applied = proxy.applied('fault')
+  context.check('the proxy applied the fault of the probe: ' + action.kind + ('status' in action ? ' ' + action.status : '') + ' on ' + pathShape(path) + ', ' + times + ' time' + (times === 1 ? '' : 's'),
+    applied >= 1 && applied <= times, { applied, times })
   const record = {
     result: !result.thrown ? 'ok' : result.class === 'HttpRequestFailed' ? withoutMessage(result) : result,
     requests: proxy.count(entry => entry.path === path || entry.path === '/redirected' + path),
@@ -63,7 +70,15 @@ export const rpcCases: ChainCase[] = [
         ({ kind: 'status', status: 429, body: '"slow down"', ...(retryAfter ? { headers: { 'retry-after': retryAfter } } : {}) })
       const body = await simulationBody(context)
       context.observation.getOnce = await probe(context, tooMany(), 1, header)
-      context.observation.getOnceRetryAfter1 = await probe(context, tooMany('1'), 1, header)
+      const arrivals: number[] = []
+      context.observation.getOnceRetryAfter1 = await probe(context, tooMany('1'), 1, header, headerPath, undefined, undefined, arrivals)
+      // The proxy's clock judges the wait: the first request got the 429, and any request after it
+      // must not arrive before the second the server asked for has passed. A lane that does not
+      // repeat the request has nothing to wait for.
+      const waits = arrivals.slice(1).map((at, index) => at - arrivals[index]!)
+      context.check('no request is repeated before the Retry-After of one second has passed, by the proxy\'s clock',
+        waits.every(wait => wait >= 1000), { requests: arrivals.length, waitsMs: waits })
+      context.evidence.retryAfter1WaitsMs = waits
       context.observation.getTwice = await probe(context, tooMany(), 2, header)
       context.observation.getRetryAfter120 = await probe(context, tooMany('120'), 1, header)
       context.observation.postOnce = await probe(context, tooMany(), 1, rpc => rpc.simulateOperation(body as never), simulationPath)
@@ -180,6 +195,7 @@ export const rpcCases: ChainCase[] = [
         await context.raw.waitForLevel(await context.raw.level() + 2)
         const used = await context.raw.counter(owner.address) - counter
         const received = await context.raw.balance(recipient.address) - before
+        context.equal(label + ': the proxy applied the fault to one injection request', proxy.applied('fault'), 1)
         context.check(label + ': the chain holds the transfer at most once', used <= 1n && received === used * 1_000_000n, { used, received })
         context.equal(label + ': Taquito reports success exactly when the chain holds the transfer',
           (result as { thrown: boolean }).thrown === false, used === 1n)
@@ -205,6 +221,7 @@ export const rpcCases: ChainCase[] = [
       context.check('node: trace_code returns a trace', expected.trace.length > 0)
       if (typeof traceCode !== 'function') {
         context.observation.supported = false
+        context.lacks('rpc.traceCode')
         return
       }
       const traced = await traceCode.call(rpc, good)
@@ -215,6 +232,10 @@ export const rpcCases: ChainCase[] = [
       context.observation.supported = true
       context.observation.failingScript = failed.thrown ? { class: failed.class, status: failed.status } : failed
       context.observation.runCodeStorageMatches = JSON.stringify((await rpc.runCode(good as never)).storage) === JSON.stringify(expected.storage)
+      // trace_code changes nothing on the chain, so a gateway error on it can be asked again.
+      // The proxy answers the first request with 503 and counts what follows.
+      context.observation.gatewayErrorOnce = await probe(context, { kind: 'status', status: 503, body: '"unavailable"' }, 1,
+        viaProxy => traceCode.call(viaProxy, good), tracePath)
     }
   },
   {

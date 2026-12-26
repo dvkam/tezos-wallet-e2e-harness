@@ -92,6 +92,11 @@ export async function originateSink(context: CaseContext, account: Account, tezo
 
 // The node's own simulation of one call, used to learn what a failing contract returns.
 export async function simulateCall(context: CaseContext, source: Account, destination: string, entrypoint: string, value: unknown) {
+  return resultOf(await simulateContent(context, source, destination, entrypoint, value))
+}
+
+// The same simulation with everything the node says about the call, internal operations included.
+export async function simulateContent(context: CaseContext, source: Account, destination: string, entrypoint: string, value: unknown) {
   const counter = (await context.raw.counter(source.address) + 1n).toString()
   const branch = await context.raw.get('/chains/main/blocks/head/hash') as string
   const answer = await context.raw.post('/chains/main/blocks/head/helpers/scripts/run_operation', {
@@ -105,7 +110,7 @@ export async function simulateCall(context: CaseContext, source: Account, destin
     },
     chain_id: await context.raw.chainId()
   }) as { contents: RawContent[] }
-  return resultOf(answer.contents[0])
+  return answer.contents[0]
 }
 
 // Runs an SDK call the node will not apply and checks that it left no trace on the chain.
@@ -118,10 +123,16 @@ export async function expectRejected(
   const start = await context.raw.level()
   let record: ErrorRecord | { thrown: false; onChain: unknown }
   try {
-    const sent = await send() as { hash?: string; opHash?: string }
+    const sent = await send() as { hash?: string; opHash?: string; status?: unknown }
     const hash = sent.hash ?? sent.opHash
     context.evidence[label + ' sent'] = hash ?? null
     const found = hash ? await context.raw.findOperation(hash, start, 20_000).catch(() => undefined) : undefined
+    // When the operation is in a block after all, the status Taquito shows the caller must be the
+    // one the node stores. Only the contract API has it at hand without waiting.
+    if (found && typeof sent.status === 'string') {
+      context.equal(label + ': Taquito reports the status the node stores', sent.status,
+        summarizeReceipt(found.operation).find(content => content.kind !== 'reveal')?.status)
+    }
     record = {
       thrown: false,
       onChain: found

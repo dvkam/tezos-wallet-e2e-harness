@@ -23,7 +23,7 @@ const selected = only
 if (!selected.length) throw new Error('No case matches ' + process.env.CHAIN_ONLY)
 
 const installed = installedSdk(versions.taquito)
-const { results, chain } = await runCases(selected, { runId, concurrency: Number(process.env.CHAIN_CONCURRENCY ?? 4) })
+const { results, chain } = await runCases(selected, { runId, lane, concurrency: Number(process.env.CHAIN_CONCURRENCY ?? 4) })
 writeFileSync(path.join(reportDirectory, 'chain.json'), JSON.stringify({
   schema: 1, lane, sandboxRun: runId, seed: chainSeed(), installed, chain,
   registered: chainCases.map(entry => entry.id),

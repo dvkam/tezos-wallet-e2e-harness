@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { createHash } from 'node:crypto'
+import { createECDH, createHash } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import blake from 'blakejs'
@@ -7,7 +7,7 @@ import bs58check from 'bs58check'
 import nacl from 'tweetnacl'
 import { sandboxChain } from '../../../src/sandbox-chain.ts'
 import { contracts } from '../contracts.ts'
-import { outcome } from '../errors.ts'
+import { describeError, outcome } from '../errors.ts'
 import type { CaseContext, ChainCase } from '../harness.ts'
 import { base58Decode, base58Encode, deterministicSecretKey, seededRandom, type Base58Prefix, type SeededRandom } from '../keys.ts'
 import { RawRpcError } from '../raw-rpc.ts'
@@ -45,12 +45,29 @@ function untyped(random: SeededRandom, depth: number): Micheline {
   return { prim, ...(args.length ? { args } : {}), ...(annots ? { annots } : {}) }
 }
 
-const leafTypes = ['int', 'nat', 'string', 'bytes', 'bool', 'unit', 'mutez', 'timestamp', 'address', 'key_hash'] as const
-function typed(random: SeededRandom, depth: number): [Micheline, Micheline] {
+const leafTypes = ['int', 'nat', 'string', 'bytes', 'bool', 'unit', 'mutez', 'timestamp', 'address', 'key_hash', 'key', 'signature', 'chain_id'] as const
+// Public keys for the seeded values, made without Taquito: Ed25519 with tweetnacl, the two ECDSA
+// curves with Node's own crypto. BLS keys and tz4 addresses are not among the seeded values,
+// because 25.1.1 cannot pack them and every lane must get the same inputs. offline.pack-edge
+// packs a key of every curve and a tz4 address, and records what each lane does with them.
+function publicKeyPool() {
+  const secret = (label: string) => createHash('sha256').update('offline.pack-vs-node/' + label).digest()
+  const keys: string[] = []
+  for (let index = 0; index < 4; index++) {
+    keys.push(base58Encode('edpk', nacl.sign.keyPair.fromSeed(secret('ed25519/' + index)).publicKey))
+    for (const [curve, prefix] of [['secp256k1', 'sppk'], ['prime256v1', 'p2pk']] as const) {
+      const pair = createECDH(curve)
+      pair.setPrivateKey(secret(curve + '/' + index))
+      keys.push(base58Encode(prefix, pair.getPublicKey(null, 'compressed')))
+    }
+  }
+  return keys
+}
+function typed(random: SeededRandom, depth: number, keys: readonly string[]): [Micheline, Micheline] {
   const choice = random.int(depth <= 0 ? leafTypes.length : leafTypes.length + 6)
   if (choice >= leafTypes.length) {
-    const [leftType, left] = typed(random, depth - 1)
-    const [rightType, right] = typed(random, depth - 1)
+    const [leftType, left] = typed(random, depth - 1, keys)
+    const [rightType, right] = typed(random, depth - 1, keys)
     switch (choice - leafTypes.length) {
       case 0: return [{ prim: 'pair', args: [leftType, rightType] }, { prim: 'Pair', args: [left, right] }]
       case 1: return [{ prim: 'option', args: [leftType] }, random.int(2) ? { prim: 'Some', args: [left] } : { prim: 'None' }]
@@ -79,7 +96,17 @@ function typed(random: SeededRandom, depth: number): [Micheline, Micheline] {
     case 'timestamp': return [{ prim: type }, random.int(2)
       ? { int: String(random.int(2_000_000_000)) }
       : { string: new Date(random.int(2_000_000_000) * 1000).toISOString().replace('.000Z', 'Z') }]
-    case 'address': return [{ prim: type }, { string: address(random, ['tz1', 'tz2', 'tz3', 'KT1']) }]
+    case 'address': {
+      const value = address(random, ['tz1', 'tz2', 'tz3', 'KT1'])
+      // One contract address in three names an entrypoint. The name never spells `default`, which the node drops.
+      const entrypoint = value.startsWith('KT1') && random.int(3) === 0
+        ? '%e' + Array.from({ length: random.int(9) }, () => 'abcdefghijklmnopqrstuvwxyz0123456789_'[random.int(37)]).join('') : ''
+      return [{ prim: type }, { string: value + entrypoint }]
+    }
+    case 'key': return [{ prim: type }, { string: random.pick(keys) }]
+    // The node reads any 64 bytes as a signature. Whether a key made them is not part of the type.
+    case 'signature': return [{ prim: type }, { string: base58Encode(random.pick(['edsig', 'spsig', 'p2sig', 'sig']), random.bytes(64)) }]
+    case 'chain_id': return [{ prim: type }, { string: base58Encode('Net', random.bytes(4)) }]
     default: return [{ prim: type }, { string: address(random, ['tz1', 'tz2', 'tz3']) }]
   }
 }
@@ -256,7 +283,7 @@ export const offlineCases: ChainCase[] = [
   },
   {
     id: 'offline.pack-vs-node',
-    title: 'Seeded random typed values: local pack against the node, then unpack and pack again',
+    title: 'Seeded random typed values, with keys, signatures, chain ids and addresses of every kind: local pack against the node, then unpack and pack again',
     async run(context) {
       const seed = chainSeed()
       const random = seededRandom(seed ^ 0x5eed)
@@ -264,12 +291,21 @@ export const offlineCases: ChainCase[] = [
       const count = 300
       const packed: string[] = []
       const mismatches: string[] = []
+      const keys = publicKeyPool()
       for (let index = 0; index < count; index++) {
-        const [type, data] = typed(random, 3)
-        const local = packDataBytes(data as never, type as never).bytes
-        packed.push(local)
+        const [type, data] = typed(random, 3, keys)
         const node = await nodeAnswer(() => context.raw.packData(data, type))
-        if (!node.ok || node.value !== local) { mismatches.push('pack differs at index ' + index + ': ' + JSON.stringify(type)); continue }
+        let local: string
+        try {
+          local = packDataBytes(data as never, type as never).bytes
+        } catch (error) {
+          // A value the node packs and Taquito refuses is a difference like any other, and the run goes on.
+          packed.push('throws')
+          mismatches.push('local pack throws ' + describeError(error).class + ' at index ' + index + ': ' + JSON.stringify(type) + ' ' + JSON.stringify(data).slice(0, 200))
+          continue
+        }
+        packed.push(local)
+        if (!node.ok || node.value !== local) { mismatches.push('pack differs at index ' + index + ': ' + JSON.stringify(type) + ' ' + JSON.stringify(data).slice(0, 200)); continue }
         const again = packDataBytes(unpackDataBytes({ bytes: local }, type as never) as never, type as never).bytes
         if (again !== local) mismatches.push('pack(unpack(bytes)) differs at index ' + index)
       }
@@ -281,7 +317,7 @@ export const offlineCases: ChainCase[] = [
   },
   {
     id: 'offline.pack-edge',
-    title: 'Constructors with the wrong number of arguments, lenient bytes literals and a large bytes value',
+    title: 'Constructors with the wrong number of arguments, lenient bytes literals, a large bytes value, and keys and tz4 addresses that not every release packs',
     async run(context) {
       const { packDataBytes, unpackDataBytes } = context.sdk.michelCodec
       const option = { prim: 'option', args: [{ prim: 'nat' }] }
@@ -308,6 +344,33 @@ export const offlineCases: ChainCase[] = [
         const entry = observed[label] as { local: unknown; node: unknown }
         context.equal(label + ': local pack equals the node', entry.local, entry.node)
       }
+      // Public keys of every curve. octez-client derives each from a fixed secret key, and the node packs it.
+      const keys: Record<string, unknown> = {}
+      for (const curve of ['ed25519', 'secp256k1', 'p256', 'bls'] as const) {
+        const alias = 'sdk-pack-' + curve
+        await context.octez('import', 'secret', 'key', alias, 'unencrypted:' + deterministicSecretKey('offline.pack-edge/key', curve), '--force')
+        const publicKey = /^Public Key: (\S+)$/m.exec(await context.octez('show', 'address', alias))?.[1] ?? ''
+        const local = await outcome(() => packDataBytes({ string: publicKey }, { prim: 'key' }).bytes, exact)
+        const node = await nodeAnswer(() => context.raw.packData({ string: publicKey }, { prim: 'key' }))
+        context.check('key ' + curve + ': the node packs the key octez-client derived', node.ok, { publicKey, node })
+        // A lane that cannot pack a curve says so in the observation. Bytes it does produce must be the node's.
+        if (!local.thrown) context.equal('key ' + curve + ': local pack equals the node', local.value, node.ok ? node.value : 'the node rejects it')
+        keys[curve] = local.thrown ? { class: local.class, message: local.message } : 'packed'
+        context.evidence['key ' + curve] = { publicKey, node: node.ok ? node.value : 'rejects' }
+      }
+      observed.keys = keys
+      // The hash of a BLS key, as an address and as a key hash.
+      const tz4 = base58Encode('tz4', new Uint8Array(20).fill(9))
+      const tz4Values: Record<string, unknown> = {}
+      for (const [label, type] of [['address', 'address'], ['keyHash', 'key_hash']] as const) {
+        const local = await outcome(() => packDataBytes({ string: tz4 }, { prim: type }).bytes, exact)
+        const node = await nodeAnswer(() => context.raw.packData({ string: tz4 }, { prim: type }))
+        context.check('tz4 ' + type + ': the node packs it', node.ok, { tz4, node })
+        if (!local.thrown) context.equal('tz4 ' + type + ': local pack equals the node', local.value, node.ok ? node.value : 'the node rejects it')
+        tz4Values[label] = local.thrown ? { class: local.class, message: local.message } : 'packed'
+        context.evidence['tz4 ' + type] = { tz4, node: node.ok ? node.value : 'rejects' }
+      }
+      observed.tz4 = tz4Values
       const large = 'ab'.repeat(150_000)
       const packedLarge = await outcome(() => packDataBytes({ bytes: large }, { prim: 'bytes' }).bytes, exact)
       observed.bytes150000 = packedLarge.thrown ? { class: packedLarge.class, message: packedLarge.message }
@@ -450,7 +513,7 @@ export const offlineCases: ChainCase[] = [
         context.check(name + ': emitting and parsing again gives the same JSON', again)
         observed[name] = { sameAsOctez: same, parsedDigest: digest([canonical(parsed)]) }
       }
-      for (const name of ['sink', 'ledger', 'tickets']) {
+      for (const name of ['sink', 'ledger', 'tickets', 'forwarder']) {
         context.equal(name + ': the parser output equals the JSON from octez-client', (observed[name] as { sameAsOctez: boolean }).sameAsOctez, true)
       }
       const data = new Parser().parseMichelineExpression('(Pair 1 (Some "a") { Elt 1 0xcafe ; Elt 2 0x })')
@@ -463,33 +526,46 @@ export const offlineCases: ChainCase[] = [
   },
   {
     id: 'offline.michelson-encoder',
-    title: 'Schema.Encode output typechecks on the node and decodes back',
+    title: 'Schema.Encode output typechecks on the node, is the value a person would write, and decodes back',
     async run(context) {
       const { Schema, MichelsonMap } = context.sdk.michelsonEncoder
       const { Parser } = context.sdk.michelCodec
       const owner = base58Encode('tz1', new Uint8Array(20).fill(5))
       const contract = base58Encode('KT1', new Uint8Array(20).fill(6))
-      const cases: [string, string, () => unknown][] = [
-        ['nat', 'nat', () => 5],
-        ['largeNat', 'nat', () => '123456789012345678901234567890'],
-        ['negativeInt', 'int', () => -42],
-        ['annotatedPair', '(pair (nat %amount) (string %memo) (bytes %payload))', () => ({ amount: 5, memo: 'hello', payload: 'cafe' })],
-        ['positionalPair', '(pair nat (pair string bool))', () => ({ 0: 1, 1: 'x', 2: true })],
-        ['optionSome', '(option (pair (nat %a) (nat %b)))', () => ({ a: 1, b: 2 })],
-        ['optionNone', '(option nat)', () => null],
-        ['unionLeft', '(or (nat %count) (string %label))', () => ({ count: 7 })],
-        ['unionRight', '(or (nat %count) (string %label))', () => ({ label: 'seven' })],
-        ['listOfPairs', '(list (pair (address %to) (mutez %amount)))', () => [{ to: owner, amount: 1 }, { to: contract, amount: 2000000 }]],
-        ['setSorted', '(set nat)', () => [30, 1, 200, 4]],
-        ['mapSorted', '(map string nat)', () => MichelsonMap.fromLiteral({ zebra: 1, apple: 2, mango: 3 })],
-        ['mapOfAddresses', '(map address nat)', () => MichelsonMap.fromLiteral({ [contract]: 1, [owner]: 2 })],
-        ['timestamp', 'timestamp', () => '2024-02-29T12:00:00Z'],
-        ['keyHash', 'key_hash', () => owner],
-        ['bytes', 'bytes', () => 'cafe00'],
-        ['unit', 'unit', () => [['unit']]],
+      // Each case: a type, the JavaScript value for the encoder, and the Michelson value a person would write for it.
+      // octez-client turns the written value and the type into JSON, so neither comes from Taquito.
+      const cases: [string, string, () => unknown, string][] = [
+        ['nat', 'nat', () => 5, '5'],
+        ['largeNat', 'nat', () => '123456789012345678901234567890', '123456789012345678901234567890'],
+        ['negativeInt', 'int', () => -42, '-42'],
+        ['annotatedPair', '(pair (nat %amount) (string %memo) (bytes %payload))', () => ({ amount: 5, memo: 'hello', payload: 'cafe' }), 'Pair 5 "hello" 0xcafe'],
+        ['positionalPair', '(pair nat (pair string bool))', () => ({ 0: 1, 1: 'x', 2: true }), 'Pair 1 "x" True'],
+        ['optionSome', '(option (pair (nat %a) (nat %b)))', () => ({ a: 1, b: 2 }), 'Some (Pair 1 2)'],
+        ['optionNone', '(option nat)', () => null, 'None'],
+        ['unionLeft', '(or (nat %count) (string %label))', () => ({ count: 7 }), 'Left 7'],
+        ['unionRight', '(or (nat %count) (string %label))', () => ({ label: 'seven' }), 'Right "seven"'],
+        ['listOfPairs', '(list (pair (address %to) (mutez %amount)))', () => [{ to: owner, amount: 1 }, { to: contract, amount: 2000000 }],
+          '{ Pair "' + owner + '" 1 ; Pair "' + contract + '" 2000000 }'],
+        ['setSorted', '(set nat)', () => [30, 1, 200, 4], '{ 1 ; 4 ; 30 ; 200 }'],
+        ['mapSorted', '(map string nat)', () => MichelsonMap.fromLiteral({ zebra: 1, apple: 2, mango: 3 }), '{ Elt "apple" 2 ; Elt "mango" 3 ; Elt "zebra" 1 }'],
+        ['mapOfAddresses', '(map address nat)', () => MichelsonMap.fromLiteral({ [contract]: 1, [owner]: 2 }),
+          '{ Elt "' + owner + '" 2 ; Elt "' + contract + '" 1 }'],
+        ['timestamp', 'timestamp', () => '2024-02-29T12:00:00Z', '"2024-02-29T12:00:00Z"'],
+        ['keyHash', 'key_hash', () => owner, '"' + owner + '"'],
+        ['bytes', 'bytes', () => 'cafe00', '0xcafe00'],
+        ['unit', 'unit', () => [['unit']], 'Unit'],
         ['nested', '(pair (map %ledger address (pair (nat %balance) (set %operators address))) (option %admin address))',
-          () => ({ ledger: MichelsonMap.fromLiteral({ [owner]: { balance: 9, operators: [contract, owner] } }), admin: owner })]
+          () => ({ ledger: MichelsonMap.fromLiteral({ [owner]: { balance: 9, operators: [contract, owner] } }), admin: owner }),
+          'Pair { Elt "' + owner + '" (Pair 9 { "' + owner + '" ; "' + contract + '" }) } (Some "' + owner + '")']
       ]
+      const withoutParentheses = (text: string) => text.startsWith('(') ? text.slice(1, -1) : text
+      const converted = await context.octez('convert', 'data',
+        '{ ' + cases.map(([, typeText, , written]) => '{ ' + written + ' ; ' + withoutParentheses(typeText) + ' }').join(' ; ') + ' }', 'from', 'michelson', 'to', 'json')
+      const written = JSON.parse(converted.slice(converted.indexOf('['))) as [unknown, unknown][]
+      context.equal('octez-client converted every written value and type', written.length, cases.length)
+      // The node's readable form of a value. Two values that mean the same have the same form.
+      const normalized = (data: unknown, type: unknown) => nodeAnswer(() =>
+        context.raw.post('/chains/main/blocks/head/helpers/scripts/normalize_data', { data, type, unparsing_mode: 'Readable' }))
       const readable = (value: unknown): unknown => JSON.parse(JSON.stringify(value, (_key, item) => {
         if (typeof item === 'symbol') return item.toString()
         if (item && typeof item === 'object' && typeof (item as { toFixed?: unknown }).toFixed === 'function') return (item as { toFixed(): string }).toFixed()
@@ -500,13 +576,20 @@ export const offlineCases: ChainCase[] = [
       }))
       const encoded: string[] = []
       const decoded: Record<string, unknown> = {}
-      for (const [label, typeText, value] of cases) {
+      for (const [index, [label, typeText, value]] of cases.entries()) {
         const type = new Parser().parseMichelineExpression(typeText)
         const schema = new Schema(type as never)
         const data = schema.Encode(value())
         encoded.push(label + ' ' + canonical(data))
         const check = await nodeAnswer(() => context.raw.post('/chains/main/blocks/head/helpers/scripts/typecheck_data', { data, type, gas: '1000000' }))
         context.check(label + ': the node typechecks the encoded value', check.ok, data)
+        // A value of the right type can still be the wrong value, such as a list in reverse order.
+        const [writtenData, writtenType] = written[index] ?? []
+        const wanted = await normalized(writtenData, writtenType)
+        const got = await normalized(data, writtenType)
+        context.check(label + ': the node reads the written value', wanted.ok, writtenData)
+        context.equal(label + ': the node reads the encoded value as the written value',
+          got.ok ? canonical(got.value) : 'the node rejects the encoded value', wanted.ok ? canonical(wanted.value) : 'the node rejects the written value')
         decoded[label] = readable(schema.Execute(data))
       }
       context.observation.encodedDigest = digest(encoded)

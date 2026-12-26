@@ -59,3 +59,12 @@ export async function outcome<T>(action: () => Promise<T> | T, options: { exactM
   try { return { thrown: false, value: await action() } }
   catch (error) { return describeError(error, options) }
 }
+
+// Thrown by a case that could not bring about what it is about, for example two sends inside one
+// block interval on a slow machine. The case then says nothing about the SDK: the lane does not
+// pass, and the differential reports the case as not run and not as a difference between lanes.
+export class PreconditionNotMet extends Error {
+  override name = 'PreconditionNotMet'
+}
+// How the error of such a case starts in the evidence.
+export const preconditionPrefix = 'PreconditionNotMet: '

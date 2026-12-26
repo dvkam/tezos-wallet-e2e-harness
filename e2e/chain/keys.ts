@@ -24,14 +24,16 @@ export const base58Prefixes = {
   spsig: [13, 115, 101, 19, 63],
   p2sig: [54, 240, 44, 52],
   sig: [4, 130, 43],
-  expr: [13, 44, 64, 27]
+  BLsig: [40, 171, 64, 207],
+  expr: [13, 44, 64, 27],
+  Net: [87, 82, 0]
 } as const
 export type Base58Prefix = keyof typeof base58Prefixes
 
 // Payload length in bytes for each prefix.
 export const base58PayloadLength: Record<Base58Prefix, number> = {
   edsk: 32, spsk: 32, p2sk: 32, BLsk: 32, edpk: 32, sppk: 33, p2pk: 33, BLpk: 48,
-  tz1: 20, tz2: 20, tz3: 20, tz4: 20, KT1: 20, edsig: 64, spsig: 64, p2sig: 64, sig: 64, expr: 32
+  tz1: 20, tz2: 20, tz3: 20, tz4: 20, KT1: 20, edsig: 64, spsig: 64, p2sig: 64, sig: 64, BLsig: 96, expr: 32, Net: 4
 }
 
 export function base58Encode(prefix: Base58Prefix, payload: Uint8Array) {
@@ -45,6 +47,15 @@ export function base58Decode(prefix: Base58Prefix, value: string): Uint8Array | 
   const expected = base58Prefixes[prefix]
   if (decoded.length !== expected.length + base58PayloadLength[prefix]) return undefined
   if (!expected.every((byte, index) => decoded[index] === byte)) return undefined
+  return decoded.subarray(expected.length)
+}
+
+// The bytes behind the prefix, whatever their number. For a value whose length is itself in question.
+export function base58Payload(prefix: Base58Prefix, value: string): Uint8Array | undefined {
+  let decoded: Uint8Array
+  try { decoded = bs58check.decode(value) } catch { return undefined }
+  const expected = base58Prefixes[prefix]
+  if (decoded.length <= expected.length || !expected.every((byte, index) => decoded[index] === byte)) return undefined
   return decoded.subarray(expected.length)
 }
 
