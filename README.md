@@ -227,5 +227,6 @@ It installs the lane, builds it, measures the three routes and writes `wire.json
 - [Temple default picker](docs/temple-picker.md) covers Chrome Web Store and unpacked picker runs.
 - [Temple request types](docs/request-types.md) covers RAW sign, forged-genesis OPERATION sign, and rejected operation checks.
 - [Bounded Shadownet transfer](docs/bounded-shadownet-transfer.md) covers local controls, live transfer opt-in, and read-only reconciliation.
+- [Taquito risk map](docs/taquito-risk-map.md) lists the changes between `v25.2.0` and `d2cba65d` and the case that covers each.
 - [Kukai notes](docs/kukai.md) covers source build reproducibility, pinned lifecycle findings, hosted checks, and the local Tezbox variant.
 - [Desktop wallet notes](docs/desktop-wallets.md) covers the Maroni and Amami pins, UI profiles, pairing, rejection behaviour, and findings.
