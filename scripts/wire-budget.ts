@@ -15,7 +15,7 @@ export type WireRoute =
   | { path: string; status: 'no-budget'; measuredBytes: number }
   | { path: string; status: 'not-measured'; recordedBytes: number; budgetBytes: number }
   | {
-    path: string; status: 'within-budget' | 'over-budget'
+    path: string; status: 'within-budget' | 'over-budget' | 'far-below'
     recordedBytes: number; measuredBytes: number; deltaBytes: number; deltaPercent: number; budgetBytes: number; headroomBytes: number
     // How this lane's load compares with the recorded stable lane. Information only: each lane has its own budget.
     againstStable?: { recordedBytes: number; deltaBytes: number; deltaPercent: number }
@@ -24,6 +24,8 @@ export type WireRoute =
 const record = (value: unknown): Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : {}
 const bytes = (value: unknown) => typeof value === 'number' && Number.isInteger(value) && value >= 0
+// A load this much smaller than its record either misses something or has outgrown its budget. Both need a look.
+const farBelowPercent = 10
 const percent = (delta: number, base: number) => base ? Math.round(delta / base * 10_000) / 100 : 0
 
 export function parseWireBudget(input: unknown): WireBudget {
@@ -87,9 +89,12 @@ export function compareWireBudget(budget: WireBudget, lane: string, measurement:
     const deltaBytes = measuredBytes - entry.recordedBytes
     const over = measuredBytes > entry.budgetBytes
     if (over) reasons.push(path + ' is ' + (measuredBytes - entry.budgetBytes) + ' bytes over its budget of ' + entry.budgetBytes)
+    const farBelow = deltaBytes < -entry.recordedBytes * farBelowPercent / 100
+    if (farBelow) reasons.push(path + ' is more than ' + farBelowPercent + '% below its recorded ' + entry.recordedBytes +
+      ' bytes. Check that the page loaded fully, then record a new budget')
     const stable = lane === 'stable' ? undefined : budget.lanes.stable?.routes[path]
     return {
-      path, status: over ? 'over-budget' : 'within-budget',
+      path, status: over ? 'over-budget' : farBelow ? 'far-below' : 'within-budget',
       recordedBytes: entry.recordedBytes, measuredBytes, deltaBytes, deltaPercent: percent(deltaBytes, entry.recordedBytes),
       budgetBytes: entry.budgetBytes, headroomBytes: entry.budgetBytes - measuredBytes,
       ...(stable ? { againstStable: {
@@ -102,6 +107,7 @@ export function compareWireBudget(budget: WireBudget, lane: string, measurement:
   const status = !recorded || has('no-budget') ? 'no-budget' as const
     : has('not-measured') ? 'not-measured' as const
     : has('over-budget') ? 'over-budget' as const
+    : has('far-below') ? 'far-below' as const
     : 'within-budget' as const
   return {
     lane, status, reasons, routes,
@@ -163,7 +169,7 @@ if (isMainModule()) {
       const harnessCommit = process.env.WIRE_HARNESS_COMMIT ?? ''
       if (!/^[a-f0-9]{40}$/.test(harnessCommit)) throw new Error('Set WIRE_HARNESS_COMMIT to the commit that produced the measurement')
       console.log(JSON.stringify({ [lane]: recordWireBudget(savedMeasurement(saved, lane), {
-        harnessCommit, recordedAt: new Date().toISOString().slice(0, 10), headroomPercent: extra === undefined ? 2 : Number(extra)
+        harnessCommit, recordedAt: new Date().toISOString().slice(0, 10), headroomPercent: extra === undefined ? 1 : Number(extra)
       }) }, null, 2))
     } else {
       throw new Error('Use: wire-budget.ts run <lane> <out.json> | check <lane> [measurement.json] | record <lane> <measurement.json> [headroom percent]')

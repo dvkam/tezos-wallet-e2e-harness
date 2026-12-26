@@ -353,9 +353,11 @@ export async function runWallet(argv: readonly string[]) {
         budgetError = error
       }
       try { report.wire = JSON.parse(await readFile(saved, 'utf8')) } catch (error) { budgetError ??= error }
-      if (budgetError) throw report.wire && report.wire.status !== 'within-budget'
-        ? new Error('Wire budget ' + report.wire.status.replace('-', ' ') + ': ' + report.wire.reasons.join('; '))
-        : budgetError
+      // The saved result decides, whatever the child's exit code was.
+      if (report.wire && report.wire.status !== 'within-budget') {
+        throw new Error('Wire budget ' + report.wire.status.replace('-', ' ') + ': ' + report.wire.reasons.join('; '))
+      }
+      if (budgetError) throw budgetError
       report.status = 'harness-checks-passed'
       report.stage = 'wire'
     } else if (isAdapter) {
@@ -574,7 +576,7 @@ export async function runWallet(argv: readonly string[]) {
     process.off('SIGINT', interrupt)
     process.off('SIGTERM', interrupt)
     // Name what blocks a clean pass here, so the operator need not open the report for it.
-    const verdict = report.lifecycle ?? report.sandbox ?? report.shadownet ?? report.boundedTransfer
+    const verdict = report.lifecycle ?? report.transfer ?? report.sandbox ?? report.shadownet ?? report.boundedTransfer
     for (const reason of report.status === 'workflow-passed' || !verdict || !('reasons' in verdict) ? [] : verdict.reasons) complain('  ' + reason)
     for (const line of report.summary ? describeSummary(report.summary) : []) say('  ' + line)
     say(report.status + ': ' + directory)

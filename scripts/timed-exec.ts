@@ -8,11 +8,12 @@ export class ChildTimeLimit extends Error {
   elapsedMs: number
   loadAverage: number
   cpus: number
-  constructor(command: string, limitMs: number, elapsedMs: number) {
+  constructor(command: string, limitMs: number, elapsedMs: number, stderr = '') {
     const loadAverage = Math.round((os.loadavg()[0] ?? 0) * 100) / 100
     const cpus = os.availableParallelism()
     super('"' + command + '" was stopped after ' + (elapsedMs / 1000).toFixed(1) + ' s at its ' + limitMs / 1000 +
-      ' s time limit. Host load average ' + loadAverage + ' on ' + cpus + ' CPUs. This is a time limit, not a verification result.')
+      ' s time limit. Host load average ' + loadAverage + ' on ' + cpus + ' CPUs. This is a time limit, not a verification result.' +
+      (stderr.trim() ? ' The command had printed: ' + stderr.trim().split('\n').at(-1)!.slice(0, 300) : ''))
     this.name = 'ChildTimeLimit'
     this.command = command
     this.limitMs = limitMs
@@ -32,7 +33,7 @@ export function execFileTimed(file: string, args: readonly string[], options: Ex
       if (!error) return resolve({ stdout, stderr })
       const elapsedMs = Math.round(performance.now() - started)
       const limit = error.killed && (error as NodeJS.ErrnoException).code !== 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' && elapsedMs >= options.timeout
-      reject(limit ? Object.assign(new ChildTimeLimit([file, ...args].join(' '), options.timeout, elapsedMs), { stdout, stderr }) : error)
+      reject(limit ? Object.assign(new ChildTimeLimit([file, ...args].join(' '), options.timeout, elapsedMs, stderr), { stdout, stderr }) : error)
     })
   })
 }

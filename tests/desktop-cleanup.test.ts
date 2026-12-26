@@ -33,8 +33,13 @@ test('stops nothing in a group without a wallet of this profile and names what i
     await assert.rejects(stopOwnedWallet(other.ledger), /ownership mismatch: node, sleep$/)
     assert.deepEqual([await alive(other.pid), await alive(other.helper)], [true, true])
     await assert.rejects(stopOwnedWallet({ ...other.ledger, processes: [{ pid: other.pid, startTicks: '1' }] }), /PID ownership changed/)
-    // The program is the pinned wallet's only if its path is the pinned one.
-    await assert.rejects(stopOwnedWallet({ ...other.ledger, profile: profile + '-of-another-run', binary: '/opt/wallet' }), /ownership mismatch/)
-    assert.deepEqual([await alive(other.pid), await alive(other.helper)], [true, true])
   } finally { kill(other.pid) }
+})
+
+test('stops nothing when a program other than the pinned wallet carries this profile argument', async () => {
+  const foreign = await start('--user-data-dir=' + path.join(profile, 'browser'))
+  try {
+    await assert.rejects(stopOwnedWallet({ ...foreign.ledger, binary: '/opt/wallet' }), /ownership mismatch: node, sleep$/)
+    assert.deepEqual([await alive(foreign.pid), await alive(foreign.helper)], [true, true])
+  } finally { kill(foreign.pid) }
 })

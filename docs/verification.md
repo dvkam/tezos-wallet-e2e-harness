@@ -149,13 +149,13 @@ RunLockHeld: Another real-wallet run holds the run lock: temple lifecycle --lane
 
 The lock file holds the run ID, target, lane, start time, report directory, PID and the kernel start time of the holder. A run that finds the lock of a dead process, or of a PID that now belongs to another process, takes it over and notes that in `run.log`. It does not take over while processes of the dead run are still alive. Every process the runner starts carries `WALLET_RUN_ID`, so a preview server that outlived its runner is found by that ID. A browser or a desktop wallet hides its environment and is found by its profile directory in the report. The new run then fails with `RunLockOrphaned` and names each survivor with its PID, command and age. `node scripts/run-mutex.ts` prints the holder and any such processes at any time. An unreadable lock is never taken over. Remove it by hand only if no wallet run is active. Each user of the machine has one lock. Set `WALLET_RUN_LOCK` to use another file, for example to share one between users.
 
-A run that ends while one of its processes is still running lists it in `survivingProcesses` in `result.json` and prints it.
+A run that ends while one of its processes is still running lists it in `survivingProcesses` in `result.json`, prints it and fails.
 
 Ports: the runner serves the built app on a free port. A Playwright run started without the runner now does the same. The Tezbox proxy and the published Tezbox RPC port are free ports too. One fixed port remains. The Kukai Tezbox variant has `http://127.0.0.1:18732` compiled into the wallet build, so that port is part of the variant's identity. The Maroni and Amami HTTPS proxy takes a free port too: the wallet is given a URL with no port and Chromium's resolver rule sends the host name to the proxy's port.
 
 ## Wire budget
 
-`fixtures/wire-budget.json` records, per lane and route, the first-load wire bytes measured when the budget was set (`recordedBytes`) and the most a later build may use (`budgetBytes`). `node scripts/run-temple.ts wire --lane <lane>` measures the lane's own build and compares. The report holds `wire` with one entry per route: recorded, measured, difference, budget, headroom and status. A route over its budget, a measured route without a budget, a budgeted route that was not measured and a lane without a budget all fail the run. The status is `harness-checks-passed` or `failed`. No wallet and no public service is involved, so the run takes no run lock.
+`fixtures/wire-budget.json` records, per lane and route, the first-load wire bytes measured when the budget was set (`recordedBytes`) and the most a later build may use (`budgetBytes`). `node scripts/run-temple.ts wire --lane <lane>` measures the lane's own build and compares. The report holds `wire` with one entry per route: recorded, measured, difference, budget, headroom and status. A route over its budget, a route more than 10 percent below its recorded bytes, a measured route without a budget, a budgeted route that was not measured and a lane without a budget all fail the run. The status is `harness-checks-passed` or `failed`. No wallet and no public service is involved, so the run takes no run lock.
 
 Two builds of the same lane on one machine differed by at most one byte, so the recorded budgets add 1 percent, rounded up to a kibibyte. Lanes other than `stable` also print their distance from the recorded `stable` lane. That line is information. Each lane is judged against its own budget.
 
@@ -166,7 +166,7 @@ WIRE_HARNESS_COMMIT=$(git rev-parse HEAD) node scripts/wire-budget.ts record can
 node scripts/wire-budget.ts check candidate reports/temple-wire-EXAMPLE/wire.json
 ```
 
-Both commands refuse a `wire.json` from another lane. A budget below its own recording is rejected. The `remote` lane has no budget yet.
+`record` adds 1 percent when no headroom is given. Both commands refuse a `wire.json` from another lane. A budget below its own recording is rejected. The `remote` lane has no budget yet.
 
 ## Exit codes and statuses
 

@@ -60,6 +60,17 @@ test('one byte over a budget fails and names the route', () => {
   assert.equal(describeWire(result)[0], 'Wire bytes, candidate lane: over budget')
 })
 
+test('a load far below its record fails, because part of the page may be missing', () => {
+  assert.equal(compareWireBudget(budget, 'candidate', measurement(342_000, 372_000, 371_000)).status, 'within-budget')
+  const result = compareWireBudget(budget, 'candidate', measurement(341_999, 372_000, 371_000))
+  assert.equal(result.status, 'far-below')
+  assert.deepEqual(result.routes.map(route => route.status), ['far-below', 'within-budget', 'within-budget'])
+  assert.deepEqual(result.reasons, ['/ is more than 10% below its recorded 380000 bytes. Check that the page loaded fully, then record a new budget'])
+  assert.ok(describeWire(result).includes(result.reasons[0]!))
+  assert.equal(compareWireBudget(budget, 'candidate', measurement(0, 0, 0)).status, 'far-below')
+  assert.equal(compareWireBudget(budget, 'candidate', measurement(0, 400_000, 0)).status, 'over-budget')
+})
+
 test('a saved run is only good for its own lane', () => {
   const saved = { lane: 'stable', status: 'within-budget', measurement: measurement(1, 2, 3) }
   assert.equal(savedMeasurement(saved, 'stable'), saved.measurement)
@@ -95,10 +106,10 @@ test('a lane or route without a recorded budget cannot pass, and neither can a m
   const unknown = compareWireBudget(budget, 'remote', measurement(1, 1, 1))
   assert.equal(unknown.status, 'no-budget')
   assert.deepEqual(unknown.reasons, ['No wire budget is recorded for the remote lane'])
-  const extra = compareWireBudget(budget, 'candidate', { scope: 'x', loads: [...measurement(1, 1, 1).loads, load('/requests.html', 5)] })
+  const extra = compareWireBudget(budget, 'candidate', { scope: 'x', loads: [...measurement(380_000, 372_000, 372_500).loads, load('/requests.html', 5)] })
   assert.equal(extra.status, 'no-budget')
   assert.deepEqual(extra.reasons, ['/requests.html was measured but has no budget'])
-  const missing = compareWireBudget(budget, 'candidate', { scope: 'x', loads: measurement(1, 1, 1).loads.slice(0, 2) })
+  const missing = compareWireBudget(budget, 'candidate', { scope: 'x', loads: measurement(380_000, 372_000, 372_500).loads.slice(0, 2) })
   assert.equal(missing.status, 'not-measured')
   assert.deepEqual(missing.reasons, ['/shadownet.html has a budget but was not measured'])
   assert.throws(() => compareWireBudget(budget, 'candidate', { loads: [{ path: '/', totalBytes: -1 }] }), /measurement/)
