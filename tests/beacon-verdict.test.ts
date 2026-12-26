@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  beaconExitCode, beaconVerdict, matchesOutcome, matchesProblems,
+  beaconExitCode, beaconVerdict, compareUncaught, matchesOutcome, matchesProblems,
   type BeaconCheckResult, type BeaconCheckSpec, type BeaconCheckStatus, type BeaconMutationResult, type BeaconOutcome
 } from '../scripts/beacon-verdict.ts'
 
@@ -38,6 +38,25 @@ test('a detail matches only the recorded problems, all of them, in order', () =>
   assert.equal(matchesOutcome({ status: 'not-applicable', detail: 'The export is gone' }, { status: 'not-applicable', detail: 'This version has no transport' }), false)
   assert.equal(matchesOutcome({ status: 'timeout', detail: 'The check did not finish within 240000 ms' }, { status: 'timeout', reason: 'This version works in quadratic time.' }), true)
   assert.equal(matchesOutcome({ status: 'error', detail: 'x' }, { status: 'timeout', reason: 'This version works in quadratic time.' }), false)
+})
+
+test('an uncaught error matches its record only in full', () => {
+  const line = 'Wallet: unhandled rejection: TypeError: fetch failed'
+  assert.deepEqual(compareUncaught([line], [line]), { unexpected: [], missing: [] })
+  assert.deepEqual(compareUncaught([line, line], [line]), { unexpected: [], missing: [] })
+  // A record is not a substring: a longer or shorter line is another error.
+  for (const other of [line + ' (from @ecadlabs/beacon-wallet/dist/cjs/client/WalletClient.js:1:2)', 'x ' + line, line.slice(0, -1), 'dApp: unhandled rejection: TypeError: fetch failed']) {
+    assert.deepEqual(compareUncaught([other], [line]), { unexpected: [other], missing: [line] }, other)
+  }
+  // A pattern is anchored at both ends, and its alternatives stay inside it.
+  const pattern = /Wallet: unhandled rejection: Error: gave up after \d+ ms|dApp: uncaught exception: RangeError: \d+/
+  assert.deepEqual(compareUncaught(['Wallet: unhandled rejection: Error: gave up after 5012 ms'], [pattern]), { unexpected: [], missing: [] })
+  assert.deepEqual(compareUncaught(['dApp: uncaught exception: RangeError: 7'], [pattern]), { unexpected: [], missing: [] })
+  for (const other of ['Wallet: unhandled rejection: Error: gave up after 5012 ms and more', 'again: Wallet: unhandled rejection: Error: gave up after 5012 ms', 'dApp: uncaught exception: RangeError: 7 (twice)']) {
+    assert.deepEqual(compareUncaught([other], [pattern]), { unexpected: [other], missing: [String(pattern)] }, other)
+  }
+  assert.deepEqual(compareUncaught([], [line]), { unexpected: [], missing: [line] })
+  assert.deepEqual(compareUncaught([line], []), { unexpected: [line], missing: [] })
 })
 
 test('the remote lane passes only with every check passing and every mutant killed for its reason', () => {
@@ -295,7 +314,7 @@ test('a regression outranks failed controls, and incomplete outranks both', () =
 test('only a run that came out as recorded exits 0', () => {
   assert.equal(beaconExitCode('beacon-checks-as-expected'), 0)
   assert.equal(beaconExitCode('beacon-known-failures'), 0)
-  for (const status of ['beacon-regression', 'beacon-controls-failed', 'beacon-expectation-drift', 'beacon-incomplete', 'interrupted', 'failed', 'running', '', 'beacon-interop-passed']) {
+  for (const status of ['beacon-regression', 'beacon-controls-failed', 'beacon-expectation-drift', 'beacon-incomplete', 'interrupted', 'failed', 'running', '', 'beacon-interop-failed']) {
     assert.equal(beaconExitCode(status), 1, status)
   }
 })

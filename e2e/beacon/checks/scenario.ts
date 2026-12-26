@@ -20,7 +20,13 @@ export function summarisePeers(peers: readonly { name: string; refused: readonly
   }
   return { refusedHosts: [...refused].sort(), peerErrors: errors, deadPeers: dead }
 }
-export type RelayCheck = { id: string; timeoutMs?: number; run(environment: Environment): Promise<CheckOutcome> }
+export type RelayCheck = {
+  id: string
+  timeoutMs?: number
+  /** Hosts outside this machine that the check's peers may reach. Only the public smoke names any. */
+  publicHosts?: readonly string[]
+  run(environment: Environment): Promise<CheckOutcome>
+}
 export type Tls = { key: string; cert: string; certPath: string }
 
 export const signPayload = '05010000004254657a6f73205369676e6564204d6573736167653a207465737455726c20323032332d30322d30385431303a33363a31382e3435345a2048656c6c6f20576f726c64'
@@ -39,17 +45,20 @@ export class Environment {
   readonly directory: string
   private readonly closers: (() => Promise<unknown>)[] = []
   private readonly peers: { name: string; peer: Peer }[] = []
+  private readonly publicHosts: readonly string[]
   private storageFiles = 0
   private closed = false
 
-  constructor(lanes: { dapp: string; wallet: string; previous?: string }, tls: Tls, directory: string) {
+  constructor(lanes: { dapp: string; wallet: string; previous?: string }, tls: Tls, directory: string, publicHosts: readonly string[] = []) {
     this.lanes = lanes
     this.tls = tls
     this.directory = directory
+    this.publicHosts = publicHosts
   }
 
-  static async create(lanes: { dapp: string; wallet: string; previous?: string }, tls: Tls, root: string, id: string) {
-    return new Environment(lanes, tls, await mkdtemp(path.join(root, id.replaceAll(/[^a-z0-9]+/gi, '-') + '-')))
+  /** `publicHosts` are the hosts outside this machine that the check's peers may be allowed to reach. */
+  static async create(lanes: { dapp: string; wallet: string; previous?: string }, tls: Tls, root: string, id: string, publicHosts: readonly string[] = []) {
+    return new Environment(lanes, tls, await mkdtemp(path.join(root, id.replaceAll(/[^a-z0-9]+/gi, '-') + '-')), publicHosts)
   }
 
   async matrix(count: number, world?: MatrixWorld): Promise<RelayGroup> {
@@ -74,6 +83,10 @@ export class Environment {
   async peer(role: PeerRole, name: string, config: Record<string, unknown>, options: { lane?: 'dapp' | 'wallet' | 'previous'; storageFile?: string; start?: boolean } = {}): Promise<Peer> {
     const laneDirectory = this.lanes[options.lane ?? (role === 'wallet' ? 'wallet' : 'dapp')]
     if (!laneDirectory) throw new Error('No installation for the ' + options.lane + ' lane')
+    const allowHosts = (config as { allowHosts?: unknown }).allowHosts
+    if (allowHosts !== undefined && !(Array.isArray(allowHosts) && allowHosts.every(host => this.publicHosts.includes(host)))) {
+      throw new Error('The peer ' + name + ' may not reach other machines: this check names no such host')
+    }
     this.assertOpen()
     const peer = await spawnPeer({
       role,
