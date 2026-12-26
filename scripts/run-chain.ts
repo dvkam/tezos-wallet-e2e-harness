@@ -6,6 +6,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
+import { chainExitCode } from './chain-verdict.ts'
 import { isRemoteLane, laneVersions, prepareWorkspace, type ConsumerLane } from './consumer-workspace.ts'
 import { loadRemoteSdkConfig } from './remote-sdk.ts'
 
@@ -41,7 +42,7 @@ export function parseChainArgs(argv: readonly string[]) {
 
 type ChainReport = {
   suite: 'sdk-chain'
-  status: 'running' | 'failed' | 'interrupted' | 'chain-passed' | 'chain-failed' | 'control-caught' | 'control-missed'
+  status: 'running' | 'failed' | 'interrupted' | 'chain-passed' | 'chain-known-failures' | 'chain-failed' | 'control-caught' | 'control-missed'
   lane: ConsumerLane
   taquito: string
   node: string
@@ -170,6 +171,8 @@ export async function runChain(argv: readonly string[]) {
     console.log(verdict.counts.passed + ' of ' + verdict.counts.expected + ' cases passed, ' + verdict.counts.failed +
       ' failed, ' + verdict.counts.error + ' crashed, ' + verdict.counts.notRun + ' not run')
     for (const reason of verdict.reasons) console.log('  ' + reason)
+    // Known failures are never hidden: each one is printed, and result.json keeps the list.
+    for (const item of verdict.knownFailures) console.log('  Known failure: ' + item.case + ' (' + item.check + '). ' + item.reason)
   } catch (error) {
     report.status = interrupted ? 'interrupted' : 'failed'
     report.error = String(error)
@@ -194,7 +197,7 @@ export async function runChain(argv: readonly string[]) {
     report.finishedAt = new Date().toISOString()
     report.durationSeconds = Math.round((Date.now() - started) / 1000)
     writeFileSync(path.join(directory, 'result.json'), JSON.stringify(report, null, 2) + '\n')
-    process.exitCode = report.status === 'chain-passed' || report.status === 'control-caught' ? 0 : 1
+    process.exitCode = chainExitCode(report.status)
     process.off('SIGINT', interrupt)
     process.off('SIGTERM', interrupt)
     console.log(report.status + ': ' + directory)
