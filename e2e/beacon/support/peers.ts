@@ -2,6 +2,7 @@
 import { fork, type ChildProcess } from 'node:child_process'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import type { HttpRecord } from './http-record.ts'
 
 const peerScript = path.join(path.dirname(fileURLToPath(import.meta.url)), 'peer.ts')
 
@@ -26,6 +27,8 @@ export type Peer = {
   uncaught: string[]
   /** Connections to other machines that the process tried and was refused. */
   refused: { host: string; port?: number }[]
+  /** Every Matrix request the SDK made, with the answer or the error it got. */
+  http: HttpRecord[]
   /** How the process ended when nobody stopped it, for example "exited with code 1". Undefined while it runs and after kill(). */
   died(): string | undefined
   /** Index of the next event: pass it as `since` to ignore what already happened. */
@@ -63,6 +66,7 @@ export async function spawnPeer(options: {
   const events: PeerEvent[] = []
   const uncaught: string[] = []
   const refused: { host: string; port?: number }[] = []
+  const http: HttpRecord[] = []
   const results = new Map<number, { resolve: (value: any) => void; reject: (error: Error) => void; command: string }>()
   const operations = new Map<number, (outcome: Outcome) => void>()
   const finished = new Map<number, Outcome>()
@@ -76,9 +80,10 @@ export async function spawnPeer(options: {
   const isReady = new Promise<void>((resolve, reject) => { ready = resolve; failed = reject })
 
   child.on('message', (raw: unknown) => {
-    const message = raw as { type: string; id?: number; result?: unknown; error?: PeerError; name?: string; data?: unknown; operation?: number; text?: string; host?: string; port?: number }
+    const message = raw as { type: string; id?: number; result?: unknown; error?: PeerError; name?: string; data?: unknown; operation?: number; text?: string; host?: string; port?: number; record?: HttpRecord }
     if (message.type === 'ready') ready()
     else if (message.type === 'uncaught' && message.text) uncaught.push(message.text)
+    else if (message.type === 'http' && message.record) http.push(message.record)
     else if (message.type === 'refused' && message.host) refused.push({ host: message.host, ...(message.port === undefined || message.port === null ? {} : { port: message.port }) })
     else if (message.type === 'result' && message.id !== undefined) {
       const pending = results.get(message.id)
@@ -135,6 +140,7 @@ export async function spawnPeer(options: {
     events,
     uncaught,
     refused,
+    http,
     died: () => death,
     mark: () => events.length,
     command,

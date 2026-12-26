@@ -4,6 +4,7 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import path from 'node:path'
+import { recordFetch } from './http-record.ts'
 import { installNetGuard } from './net-guard.ts'
 import { describeUncaught } from './uncaught.ts'
 
@@ -29,6 +30,8 @@ const config = JSON.parse(configText) as PeerConfig
 const send = (message: Record<string, unknown>) => { if (process.connected) process.send!(message) }
 // The parent hears of every refused connection at once, so the record survives the end of this process.
 const guard = installNetGuard(config.allowHosts ?? [], connection => send({ type: 'refused', host: connection.host, port: connection.port }))
+// Before the SDK loads, so that every Matrix request of it is on record.
+globalThis.fetch = recordFetch(globalThis.fetch, record => send({ type: 'http', record }))
 
 const store = new Map<string, string>(existsSync(storageFile) ? JSON.parse(readFileSync(storageFile, 'utf8')) as [string, string][] : [])
 const persist = () => writeFileSync(storageFile, JSON.stringify([...store]))

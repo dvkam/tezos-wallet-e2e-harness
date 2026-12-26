@@ -161,7 +161,7 @@ node scripts/run-beacon.ts interop --dapp candidate --wallet candidate
 | `p2p.session` | Pairing, permission, sign and operation requests work over Matrix. |
 | `p2p.restart-both` | After both processes restart on their stored state, the dApp signs without pairing again. |
 | `p2p.relay-loss-during-request` | A request that is open while every relay is down for six seconds is answered after the relays return. The relays go down once the dApp has the wallet's acknowledgement. |
-| `p2p.relay-loss-before-ack` | The same, but the relays go down at once when the wallet application is shown the request, so the wallet's acknowledgement is lost. The request is still answered, and the failed send leaves no uncaught error in the wallet. |
+| `p2p.relay-loss-before-ack` | The same, but the relays go down at once when the wallet application is shown the request, so the wallet's acknowledgement is lost. The wallet must have tried to send a message and failed while the relays were down. The request is still answered, and the failed send leaves no uncaught error in the wallet. |
 | `p2p.duplicate-delivery` | A request and its response that the relay delivers twice are handled once. |
 | `p2p.out-of-order` | Two requests that reach the wallet in reverse order each get their own response. |
 | `p2p.two-dapps` | Two dApps paired with one wallet each get their own responses. |
@@ -176,7 +176,7 @@ node scripts/run-beacon.ts interop --dapp candidate --wallet candidate
 | `wc.expired-pairing` | A pairing URI past its expiry is refused and shows the wallet application nothing. |
 | `wc.plain-wallet` | A Beacon dApp pairs and signs with a WalletConnect wallet that knows nothing of Beacon's acknowledgement convention, and sends it no extra parameters. |
 
-A scenario that injects a fault also checks, from the relay's own record, that the fault happened: that the relay served nothing while down, had not taken the wallet's acknowledgement before it went down, held two messages, or delivered a message twice. The two duplicate-delivery scenarios count deliveries per message and receiver. Over Matrix the relay repeats to each side only what the other side sent, and the scenario requires that the wallet was sent the request twice and the dApp the acknowledgement and the response twice each. Over WalletConnect it requires two deliveries of the session request and two of its response.
+A scenario that injects a fault also checks, from the relay's own record, that the fault happened: that the relay served nothing while down, had not taken the wallet's acknowledgement before it went down, held two messages, or delivered a message twice. The wallet's own record of its requests shows that a send failed while the relays were down. The two duplicate-delivery scenarios count deliveries per message and receiver. Over Matrix the relay repeats to each side only what the other side sent, and the scenario requires that the wallet was sent the request twice and the dApp the acknowledgement and the response twice each. Over WalletConnect it requires two deliveries of the session request and two of its response.
 
 The verdict works out from the lane names which scenarios must run. The four WalletConnect scenarios with a Beacon wallet must run when the wallet lane is `candidate` or `remote`, and must report themselves not applicable when it is 4.8.x, which has no WalletConnect transport in `beacon-wallet`. An upgrade scenario must run when `--upgrade-from` names another lane than the side it upgrades. A scenario that says "not applicable" where the lanes call for a run fails the pairing, so a build that lost a transport cannot pass as an old one.
 
@@ -204,13 +204,13 @@ node scripts/run-beacon.ts interop --dapp historical --wallet historical
 
 ### Public relay smoke
 
-One scenario leaves the machine. `public.p2p-smoke` pairs a `remote` dApp with a `remote` wallet over the SDK's default Matrix relays and signs once. It shows the patched client against the real homeserver, including the sync filter. It shares those relays with wallet runs, so take the wallet lock:
+One scenario leaves the machine. `public.p2p-smoke` pairs a `remote` dApp with a `remote` wallet over the SDK's default Matrix relays and signs once. It shows the patched client against the real homeserver, including the sync filter. Each peer must upload a sync filter and get an answer to a `/sync` request that names it.
 
 ```sh
-flock tools/containers/run/wallet.lock node scripts/run-beacon.ts public-smoke
+node scripts/run-beacon.ts public-smoke
 ```
 
-Use the path of your wallet lock. The peers may reach `beacon-node-1.octez.io` to `beacon-node-8.octez.io`, the SDK's default relays, and nothing else; other hosts they try are listed in the result. No other check or scenario may name a host outside the machine: a peer that is given one is refused before it starts.
+The run shares those relays with wallet runs, so it takes the same machine-wide run lock and fails at once while another run holds it. The peers may reach `beacon-node-1.octez.io` to `beacon-node-8.octez.io`, the SDK's default relays, and nothing else; other hosts they try are listed in the result. No other check or scenario may name a host outside the machine: a peer that is given one is refused before it starts.
 
 ## What is not covered
 

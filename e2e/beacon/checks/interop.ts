@@ -1,8 +1,9 @@
 // Interoperability scenarios: the dApp and the wallet may come from different lanes. Every
 // scenario runs on the local relays. A scenario that injects a fault also checks, from the
-// relay's own record, that the fault happened: a pass cannot come from a fault that was never
+// record of the relay or the peer, that the fault happened: a pass cannot come from a fault that was never
 // applied.
 import { interopNotApplicable, type InteropSpec } from '../../../scripts/beacon-verdict.ts'
+import { failedSends, filterUseProblems } from '../support/http-record.ts'
 import { sleep, type Peer } from '../support/peers.ts'
 import type { RelayGroup } from '../support/matrix-relay.ts'
 import type { WcRelayRecord } from '../support/wc-relay.ts'
@@ -149,27 +150,36 @@ async function relayLoss(environment: Environment, moment: 'acknowledged' | 'bef
   const open = await pending(dapp, wallet)
   if (moment === 'acknowledged') await dapp.waitFor('ACKNOWLEDGE_RECEIVED', { since: sinceRequest, timeoutMs: 15_000 })
   const requestsBefore = group.world.log.length
+  const downAt = Date.now()
   for (const relay of group.relays) relay.setDown(true)
   const acknowledgementsTaken = taken() - takenBefore
   await sleep(6_000)
   const servedWhileDown = group.world.log.length - requestsBefore
+  const upAt = Date.now()
   for (const relay of group.relays) relay.setDown(false)
   await sleep(3_000)
   const approved = await wallet.command('approve', { id: open.id }, 45_000).then(() => undefined, error => String(error.message))
   const outcome = await settle(open.done, 60_000, 'sign request')
-  const problems = relayLossProblems(moment, { acknowledgementsTaken, servedWhileDown, approved, answer: outcome.result?.signature === signature ? undefined : failed(outcome) ?? 'no signature' })
+  // The wallet has nothing to send in that time but the acknowledgement: it answers only when told to.
+  const sendsFailed = failedSends(wallet.http, downAt, upAt)
+  const problems = relayLossProblems(moment, { acknowledgementsTaken, sendsFailed, servedWhileDown, approved, answer: outcome.result?.signature === signature ? undefined : failed(outcome) ?? 'no signature' })
   const next = await sign(dapp, 30_000).catch(error => ({ error: { name: 'Error', message: String(error) } }))
   await wallet.command('setRespond', { mode: 'auto' })
-  return verdict(problems, { acknowledgementsTaken, nextRequestWhileManual: failed(next) ?? 'answered' }, moment === 'acknowledged'
+  return verdict(problems, { acknowledgementsTaken, sendsFailed, nextRequestWhileManual: failed(next) ?? 'answered' }, moment === 'acknowledged'
     ? 'A request that is open while every relay is down for six seconds is answered after the relays return'
     : 'A request whose acknowledgement is lost because every relay goes down is answered after the relays return')
 }
 
-/** What is wrong after a relay loss. `acknowledgementsTaken` is the relay's count of wallet messages it took for the request before it went down. */
-export function relayLossProblems(moment: 'acknowledged' | 'before-acknowledgement', seen: { acknowledgementsTaken: number; servedWhileDown: number; approved?: string | undefined; answer?: string | undefined }) {
+/**
+ * What is wrong after a relay loss. `acknowledgementsTaken` is the relay's count of wallet messages
+ * it took for the request before it went down, `sendsFailed` the wallet's own count of messages it
+ * could not send while the relays were down.
+ */
+export function relayLossProblems(moment: 'acknowledged' | 'before-acknowledgement', seen: { acknowledgementsTaken: number; sendsFailed: number; servedWhileDown: number; approved?: string | undefined; answer?: string | undefined }) {
   const problems: string[] = []
   // The case is the loss of the acknowledgement: a relay that took it first has not produced that case.
   if (moment === 'before-acknowledgement' && seen.acknowledgementsTaken !== 0) problems.push('the relays had taken the wallet\'s acknowledgement before they went down, so its loss was not exercised')
+  else if (moment === 'before-acknowledgement' && seen.sendsFailed === 0) problems.push('the wallet tried to send no message while the relays were down, so the loss of its acknowledgement was not exercised')
   if (seen.servedWhileDown !== 0) problems.push('the relays served ' + seen.servedWhileDown + ' requests while they were down')
   if (seen.approved) problems.push('the wallet could not answer after the relays came back: ' + seen.approved)
   if (seen.answer) problems.push('the dApp did not get the answer: ' + seen.answer)
@@ -564,7 +574,7 @@ export const publicRelayHosts = Array.from({ length: 8 }, (_unused, index) => 'b
 
 /**
  * One pairing and one signature over the public Matrix relays, to see the patched client work
- * against the real homeserver. It shares those relays with wallet runs: run it under the wallet lock.
+ * against the real homeserver. It shares those relays with wallet runs, so the runner takes the run lock.
  */
 export const publicSmoke: RelayCheck = {
   id: 'public.p2p-smoke',
@@ -583,6 +593,7 @@ export const publicSmoke: RelayCheck = {
       const unfiltered = await peer.command('logMatches', { pattern: 'syncing without a filter' }) as string[]
       observed[name] = { blockedHosts: [...new Set(blocked)], filterRefused: unfiltered.length }
       if (unfiltered.length > 0) problems.push('the relay refused the sync filter of the ' + name)
+      problems.push(...filterUseProblems(name === 'dapp' ? 'dApp' : name, peer.http))
     }
     return verdict(problems, observed, 'A dApp and a wallet pair and sign over the public Matrix relays, with the sync filter in use')
   }

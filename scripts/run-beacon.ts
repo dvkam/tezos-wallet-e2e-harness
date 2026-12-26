@@ -9,6 +9,7 @@
 // SIGINT, SIGTERM and SIGHUP end a run with status `interrupted`: check processes and peers are
 // killed, relays closed, both temporary directories removed, exit code 1.
 import { execFileSync } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import { rmSync } from 'node:fs'
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
@@ -24,6 +25,7 @@ import {
 import { beaconExitCode, beaconInteropVerdict, beaconVerdict, knownToFail, type BeaconMutationResult, type InteropLanes } from './beacon-verdict.ts'
 import { ensureDiskSpace } from './disk-space.mjs'
 import { loadRemoteSdkConfig } from './remote-sdk.ts'
+import { acquireRunLock, defaultRunLock } from './run-mutex.ts'
 
 const sourceRoot = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
 
@@ -238,11 +240,25 @@ export async function runBeacon(argv: readonly string[]) {
   }
   if (args.mode === 'interop') return runInteropPair(args)
   if (args.mode === 'public-smoke') {
-    const report = await runReported('beacon-public-smoke', { suite: 'beacon-public-smoke', lane: 'remote', commit: pin.commit }, async ({ workRoot, signal, report }) => {
-      const installed = await installLane('remote', workRoot, signal)
-      const result = await runPublicSmoke(installed.directory)
-      report.result = result
-      return result.status === 'pass' && !result.peerErrors?.length ? 'beacon-public-smoke-passed' : 'beacon-public-smoke-failed'
+    const report = await runReported('beacon-public-smoke', { suite: 'beacon-public-smoke', lane: 'remote', commit: pin.commit }, async ({ directory, workRoot, signal, report }) => {
+      // The peers use the public relays that wallet runs pair over. The run ID in their environment
+      // names them as processes of this run if the runner dies.
+      const runId = randomUUID()
+      process.env.WALLET_RUN_ID = runId
+      const lock = acquireRunLock(defaultRunLock(), { runId, target: 'beacon public-smoke', lane: 'remote', startedAt: new Date().toISOString(), directory })
+      // An interrupted run exits after its peers are stopped and never returns here.
+      process.once('exit', lock.release)
+      try {
+        const installed = await installLane('remote', workRoot, signal)
+        const result = await runPublicSmoke(installed.directory)
+        report.result = result
+        return result.status === 'pass' && !result.peerErrors?.length ? 'beacon-public-smoke-passed' : 'beacon-public-smoke-failed'
+      } finally {
+        if (!signal.aborted) {
+          process.off('exit', lock.release)
+          lock.release()
+        }
+      }
     })
     const result = report.result as CheckResult | undefined
     const exitCode = beaconExitCode(String(report.status))

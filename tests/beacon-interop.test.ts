@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
+import { existsSync, readFileSync } from 'node:fs'
 import { chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -10,11 +11,13 @@ import {
 } from '../e2e/beacon/checks/interop.ts'
 import { Environment } from '../e2e/beacon/checks/scenario.ts'
 import { interopScenarioIds, relayChecks } from '../e2e/beacon/run-checks.ts'
+import { failedSends, filterUseProblems, recordFetch, type HttpRecord } from '../e2e/beacon/support/http-record.ts'
 import {
   beaconExitCode, beaconInteropVerdict, interopExpected, interopNotApplicable,
   type BeaconCheckResult, type BeaconCheckStatus, type InteropLanes, type InteropSpec
 } from '../scripts/beacon-verdict.ts'
 import { interopOutcome, parseBeaconArgs } from '../scripts/run-beacon.ts'
+import { acquireRunLock } from '../scripts/run-mutex.ts'
 
 const pending = 'the open request was still pending twenty seconds after the wallet disconnected'
 const specs: readonly InteropSpec[] = [
@@ -308,11 +311,13 @@ test('a duplicate-delivery scenario reports each thing that went wrong', () => {
 })
 
 test('a relay-loss scenario requires that the relays were down, and before the acknowledgement that they had not taken it', () => {
-  const quiet = { acknowledgementsTaken: 0, servedWhileDown: 0 }
+  const quiet = { acknowledgementsTaken: 0, sendsFailed: 1, servedWhileDown: 0 }
   assert.deepEqual(relayLossProblems('before-acknowledgement', quiet), [])
   assert.deepEqual(relayLossProblems('before-acknowledgement', { ...quiet, acknowledgementsTaken: 1 }), ['the relays had taken the wallet\'s acknowledgement before they went down, so its loss was not exercised'])
+  // A wallet that never tries to acknowledge loses nothing, however well it answers later.
+  assert.deepEqual(relayLossProblems('before-acknowledgement', { ...quiet, sendsFailed: 0 }), ['the wallet tried to send no message while the relays were down, so the loss of its acknowledgement was not exercised'])
   // Once the dApp has the acknowledgement the relay has taken it, and that is the other scenario.
-  assert.deepEqual(relayLossProblems('acknowledged', { ...quiet, acknowledgementsTaken: 1 }), [])
+  assert.deepEqual(relayLossProblems('acknowledged', { ...quiet, acknowledgementsTaken: 1, sendsFailed: 0 }), [])
   for (const moment of ['acknowledged', 'before-acknowledgement'] as const) {
     assert.deepEqual(relayLossProblems(moment, { ...quiet, servedWhileDown: 2 }), ['the relays served 2 requests while they were down'])
     assert.deepEqual(relayLossProblems(moment, { ...quiet, approved: 'Peer command timed out' }), ['the wallet could not answer after the relays came back: Peer command timed out'])
@@ -357,6 +362,69 @@ test('the runner judges a pairing from the whole results: a failure, a peer erro
     assert.deepEqual(gone.report.reasons, ['p2p.relay-loss-before-ack: the uncaught error on record for a ' + wallet + ' wallet did not occur (Wallet: unhandled rejection: TypeError: fetch failed): its record is out of date'])
     // The record is for that scenario only.
     assert.equal(interopOutcome(lanes, recorded(lanes).map(entry => entry.id === 'p2p.relay-loss-during-request' ? { ...entry, peerErrors: ['Wallet: unhandled rejection: TypeError: fetch failed'] } : entry)).status, 'beacon-interop-failed')
+  }
+})
+
+test('a peer records its own Matrix requests, the filter it was given and what failed', async () => {
+  const base = 'https://relay.test/_matrix/client/v3'
+  const answers: Record<string, () => Response> = {
+    ['POST ' + base + '/user/%40me%3Arelay.test/filter']: () => Response.json({ filter_id: '7' }),
+    ['GET ' + base + '/sync?filter=7&timeout=0']: () => Response.json({ next_batch: 's1' }),
+    ['GET ' + base + '/sync?filter=8']: () => Response.json({ next_batch: 's1' }),
+    ['GET ' + base + '/sync']: () => Response.json({ next_batch: 's1' })
+  }
+  const http: HttpRecord[] = []
+  const recorded = recordFetch(async (input, init) => {
+    const answer = answers[(init?.method ?? 'GET') + ' ' + String(input)]
+    if (!answer) throw new TypeError('fetch failed')
+    return answer()
+  }, record => http.push(record))
+  const from = Date.now()
+  const upload = await recorded(base + '/user/%40me%3Arelay.test/filter', { method: 'POST', body: '{}' })
+  assert.deepEqual(await upload.json(), { filter_id: '7' }, 'the SDK still reads the answer')
+  await recorded(base + '/sync')
+  await recorded(base + '/sync?filter=8')
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(filterUseProblems('dApp', http), ['no answered /sync request of the dApp named its filter'])
+  await recorded(base + '/sync?filter=7&timeout=0')
+  assert.deepEqual(filterUseProblems('dApp', http), [])
+  assert.deepEqual(filterUseProblems('dApp', http.filter(record => !record.path.endsWith('/filter'))), ['the dApp uploaded no sync filter'])
+  assert.deepEqual(filterUseProblems('dApp', http.map(record => record.filter === '7' ? { ...record, status: 429 } : record)), ['no answered /sync request of the dApp named its filter'])
+
+  const send = base + '/rooms/!room%3Arelay.test/send/m.room.message/m1'
+  await assert.rejects(recorded(base + '/sync?filter=9'), { name: 'TypeError', message: 'fetch failed' })
+  assert.equal(failedSends(http, from, Infinity), 0, 'a failed /sync is no message')
+  await assert.rejects(recorded(send, { method: 'PUT', body: '{}' }), { name: 'TypeError', message: 'fetch failed' })
+  assert.equal(failedSends(http, from, Infinity), 1)
+  assert.equal(failedSends(http, http.at(-1)!.endedAt + 1, Infinity), 0, 'only what failed in the given time counts')
+  assert.equal(failedSends(http, from, http.at(-1)!.endedAt), 0)
+})
+
+test('the public smoke takes the run lock of the wallet runs and gives it back', async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'beacon-interop-test-'))
+  const file = path.join(directory, 'lock', 'real-wallet.lock')
+  // No Beacon packages: a run that gets the lock ends at the install, before any network access.
+  const smoke = () => {
+    const run = spawnSync(process.execPath, ['scripts/run-beacon.ts', 'public-smoke'], {
+      cwd: fileURLToPath(new URL('..', import.meta.url)), env: { ...process.env, PATH: directory, TMPDIR: directory, WALLET_ARTIFACT_ROOT: directory, WALLET_RUN_LOCK: file }, encoding: 'utf8', timeout: 60_000
+    })
+    const report = /^Report directory: (.+)$/m.exec(run.stdout)?.[1]
+    assert.ok(report, run.stdout + run.stderr)
+    reports.push(report)
+    return { status: run.status, error: (JSON.parse(readFileSync(path.join(report, 'result.json'), 'utf8')) as { error: string }).error }
+  }
+  const reports: string[] = []
+  try {
+    const lock = acquireRunLock(file, { runId: 'other-run', target: 'temple lifecycle', lane: 'candidate', startedAt: new Date().toISOString(), directory })
+    const refused = smoke()
+    assert.equal(refused.status, 1)
+    assert.match(refused.error, /Another real-wallet run holds the run lock/)
+    assert.equal((JSON.parse(readFileSync(file, 'utf8')) as { runId: string }).runId, 'other-run')
+    lock.release()
+    assert.match(smoke().error, /^Remote Beacon packages are not ready/)
+    assert.equal(existsSync(file), false)
+  } finally {
+    for (const report of [directory, ...reports]) await rm(report, { recursive: true, force: true })
   }
 })
 
